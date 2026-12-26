@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="128" fill="#2B2150" />
+  <path id="droplet" fill="#D3BCFD"
+    d="M256 64s-144 144-144 240a144 144 0 0 0 288 0c0-96-144-240-144-240Z" />
+  <path id="play" fill="#2B2150" stroke="#2B2150" stroke-width="32"
+    stroke-linejoin="round" d="m222 254 84 50-84 50Z" />
+</svg>

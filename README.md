@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="public/icon.svg" alt="Tintcade icon" width="128" />
+<img src="assets/icon.svg" alt="Tintcade icon" width="128" />
 
 # Tintcade
 
@@ -9,7 +9,7 @@ All of your launchers in one place, at your desk or on the couch.
 ![Status](https://img.shields.io/badge/status-in%20development-D3BCFD)
 ![Design](https://img.shields.io/badge/design-Material%20You-FFB1C8)
 
-<img src="public/readme/banner.webp" alt="Tintcade banner" width="100%" />
+<img src="assets/readme/banner.webp" alt="Tintcade banner" width="100%" />
 
 </div>
 
@@ -17,16 +17,16 @@ All of your launchers in one place, at your desk or on the couch.
 <a href="#features">Features</a> &nbsp;&nbsp; <a href="#get-started">Get started</a> &nbsp;&nbsp; <a href="#roadmap">Roadmap</a> &nbsp;&nbsp; <a href="#contributing">Contributing</a>
 </p>
 
-<p align="center"><img src="public/readme/wave.svg" alt="" width="60%" /></p>
+<p align="center"><img src="assets/readme/wave.svg" alt="" width="60%" /></p>
 
 <a name="features"></a>
-<p align="center"><img src="public/readme/features.svg" alt="Features" /></p>
+<p align="center"><img src="assets/readme/features.svg" alt="Features" /></p>
 
 <p align="center">
-<img src="public/readme/library.svg" alt="One library: Steam and Epic games side by side" width="49%" />
-<img src="public/readme/desktop.svg" alt="Desktop mode for mouse and keyboard" width="49%" />
-<img src="public/readme/couch.svg" alt="Big Picture mode for controllers" width="49%" />
-<img src="public/readme/color.svg" alt="Dynamic color that follows your palette" width="49%" />
+<img src="assets/readme/library.svg" alt="One library: Steam and Epic games side by side" width="49%" />
+<img src="assets/readme/desktop.svg" alt="Desktop mode for mouse and keyboard" width="49%" />
+<img src="assets/readme/couch.svg" alt="Big Picture mode for controllers" width="49%" />
+<img src="assets/readme/color.svg" alt="Dynamic color that follows your palette" width="49%" />
 </p>
 
 Tintcade is still being built, so this is where it's headed. Some of it may not work yet.
@@ -50,10 +50,10 @@ No. Tintcade replaces the launchers. You log in to Steam or Epic from inside Tin
 Yes, desktop mode is built around mouse and keyboard.
 </details>
 
-<p align="center"><img src="public/readme/wave.svg" alt="" width="60%" /></p>
+<p align="center"><img src="assets/readme/wave.svg" alt="" width="60%" /></p>
 
 <a name="get-started"></a>
-<p align="center"><img src="public/readme/start.svg" alt="Get started" /></p>
+<p align="center"><img src="assets/readme/start.svg" alt="Get started" /></p>
 
 Grab the code:
 
@@ -65,10 +65,10 @@ cd src-tauri/target/release
 ./tintcade
 ```
 
-<p align="center"><img src="public/readme/wave.svg" alt="" width="60%" /></p>
+<p align="center"><img src="assets/readme/wave.svg" alt="" width="60%" /></p>
 
 <a name="roadmap"></a>
-<p align="center"><img src="public/readme/roadmap.svg" alt="Roadmap" /></p>
+<p align="center"><img src="assets/readme/roadmap.svg" alt="Roadmap" /></p>
 
 <details open>
 <summary><b>1. First window</b></summary>
@@ -182,10 +182,10 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
  
 </details>
 
-<p align="center"><img src="public/readme/wave.svg" alt="" width="60%" /></p>
+<p align="center"><img src="assets/readme/wave.svg" alt="" width="60%" /></p>
 
 <a name="contributing"></a>
-<p align="center"><img src="public/readme/contribute.svg" alt="Contributing" /></p>
+<p align="center"><img src="assets/readme/contribute.svg" alt="Contributing" /></p>
 
 Found a bug or have an idea? Open an issue.
 

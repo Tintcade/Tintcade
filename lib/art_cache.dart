@@ -1,0 +1,319 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:material_ui/material_ui.dart';
+
+import 'paths.dart';
+
+class ArtData {
+  const ArtData(this.bytes, this.width, this.height);
+
+  final Uint8List bytes;
+  final int? width;
+  final int? height;
+}
+
+class DecodeSize {
+  const DecodeSize(this.width, this.height);
+
+  final int? width;
+  final int? height;
+}
+
+DecodeSize decodeSize({
+  required int? sourceWidth,
+  required int? sourceHeight,
+  required double? boxWidth,
+  required double? boxHeight,
+  required double dpr,
+  required bool cover,
+}) {
+  const none = DecodeSize(null, null);
+  if (sourceWidth == null || sourceHeight == null) return none;
+  if (sourceWidth <= 0 || sourceHeight <= 0) return none;
+  final w = boxWidth == null ? null : boxWidth * dpr;
+  final h = boxHeight == null ? null : boxHeight * dpr;
+  if (w == null && h == null) return none;
+  final widthRatio = w == null ? null : w / sourceWidth;
+  final heightRatio = h == null ? null : h / sourceHeight;
+  double scale;
+  bool limitWidth;
+  if (widthRatio != null && heightRatio != null) {
+    if (cover) {
+      scale = math.max(widthRatio, heightRatio);
+      limitWidth = widthRatio >= heightRatio;
+    } else {
+      scale = math.min(widthRatio, heightRatio);
+      limitWidth = widthRatio <= heightRatio;
+    }
+  } else if (widthRatio != null) {
+    scale = widthRatio;
+    limitWidth = true;
+  } else {
+    scale = heightRatio!;
+    limitWidth = false;
+  }
+  if (scale <= 0 || scale >= 1) return none;
+  final targetWidth = math.max(1, (sourceWidth * scale).round());
+  final targetHeight = math.max(1, (sourceHeight * scale).round());
+  return limitWidth
+      ? DecodeSize(targetWidth, null)
+      : DecodeSize(null, targetHeight);
+}
+
+class ArtCache {
+  static final Map<String, ArtData> _memory = {};
+  static final Map<String, Future<ArtData?>> _pending = {};
+
+  static ArtData? peek(String? url) {
+    if (url == null || url.isEmpty) return null;
+    if (url.startsWith('data:')) {
+      return _memory[url];
+    }
+    return _memory[url];
+  }
+
+  static Future<ArtData?> load(String url) {
+    final cached = _memory[url];
+    if (cached != null) return Future.value(cached);
+    return _pending.putIfAbsent(url, () async {
+      try {
+        final data = await _fetch(url);
+        if (data != null) _memory[url] = data;
+        return data;
+      } catch (_) {
+        return null;
+      } finally {
+        _pending.remove(url);
+      }
+    });
+  }
+
+  static Future<ArtData?> _fetch(String url) async {
+    Uint8List bytes;
+    if (url.startsWith('data:')) {
+      final comma = url.indexOf(',');
+      if (comma < 0) return null;
+      final meta = url.substring(0, comma);
+      final payload = url.substring(comma + 1);
+      if (meta.contains(';base64')) {
+        bytes = base64Decode(payload);
+      } else {
+        bytes = Uint8List.fromList(utf8.encode(Uri.decodeComponent(payload)));
+      }
+    } else if (url.startsWith('http://') || url.startsWith('https://')) {
+      final cached = await _readDisk(url);
+      if (cached != null) {
+        bytes = cached;
+      } else {
+        final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+        try {
+          final request = await client.getUrl(Uri.parse(url));
+          request.headers.set('User-Agent', 'Tintcade/0.1');
+          final response = await request.close();
+          if (response.statusCode != 200) return null;
+          final builder = BytesBuilder(copy: false);
+          await for (final chunk in response) {
+            builder.add(chunk);
+          }
+          bytes = builder.takeBytes();
+          unawaited(_writeDisk(url, bytes));
+        } finally {
+          client.close(force: true);
+        }
+      }
+    } else {
+      return null;
+    }
+
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final descriptor = await ui.ImageDescriptor.encoded(buffer);
+    final width = descriptor.width;
+    final height = descriptor.height;
+    descriptor.dispose();
+    buffer.dispose();
+    return ArtData(bytes, width, height);
+  }
+
+  static String _hash(String value) {
+    var hash = 0xcbf29ce484222325;
+    for (final byte in utf8.encode(value)) {
+      hash ^= byte;
+      hash = (hash * 0x100000001b3) & 0x7fffffffffffffff;
+    }
+    return hash.toRadixString(16);
+  }
+
+  static Future<Uint8List?> _readDisk(String url) async {
+    try {
+      final file = File('${artCacheDir().path}/${_hash(url)}');
+      if (!await file.exists()) return null;
+      return await file.readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _writeDisk(String url, Uint8List bytes) async {
+    try {
+      final dir = artCacheDir();
+      await dir.create(recursive: true);
+      await File('${dir.path}/${_hash(url)}').writeAsBytes(bytes, flush: false);
+    } catch (_) {}
+  }
+
+  static Future<void> preloadAll(Iterable<String?> urls) async {
+    final queue = <String>[];
+    final seen = <String>{};
+    for (final url in urls) {
+      if (url == null || url.isEmpty || url.startsWith('data:')) continue;
+      if (seen.add(url)) queue.add(url);
+    }
+    if (queue.isEmpty) return;
+
+    var index = 0;
+    var active = 0;
+    final done = Completer<void>();
+    void finish() {
+      if (!done.isCompleted) done.complete();
+    }
+
+    void next() {
+      if (done.isCompleted) return;
+      if (index >= queue.length && active == 0) {
+        finish();
+        return;
+      }
+      while (active < 6 && index < queue.length) {
+        final url = queue[index++];
+        active++;
+        load(url).whenComplete(() {
+          active--;
+          next();
+        });
+      }
+    }
+
+    final timer = Timer(const Duration(milliseconds: 1500), finish);
+    next();
+    await done.future;
+    timer.cancel();
+  }
+}
+
+class ArtImage extends StatefulWidget {
+  const ArtImage({
+    super.key,
+    required this.url,
+    this.fit = BoxFit.cover,
+    this.alignment = Alignment.center,
+    this.onFailed,
+  });
+
+  final String? url;
+  final BoxFit fit;
+  final Alignment alignment;
+  final VoidCallback? onFailed;
+
+  @override
+  State<ArtImage> createState() => _ArtImageState();
+}
+
+class _ArtImageState extends State<ArtImage> {
+  ArtData? _data;
+  bool _failed = false;
+  int _request = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(covariant ArtImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _resolve();
+    }
+  }
+
+  void _resolve() {
+    final url = widget.url;
+    final request = ++_request;
+    _failed = false;
+    if (url == null || url.isEmpty) {
+      _data = null;
+      return;
+    }
+    final cached = ArtCache.peek(url);
+    if (cached != null) {
+      _data = cached;
+      return;
+    }
+    _data = null;
+    ArtCache.load(url).then((data) {
+      if (!mounted || request != _request) return;
+      if (data == null) {
+        setState(() {
+          _failed = true;
+        });
+        widget.onFailed?.call();
+      } else {
+        setState(() {
+          _data = data;
+        });
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _failed ? null : _data;
+    if (data == null) return const SizedBox.expand();
+    // Decode near the display size to keep memory low.
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final boxWidth = constraints.hasBoundedWidth ? constraints.maxWidth : null;
+        final boxHeight =
+            constraints.hasBoundedHeight ? constraints.maxHeight : null;
+        final target = decodeSize(
+          sourceWidth: data.width,
+          sourceHeight: data.height,
+          boxWidth: boxWidth,
+          boxHeight: boxHeight,
+          dpr: dpr,
+          cover: widget.fit == BoxFit.cover,
+        );
+        Widget onError(BuildContext context, Object error, StackTrace? stack) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            setState(() {
+              _failed = true;
+            });
+            widget.onFailed?.call();
+          });
+          return const SizedBox.expand();
+        }
+
+        return Image.memory(
+          data.bytes,
+          fit: widget.fit,
+          alignment: widget.alignment,
+          width: double.infinity,
+          height: double.infinity,
+          gaplessPlayback: true,
+          cacheWidth: target.width,
+          cacheHeight: target.height,
+          filterQuality: FilterQuality.low,
+          errorBuilder: onError,
+        );
+      },
+    );
+  }
+}
