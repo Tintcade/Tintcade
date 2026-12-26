@@ -1,4 +1,5 @@
 mod library;
+mod steam;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::ErrorKind;
@@ -337,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn migrates_game_background() {
+    fn game_background() {
         for (enabled, expected) in [(true, GameBackgroundMode::FullWindow), (false, GameBackgroundMode::Card)] {
             let appearance: Appearance = serde_json::from_value(serde_json::json!({"useGameBackground": enabled})).unwrap();
             assert_eq!(appearance.game_background_mode, expected);
@@ -382,7 +383,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             load_config, save_config, library::load_local_games, library::pick_game,
-            library::update_local_game, library::launch_game, library::show_game_folder
+            library::update_local_game, library::launch_game, library::show_game_folder,
+            steam::steam_account, steam::steam_login, steam::steam_games,
+            steam::steam_games_cached, steam::steam_game_details, steam::steam_logout
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

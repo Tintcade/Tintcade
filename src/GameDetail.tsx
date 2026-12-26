@@ -20,12 +20,25 @@ type Save = (next: Game) => Promise<void>;
 
 export function Cover({ game, wide = false }: { game: Game; wide?: boolean }) {
   const src = (wide && game.art.wide) || game.art.cover;
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
   return (
-    <span className={`cover cover-${(game.id - 1) % 4}`} aria-hidden="true">
-      {src ? (
-        <img src={src} alt="" />
+    <span
+      className={`cover cover-${Math.abs(game.id - 1) % 4}`}
+      aria-hidden="true"
+    >
+      {src && !failed ? (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed(true)}
+        />
       ) : (
-        <span className="cover-label">G{game.id}</span>
+        <span className="cover-label">
+          {game.name.trim().slice(0, 2).toUpperCase() || "?"}
+        </span>
       )}
     </span>
   );
@@ -196,11 +209,13 @@ export default function GameDetail({
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [logoFailed, setLogoFailed] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const menu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     heading.current?.focus();
   }, [game.id]);
+  useEffect(() => setLogoFailed(false), [game.art.logo]);
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
       if (event.key !== "Escape" || editing) return;
@@ -236,11 +251,12 @@ export default function GameDetail({
           )}
           <div className="game-heading-content">
             <h1 ref={heading} tabIndex={-1}>
-              {game.art.logo ? (
+              {game.art.logo && !logoFailed ? (
                 <img
                   className="game-logo"
                   src={game.art.logo}
                   alt={game.name}
+                  onError={() => setLogoFailed(true)}
                 />
               ) : (
                 <>
@@ -339,7 +355,7 @@ export default function GameDetail({
               ),
           )}
         </div>
-        {(game.description || game.achievements) && (
+        {(game.description || game.achievements || game.achievementTotal) && (
           <div className="game-summary">
             {game.description && (
               <section className="card">
@@ -354,20 +370,26 @@ export default function GameDetail({
                 )}
               </section>
             )}
-            {game.achievements && (
+            {(game.achievements || game.achievementTotal) && (
               <section className="card">
                 <h2 className="section-title">Achievements</h2>
-                <div className="achievement-line">
-                  <span>
-                    {game.achievements[0]} of {game.achievements[1]} unlocked
-                  </span>
-                  <strong>{percent}%</strong>
-                </div>
-                <progress
-                  aria-label="Achievements unlocked"
-                  max={game.achievements[1]}
-                  value={game.achievements[0]}
-                />
+                {game.achievements ? (
+                  <>
+                    <strong className="achievement-count">
+                      {game.achievements[0]} / {game.achievements[1]}
+                    </strong>
+                    <progress
+                      aria-label="Achievements unlocked"
+                      max={game.achievements[1]}
+                      value={game.achievements[0]}
+                    />
+                    <p className="achievement-percent">{percent}% complete</p>
+                  </>
+                ) : (
+                  <p className="achievement-total">
+                    {game.achievementTotal} achievements
+                  </p>
+                )}
               </section>
             )}
           </div>

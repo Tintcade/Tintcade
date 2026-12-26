@@ -16,10 +16,12 @@ import "@material/web/iconbutton/filled-tonal-icon-button.js";
 import Setup from "./Setup";
 import Pages, { type Page } from "./Pages";
 import { defaultConfig, loadConfig, saveConfig, type Config } from "./config";
+import { loadGames, refreshSteamGames, type Game } from "./gameLibrary";
 import "./App.css";
 
 type Phase =
   | "loading"
+  | "loading-fade"
   | "welcome"
   | "expanding"
   | "dimming"
@@ -72,6 +74,78 @@ function centerBrand(): BrandPose {
   };
 }
 
+function mergeFresh(old: Game[], fresh: Game[]): Game[] {
+  const byId = new Map(old.map((game) => [game.id, game]));
+  return fresh.map((game) => {
+    const current = byId.get(game.id);
+    if (!current) return game;
+    return {
+      ...game,
+      name: current.name,
+      favorite: current.favorite,
+      description: current.description,
+      genres: current.genres,
+      ...(current.achievements ? { achievements: current.achievements } : {}),
+      ...(current.achievementTotal
+        ? { achievementTotal: current.achievementTotal }
+        : {}),
+      art: { ...game.art, ...current.art },
+    };
+  });
+}
+
+const ART_WAIT = 1500;
+
+function preloadArt(games: Game[]): Promise<void> {
+  const urls = new Set<string>();
+  for (const game of games) {
+    for (const url of [
+      game.art.wide,
+      game.art.cover,
+      game.art.logo,
+      game.art.background,
+      game.art.icon,
+    ]) {
+      if (url && !url.startsWith("data:")) urls.add(url);
+    }
+  }
+  const queue = [...urls];
+  if (queue.length === 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    let index = 0;
+    let active = 0;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      resolve();
+    };
+    const timer = window.setTimeout(finish, ART_WAIT);
+    const next = () => {
+      if (done) return;
+      if (index >= queue.length && active === 0) {
+        finish();
+        return;
+      }
+      while (active < 6 && index < queue.length) {
+        const image = new Image();
+        image.decoding = "async";
+        active += 1;
+        const end = () => {
+          active -= 1;
+          next();
+        };
+        image.onload = end;
+        image.onerror = end;
+        image.src = queue[index];
+        index += 1;
+      }
+    };
+    next();
+  });
+}
+
 const pages: { label: Page; icon: string }[] = [
   { label: "Home", icon: homeIcon },
   { label: "Library", icon: libraryIcon },
@@ -92,8 +166,14 @@ function App() {
   const [config, setConfig] = useState<Config | null>(null);
   const [brand, setBrand] = useState<BrandPose>(startsAtCenter);
   const [brandFall, setBrandFall] = useState(false);
+  const [games, setGames] = useState<Game[]>([]);
+  const [gamesLoaded, setGamesLoaded] = useState(false);
+  const [steamError, setSteamError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [libraryVersion, setLibraryVersion] = useState(0);
   const [previousPage, setPreviousPage] = useState<Page | null>(null);
   const music = useRef<HTMLAudioElement>(null);
+  const userPaused = useRef(false);
   const drop = useRef<HTMLDivElement>(null);
   const pageIndex = pages.findIndex(({ label }) => label === page);
 
@@ -103,18 +183,10 @@ function App() {
       .then((loaded) => {
         if (cancelled) return;
         setConfig(loaded);
-        if (loaded.firstSetupCompleted) {
-          setBrand(centerBrand());
-          setBrandFall(true);
-          setPhase("branding");
-        } else {
-          setPhase("welcome");
-        }
       })
       .catch(() => {
         if (cancelled) return;
         setConfig(defaultConfig);
-        setPhase("welcome");
       });
     return () => {
       cancelled = true;
@@ -122,11 +194,72 @@ function App() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    setSteamError("");
+    setLoadError("");
+    loadGames()
+      .then(({ games: saved, steamError: steamMessage, steamCount }) => {
+        if (!active) return;
+        setGames(saved);
+        setSteamError(steamMessage);
+        void preloadArt(saved).then(() => {
+          if (active) setGamesLoaded(true);
+        });
+        refreshSteamGames()
+          .then((fresh) => {
+            if (!active || !fresh) return;
+            setGames((old) => mergeFresh(old, fresh.games));
+            setSteamError("");
+            void preloadArt(fresh.games);
+          })
+          .catch((error) => {
+            if (!active || steamCount > 0) return;
+            setSteamError(String(error));
+          });
+      })
+      .catch((error) => {
+        if (!active) return;
+        setLoadError(String(error));
+        setGamesLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [libraryVersion]);
+
+  useEffect(() => {
+    if (phase !== "loading" || !config || !gamesLoaded) return;
+    setPhase("loading-fade");
+  }, [phase, config, gamesLoaded]);
+
+  useEffect(() => {
+    if (phase !== "loading-fade") return;
+    const timer = window.setTimeout(() => {
+      if (config?.firstSetupCompleted) {
+        setBrand(centerBrand());
+        setBrandFall(true);
+        setPhase("branding");
+      } else {
+        setPhase("welcome");
+      }
+    }, 420);
+    return () => window.clearTimeout(timer);
+  }, [phase, config]);
+
+  useEffect(() => {
     const track = music.current;
     if (!track || !config) return;
     track.volume = config.bigPicture.volume / 100;
-    if (!config.home.backgroundMusic) track.pause();
-  }, [config]);
+    if (!config.home.backgroundMusic) {
+      userPaused.current = false;
+      track.pause();
+      return;
+    }
+    const loading = phase === "loading" || phase === "loading-fade";
+    if (!loading && !userPaused.current && track.paused) {
+      void track.play().catch(() => setPlaying(false));
+    }
+  }, [config, phase]);
 
   function start() {
     if (!drop.current || phase !== "welcome") return;
@@ -156,8 +289,13 @@ function App() {
   function toggleMusic() {
     const track = music.current;
     if (!track) return;
-    if (track.paused) void track.play().catch(() => setPlaying(false));
-    else track.pause();
+    if (track.paused) {
+      userPaused.current = false;
+      void track.play().catch(() => setPlaying(false));
+    } else {
+      userPaused.current = true;
+      track.pause();
+    }
   }
 
   function startBranding() {
@@ -182,12 +320,15 @@ function App() {
     setPhase("branding");
   }
 
+  function reloadLibrary() {
+    setLibraryVersion((version) => version + 1);
+  }
+
   return (
     <main className={`screen ${phase === "setup" ? "setup-phase" : phase}`}>
       <audio
         ref={music}
         src="/assets/music/home.mp3"
-        autoPlay
         loop
         onLoadedMetadata={(event) => {
           event.currentTarget.volume = 0.35;
@@ -210,6 +351,25 @@ function App() {
           onChange={setConfig}
           onFinish={() => setPhase("restoring")}
         />
+      )}
+      {(phase === "loading" || phase === "loading-fade") && (
+        <div
+          className={`loading-screen${phase === "loading-fade" ? " fading" : ""}`}
+          role="status"
+          aria-label="Loading games"
+        >
+          <div className="loading-brand">
+            <svg className="brand-mark" viewBox="112 64 288 384" aria-hidden="true">
+              <use href="/logo.svg#droplet" />
+              <use href="/logo.svg#play" />
+            </svg>
+            <span className="loading-name">Tintcade</span>
+          </div>
+          <p className="loading-label">
+            <span className="loading-spinner" aria-hidden="true" />
+            Loading games…
+          </p>
+        </div>
       )}
       {phase === "branding" && (
         <div
@@ -293,6 +453,13 @@ function App() {
             config={config}
             onChange={changeConfig}
             onNavigate={switchPage}
+            games={games}
+            setGames={setGames}
+            loaded={gamesLoaded}
+            loadError={loadError}
+            steamError={steamError}
+            libraryVersion={libraryVersion}
+            onReloadLibrary={reloadLibrary}
           />
           <nav
             className="dock"
@@ -319,7 +486,10 @@ function App() {
           </nav>
         </div>
       )}
-      {phase !== "loading" && phase !== "complete" && phase !== "branding" && (
+      {phase !== "loading" &&
+        phase !== "loading-fade" &&
+        phase !== "complete" &&
+        phase !== "branding" && (
         <div className="mark" aria-hidden="true">
           <div className="landing">
             <div

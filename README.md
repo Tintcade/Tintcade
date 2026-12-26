@@ -91,8 +91,8 @@ cd src-tauri/target/release
  
 Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher installed.
  
-- [ ] Log in to Steam
-- [ ] List your Steam games, installed and not installed
+- [x] Log in to Steam
+- [x] List your Steam games, installed and not installed
 - [ ] Log in to Epic Games
 - [ ] List your Epic games, installed and not installed
 - [ ] Log in to GOG Galaxy

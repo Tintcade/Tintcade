@@ -1,5 +1,6 @@
 import SymbolIcon from "./SymbolIcon";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import storeIcon from "@material-symbols/svg-400/rounded/storefront-fill.svg?raw";
 import "@material/web/switch/switch.js";
 import { isTauri } from "@tauri-apps/api/core";
@@ -7,13 +8,18 @@ import { gameBackgroundModes, type Config } from "./config";
 import { Choice } from "./SetupSteps";
 import GameDetail, { Cover } from "./GameDetail";
 import {
-  loadGames,
+  loadSteamDetails,
   pickGame,
   playGame,
   saveGame,
-  sampleGames,
   type Game,
 } from "./gameLibrary";
+import {
+  steamAccount,
+  steamLogin,
+  steamLogout,
+  type SteamAccount,
+} from "./steam";
 import "./Pages.css";
 
 export type Page = "Home" | "Library" | "Stores" | "Settings" | "Add game";
@@ -42,6 +48,13 @@ export default function Pages({
   config,
   onChange,
   onNavigate,
+  games,
+  setGames,
+  loaded,
+  loadError,
+  steamError,
+  libraryVersion,
+  onReloadLibrary,
 }: {
   detail: { id: number; origin: Page } | null;
   onOpenGame: (id: number, trigger: string) => void;
@@ -53,33 +66,50 @@ export default function Pages({
   config: Config;
   onChange: (config: Config) => void;
   onNavigate: (page: Page) => void;
+  games: Game[];
+  setGames: Dispatch<SetStateAction<Game[]>>;
+  loaded: boolean;
+  loadError: string;
+  steamError: string;
+  libraryVersion: number;
+  onReloadLibrary: () => void;
 }) {
-  const [games, setGames] = useState(sampleGames);
-  const [loaded, setLoaded] = useState(false);
-  const [loadError, setLoadError] = useState("");
   const [picking, setPicking] = useState(false);
   const [added, setAdded] = useState<Game | null>(null);
   const [pickError, setPickError] = useState("");
-  const [currentId, setCurrentId] = useState(sampleGames[0].id);
+  const [currentId, setCurrentId] = useState<number | null>(null);
   const [filter, setFilter] = useState<Filter>("All");
-  const current = games.find((game) => game.id === currentId)!;
+  const current = games.find((game) => game.id === currentId) ?? games[0];
   const selected = games.find((game) => game.id === detail?.id);
+  const requestedDetails = useRef<Set<number>>(new Set());
   useEffect(() => {
-    let active = true;
-    loadGames()
-      .then((saved) => {
-        if (active) setGames(saved);
+    requestedDetails.current.clear();
+  }, [libraryVersion]);
+  useEffect(() => {
+    if (!isTauri() || !selected || selected.store !== "Steam") return;
+    const id = selected.id;
+    if (requestedDetails.current.has(id)) return;
+    requestedDetails.current.add(id);
+    loadSteamDetails(selected)
+      .then((details) => {
+        setGames((old) =>
+          old.map((game) =>
+            game.id === id
+              ? {
+                  ...game,
+                  ...details,
+                  name: game.name,
+                  favorite: game.favorite,
+                  art: { ...(details.art ?? {}), ...game.art },
+                }
+              : game,
+          ),
+        );
       })
-      .catch((error) => {
-        if (active) setLoadError(String(error));
-      })
-      .finally(() => {
-        if (active) setLoaded(true);
+      .catch(() => {
+        requestedDetails.current.delete(id);
       });
-    return () => {
-      active = false;
-    };
-  }, []);
+  }, [selected?.id]);
   async function save(next: Game) {
     await saveGame(next);
     setGames((old) => old.map((game) => (game.id === next.id ? next : game)));
@@ -127,10 +157,11 @@ export default function Pages({
       <div className="page-viewport">
         {pages.map(({ label: page }, index) => {
           const active = index === activeIndex;
+          const libraryList = page === "Library" && !(detail && selected);
           return (
             <section
               key={page}
-              className="page"
+              className={`page${libraryList ? " page-library" : ""}`}
               aria-label={page}
               inert={!active}
               aria-hidden={!active}
@@ -179,13 +210,19 @@ export default function Pages({
                   ) : (
                     <Library
                       games={games}
+                      loaded={loaded}
+                      steamError={steamError}
                       filter={filter}
                       setFilter={setFilter}
                       onOpen={onOpenGame}
                     />
                   )
                 ) : page === "Stores" ? (
-                  <Stores config={config} onChange={onChange} />
+                  <Stores
+                    config={config}
+                    onChange={onChange}
+                    onSteamChange={onReloadLibrary}
+                  />
                 ) : page === "Settings" ? (
                   <Settings config={config} onChange={onChange} />
                 ) : (
@@ -245,7 +282,7 @@ function Home({
   onNavigate,
 }: {
   config: Config;
-  current: Game;
+  current?: Game;
   games: Game[];
   onOpen: (id: number, trigger: string) => void;
   onNavigate: (page: Page) => void;
@@ -261,6 +298,7 @@ function Home({
   );
 
   async function play() {
+    if (!current) return;
     if (timer.current) window.clearTimeout(timer.current);
     try {
       setStatus(await playGame(current));
@@ -281,32 +319,59 @@ function Home({
     <>
       <h1>Home</h1>
       <div className="home-hero">
-        <article className="hero-card">
-          <p className="overline">Continue playing</p>
-          <h2 className="hero-title">{current.name}</h2>
-          <p className="hero-meta">
-            {storeLabel(current.store)}
-            {current.lastPlayed && ` · Last played ${current.lastPlayed}`}
-          </p>
-          <div className="hero-actions">
-            <button type="button" className="btn-filled" onClick={play}>
-              {current.installed ? "Play" : "Install"}
-            </button>
-            <button
-              type="button"
-              className="btn-outline-light"
-              id="hero-details"
-              onClick={() => onOpen(current.id, "hero-details")}
-            >
-              Details
-            </button>
-          </div>
-          {status && (
-            <p className="hero-status" role="status">
-              {status}
+        {current ? (
+          <article className="hero-card">
+            <p className="overline">Continue playing</p>
+            <h2 className="hero-title">{current.name}</h2>
+            <p className="hero-meta">
+              {storeLabel(current.store)}
+              {current.lastPlayed && ` · Last played ${current.lastPlayed}`}
             </p>
-          )}
-        </article>
+            <div className="hero-actions">
+              <button type="button" className="btn-filled" onClick={play}>
+                {current.installed ? "Play" : "Install"}
+              </button>
+              <button
+                type="button"
+                className="btn-outline-light"
+                id="hero-details"
+                onClick={() => onOpen(current.id, "hero-details")}
+              >
+                Details
+              </button>
+            </div>
+            {status && (
+              <p className="hero-status" role="status">
+                {status}
+              </p>
+            )}
+          </article>
+        ) : (
+          <article className="hero-card">
+            <p className="overline">Your library</p>
+            <h2 className="hero-title">No games yet</h2>
+            <p className="hero-meta">
+              Log in to Steam on the Stores page to load your games, or add a
+              game.
+            </p>
+            <div className="hero-actions">
+              <button
+                type="button"
+                className="btn-filled"
+                onClick={() => onNavigate("Stores")}
+              >
+                Log in to Steam
+              </button>
+              <button
+                type="button"
+                className="btn-outline-light"
+                onClick={() => onNavigate("Add game")}
+              >
+                Add a game
+              </button>
+            </div>
+          </article>
+        )}
         <article className="card stores-card">
           <h2 className="section-title">Your stores</h2>
           {stores.length ? (
@@ -338,32 +403,42 @@ function Home({
           See all
         </button>
       </div>
-      <div className="recent-row">
-        {recent.map((game) => (
-          <button
-            key={game.id}
-            type="button"
-            className="game-card"
-            id={`recent-${game.id}`}
-            aria-label={`Details for ${game.name}`}
-            onClick={() => onOpen(game.id, `recent-${game.id}`)}
-          >
-            <Cover game={game} wide />
-            <span className="game-name">{game.name}</span>
-          </button>
-        ))}
-      </div>
+      {recent.length ? (
+        <div className="recent-row">
+          {recent.map((game) => (
+            <button
+              key={game.id}
+              type="button"
+              className="game-card"
+              id={`recent-${game.id}`}
+              aria-label={`Details for ${game.name}`}
+              onClick={() => onOpen(game.id, `recent-${game.id}`)}
+            >
+              <Cover game={game} wide />
+              <span className="game-name">{game.name}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="empty">No recently played games yet.</p>
+      )}
     </>
   );
 }
 
+const libraryChunk = 120;
+
 function Library({
   games,
+  loaded,
+  steamError,
   filter,
   setFilter,
   onOpen,
 }: {
   games: Game[];
+  loaded: boolean;
+  steamError: string;
   filter: Filter;
   setFilter: (filter: Filter) => void;
   onOpen: (id: number, trigger: string) => void;
@@ -374,10 +449,30 @@ function Library({
     if (filter === "Epic Games") return game.store === "Epic";
     return game.store === filter;
   });
+  const [visibleCount, setVisibleCount] = useState(libraryChunk);
+  const sentinel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    setVisibleCount(libraryChunk);
+  }, [filter, games.length]);
+  useEffect(() => {
+    const node = sentinel.current;
+    if (!node || visibleCount >= shown.length) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((count) => Math.min(count + libraryChunk, shown.length));
+        }
+      },
+      { root: node.closest(".page"), rootMargin: "1200px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [visibleCount, shown.length]);
 
   return (
     <>
       <h1>Library</h1>
+      {steamError && <p role="alert">{steamError}</p>}
       <div className="chips" role="group" aria-label="Filter games">
         {filters.map((name) => (
           <button
@@ -391,9 +486,13 @@ function Library({
           </button>
         ))}
       </div>
-      {shown.length ? (
+      {!loaded ? (
+        <p className="empty" role="status">
+          Loading games…
+        </p>
+      ) : shown.length ? (
         <div className="library-grid">
-          {shown.map((game) => (
+          {shown.slice(0, visibleCount).map((game) => (
             <button
               key={game.id}
               id={`library-${game.id}`}
@@ -404,9 +503,20 @@ function Library({
               <span className="game-name">{game.name}</span>
             </button>
           ))}
+          {visibleCount < shown.length && (
+            <div
+              ref={sentinel}
+              className="library-sentinel"
+              aria-hidden="true"
+            />
+          )}
         </div>
       ) : (
-        <p className="empty">No games match this filter.</p>
+        <p className="empty">
+          {games.length === 0
+            ? "Your library is empty. Log in to Steam on the Stores page to load your games, or add a game."
+            : "No games match this filter."}
+        </p>
       )}
     </>
   );
@@ -415,14 +525,81 @@ function Library({
 function Stores({
   config,
   onChange,
+  onSteamChange,
 }: {
   config: Config;
   onChange: (config: Config) => void;
+  onSteamChange: () => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
+  const [steam, setSteam] = useState<SteamAccount | null>(null);
+  const [steamError, setSteamError] = useState("");
   const stores = config.accounts.stores;
+  const latest = useRef(config);
+  latest.current = config;
 
-  function manage(id: "Steam" | "Epic") {
+  function setSteamStore(connected: boolean) {
+    const current = latest.current;
+    const list = current.accounts.stores;
+    const next = connected
+      ? list.includes("Steam")
+        ? list
+        : [...list, "Steam"]
+      : list.filter((store) => store !== "Steam");
+    if (next.length === list.length) return;
+    onChange({ ...current, accounts: { stores: next } });
+  }
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    steamAccount()
+      .then((account) => {
+        if (!active) return;
+        setSteam(account);
+        setSteamStore(!!account);
+      })
+      .catch((error) => {
+        if (active) setSteamError(String(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function logInToSteam() {
+    if (busy) return;
+    setBusy("Steam");
+    setSteamError("");
+    try {
+      const account = await steamLogin();
+      setSteam(account);
+      setSteamStore(true);
+      onSteamChange();
+    } catch (error) {
+      setSteamError(String(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function logOutOfSteam() {
+    if (busy) return;
+    setBusy("Steam");
+    setSteamError("");
+    try {
+      await steamLogout();
+      setSteam(null);
+      setSteamStore(false);
+      onSteamChange();
+    } catch (error) {
+      setSteamError(String(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function manageEpic(id: "Epic") {
     if (busy) return;
     if (stores.includes(id)) {
       onChange({
@@ -442,39 +619,80 @@ function Stores({
     }, 1000);
   }
 
+  const steamStatus =
+    busy === "Steam"
+      ? steam
+        ? "Logging out…"
+        : "Waiting for the Steam login window…"
+      : steam
+        ? `Logged in as ${steam.name}`
+        : "Not connected";
+
   return (
     <>
       <h1>Stores</h1>
       <div className="store-rows">
-        {storeRows.map((store) => {
-          const connected = !store.soon && stores.includes(store.id);
-          const status = store.soon
-            ? "Soon"
-            : busy === store.id
-              ? "Connecting…"
-              : connected
-                ? "Connected"
-                : "Not connected";
-          return (
-            <article key={store.id} className="store-row">
-              <span className="store-row-icon">
-                <SymbolIcon src={storeIcon} />
-              </span>
-              <div className="store-row-text">
-                <h2>{store.name}</h2>
-                <p role={busy === store.id ? "status" : undefined}>{status}</p>
-              </div>
-              <button
-                type="button"
-                className="btn-tonal"
-                disabled={store.soon || busy === store.id}
-                onClick={() => manage(store.id as "Steam" | "Epic")}
-              >
-                Manage
-              </button>
-            </article>
-          );
-        })}
+        <article className="store-row">
+          <span className="store-row-icon">
+            {steam?.avatar ? (
+              <img src={steam.avatar} alt="" />
+            ) : (
+              <SymbolIcon src={storeIcon} />
+            )}
+          </span>
+          <div className="store-row-text">
+            <h2>Steam</h2>
+            <p role={busy === "Steam" ? "status" : undefined}>{steamStatus}</p>
+          </div>
+          <button
+            type="button"
+            className="btn-tonal"
+            disabled={busy === "Steam"}
+            onClick={steam ? logOutOfSteam : logInToSteam}
+          >
+            {busy === "Steam"
+              ? steam
+                ? "Logging out…"
+                : "Opening Steam…"
+              : steam
+                ? "Log out"
+                : "Log in"}
+          </button>
+        </article>
+        {steamError && <p role="alert">{steamError}</p>}
+        {storeRows
+          .filter((store) => store.id !== "Steam")
+          .map((store) => {
+            const connected = !store.soon && stores.includes(store.id);
+            const status = store.soon
+              ? "Soon"
+              : busy === store.id
+                ? "Connecting…"
+                : connected
+                  ? "Connected"
+                  : "Not connected";
+            return (
+              <article key={store.id} className="store-row">
+                <span className="store-row-icon">
+                  <SymbolIcon src={storeIcon} />
+                </span>
+                <div className="store-row-text">
+                  <h2>{store.name}</h2>
+                  <p role={busy === store.id ? "status" : undefined}>
+                    {status}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-tonal"
+                  disabled={store.soon || busy === store.id}
+                  onClick={() => manageEpic(store.id as "Epic")}
+                >
+                  Manage
+                </button>
+              </article>
+            );
+          })}
       </div>
     </>
   );

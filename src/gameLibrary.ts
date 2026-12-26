@@ -1,4 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import {
+  steamAccount,
+  steamGameDetails,
+  steamGames,
+  steamGamesCached,
+  type SteamEntry,
+} from "./steam";
 
 export const artSlots = [
   { key: "cover", label: "Cover", size: "600 × 900 px" },
@@ -23,52 +30,8 @@ export type Game = CustomGame & {
   description: string;
   genres: string[];
   achievements?: [number, number];
+  achievementTotal?: number;
 };
-
-const details = [
-  {
-    description:
-      "Follow a forgotten railway through the highlands. Restore each station and find a route across the valley.",
-    genres: ["Adventure", "Exploration"],
-  },
-  {
-    description:
-      "Build a tiny island workshop and piece together machines from the parts that wash ashore.",
-    genres: ["Puzzle", "Building"],
-  },
-  {
-    description:
-      "Race a solar glider through a shifting network of gates above the clouds.",
-    genres: ["Racing", "Arcade"],
-  },
-];
-const lastPlayed = [
-  "2 hours ago",
-  "Yesterday",
-  "3 days ago",
-  "Last week",
-  "2 weeks ago",
-  "3 weeks ago",
-  "Last month",
-  "Last month",
-  "2 months ago",
-  "3 months ago",
-  "4 months ago",
-  "5 months ago",
-];
-export const sampleGames: Game[] = lastPlayed.map((last, i) => ({
-  ...details[i % details.length],
-  id: i + 1,
-  name: `Game ${i + 1}`,
-  store: i % 2 ? "Epic" : "Steam",
-  favorite: i % 3 === 0,
-  art: {},
-  installed: i % 4 !== 2,
-  lastPlayed: last,
-  playtime: i % 3 === 0 ? "18 h 42 m" : undefined,
-  size: i % 4 === 2 ? undefined : "4.8 GB",
-  achievements: i % 3 === 0 ? [8, 24] : undefined,
-}));
 
 function openLibrary(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -80,18 +43,14 @@ function openLibrary(): Promise<IDBDatabase> {
   });
 }
 
-async function loadDemoGames(): Promise<Game[]> {
+async function loadSaved(): Promise<CustomGame[]> {
   const db = await openLibrary();
   try {
-    const saved = await new Promise<CustomGame[]>((resolve, reject) => {
+    return await new Promise<CustomGame[]>((resolve, reject) => {
       const request = db.transaction("games").objectStore("games").getAll();
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
-    return sampleGames.map((game) => ({
-      ...game,
-      ...saved.find((record) => record.id === game.id),
-    }));
   } finally {
     db.close();
   }
@@ -109,12 +68,132 @@ function localGame(entry: LocalEntry): Game {
   };
 }
 
-export async function loadGames(): Promise<Game[]> {
-  const [demo, local] = await Promise.all([
-    loadDemoGames(),
-    isTauri() ? invoke<LocalEntry[]>("load_local_games") : Promise.resolve([]),
-  ]);
-  return [...local.map(localGame), ...demo];
+function formatPlaytime(minutes: number): string | undefined {
+  if (minutes <= 0) return undefined;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours && rest) return `${hours} h ${rest} m`;
+  return hours ? `${hours} h` : `${rest} m`;
+}
+
+function formatLastPlayed(seconds: number | null): string | undefined {
+  if (!seconds) return undefined;
+  const minutes = Math.floor((Date.now() - seconds * 1000) / 60000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "Yesterday";
+  if (days < 30) return `${days} days ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months} month${months === 1 ? "" : "s"} ago`;
+  const years = Math.floor(days / 365);
+  return `${years} year${years === 1 ? "" : "s"} ago`;
+}
+
+function steamGame(entry: SteamEntry): Game {
+  return {
+    id: -entry.appid,
+    name: entry.name,
+    store: "Steam",
+    favorite: false,
+    art: {
+      cover: entry.cover,
+      wide: entry.wide,
+      ...(entry.icon ? { icon: entry.icon } : {}),
+    },
+    installed: false,
+    playtime: formatPlaytime(entry.playtimeMinutes),
+    lastPlayed: formatLastPlayed(entry.lastPlayedAt),
+    description: "",
+    genres: [],
+  };
+}
+
+export async function loadSteamDetails(game: Game): Promise<Partial<Game>> {
+  const details = await steamGameDetails(-game.id);
+  const art: Artwork = {};
+  if (details.background) art.background = details.background;
+  if (details.logo) art.logo = details.logo;
+  return {
+    description: details.description,
+    genres: details.genres,
+    ...(details.achievementTotal
+      ? { achievementTotal: details.achievementTotal }
+      : {}),
+    ...(details.achievements ? { achievements: details.achievements } : {}),
+    art,
+  };
+}
+
+export type LibraryLoad = {
+  games: Game[];
+  steamError: string;
+  steamCount: number;
+};
+
+type BaseLibrary = {
+  local: Game[];
+  saved: CustomGame[];
+};
+
+async function baseLibrary(): Promise<BaseLibrary> {
+  let local: LocalEntry[] = [];
+  if (isTauri()) {
+    local = await invoke<LocalEntry[]>("load_local_games");
+  }
+  let saved: CustomGame[] = [];
+  try {
+    saved = await loadSaved();
+  } catch {
+    saved = [];
+  }
+  return { local: local.map(localGame), saved };
+}
+
+function combine(base: BaseLibrary, steam: Game[]): Game[] {
+  const merged = steam.map((game) => {
+    const record = base.saved.find((item) => item.id === game.id);
+    return record ? { ...game, ...record } : game;
+  });
+  return [...base.local, ...merged];
+}
+
+// Read the saved Steam game list first so the loading screen closes fast.
+export async function loadGames(): Promise<LibraryLoad> {
+  const base = await baseLibrary();
+  let steam: Game[] = [];
+  let steamError = "";
+  if (isTauri()) {
+    try {
+      const account = await steamAccount();
+      if (account) {
+        steam = (await steamGamesCached()).map(steamGame);
+      }
+    } catch (error) {
+      steamError = String(error);
+    }
+  }
+  return {
+    games: combine(base, steam),
+    steamError,
+    steamCount: steam.length,
+  };
+}
+
+// Check Steam for new games after launch, then update the saved list.
+export async function refreshSteamGames(): Promise<LibraryLoad | null> {
+  if (!isTauri()) return null;
+  const account = await steamAccount();
+  if (!account) return null;
+  const base = await baseLibrary();
+  const steam = (await steamGames()).map(steamGame);
+  return {
+    games: combine(base, steam),
+    steamError: "",
+    steamCount: steam.length,
+  };
 }
 
 export async function pickGame(): Promise<Game | null> {
@@ -123,14 +202,22 @@ export async function pickGame(): Promise<Game | null> {
 }
 
 export async function playGame(game: Game): Promise<string> {
-  if (game.store === "Local") await invoke("launch_game", { id: game.id });
+  if (game.store === "Local") {
+    await invoke("launch_game", { id: game.id });
+    return `Launching ${game.name}…`;
+  }
+  if (game.store === "Steam") {
+    return game.installed
+      ? `Launching ${game.name}…`
+      : "Installing Steam games from Tintcade is not built yet.";
+  }
   return game.installed
     ? `Launching ${game.name}…`
-    : "Install requested for this demo game.";
+    : "Installing this game is not built yet.";
 }
 
 export async function showGameFolder(game: Game): Promise<string> {
-  if (game.store !== "Local") return "This demo game has no install folder.";
+  if (game.store !== "Local") return "This game has no install folder yet.";
   await invoke("show_game_folder", { id: game.id });
   return "";
 }

@@ -254,7 +254,15 @@ md-filled-tonal-icon-button::part(ripple) {
   height: 100%;
   fill: currentColor;
 }
-.screen:is(.expanding, .dimming, .restoring, .shrinking, .branding, .loading)
+.screen:is(
+    .expanding,
+    .dimming,
+    .restoring,
+    .shrinking,
+    .branding,
+    .loading-fade,
+    .loading
+  )
   .sound {
   visibility: hidden;
 }
@@ -321,6 +329,53 @@ md-filled-tonal-icon-button::part(ripple) {
   animation: brand-move 1250ms cubic-bezier(0.2, 0, 0, 1) 800ms both;
   z-index: 4;
   pointer-events: none;
+}
+.loading-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 40px;
+  background: var(--md-sys-color-surface);
+  transition: opacity 400ms cubic-bezier(0.2, 0, 0, 1);
+}
+.loading-screen.fading {
+  opacity: 0;
+}
+.loading-brand {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: 72px;
+}
+.loading-brand .brand-mark {
+  width: 54px;
+  height: 72px;
+}
+.loading-name {
+  font-size: 46px;
+  font-weight: 700;
+  line-height: 72px;
+  white-space: nowrap;
+}
+.loading-label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 15px;
+}
+.loading-spinner {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--md-sys-shape-corner-full);
+  border: 3px solid var(--md-sys-color-outline-variant);
+  border-top-color: var(--md-sys-color-primary);
+  animation: spin 900ms linear infinite;
 }
 .brand-mark {
   display: block;
@@ -562,6 +617,11 @@ md-filled-tonal-icon-button::part(ripple) {
     transform: translateX(0);
   }
 }
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 @keyframes brand-move {
   from {
     transform: translate(0px, 0px) scale(1);
@@ -681,6 +741,12 @@ md-filled-tonal-icon-button::part(ripple) {
   }
   .screen .drop {
     animation-duration: 1ms;
+  }
+  .loading-screen {
+    transition: none;
+  }
+  .loading-spinner {
+    animation: none;
   }
   .brand-intro,
   .brand-intro.falling {
