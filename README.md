@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/icon.svg" alt="Tintcade icon" width="128" />
+<img src="assets/logo.svg" alt="Tintcade icon" width="128" />
 
 # Tintcade
 
@@ -60,9 +60,7 @@ Grab the code:
 ```bash
 git clone https://github.com/noxygalaxy/tintcade.git
 cd tintcade
-pnpm tauri build
-cd src-tauri/target/release
-./tintcade
+flutter run
 ```
 
 <p align="center"><img src="assets/readme/wave.svg" alt="" width="60%" /></p>
