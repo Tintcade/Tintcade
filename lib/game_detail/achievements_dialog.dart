@@ -1,0 +1,386 @@
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../achievements.dart';
+import '../art_cache.dart';
+import '../epic.dart';
+import '../game_library.dart';
+import '../smooth_scroll.dart';
+import '../tokens.dart';
+import '../widgets.dart';
+import 'achievement_progress.dart';
+import 'achievement_sets.dart';
+
+class AchievementsDialog extends StatefulWidget {
+  const AchievementsDialog({super.key, required this.game});
+
+  final ValueNotifier<Game> game;
+
+  @override
+  State<AchievementsDialog> createState() => AchievementsDialogState();
+}
+
+class AchievementsDialogState extends State<AchievementsDialog> {
+  final SmoothScrollController _scroll = SmoothScrollController();
+  late String _tab = effectiveAchievementStore(widget.game.value);
+  bool? _epicSignedIn;
+
+  @override
+  void initState() {
+    super.initState();
+    if (achievementStores(widget.game.value).contains('Epic')) {
+      epicAccount().then((account) {
+        if (mounted) setState(() => _epicSignedIn = account != null);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  String _emptyMessage(String tab) {
+    if (tab == 'Epic') {
+      if (_epicSignedIn == false) {
+        return 'Log in to Epic Games in Stores to load Epic achievements.';
+      }
+      if (_epicSignedIn == true) {
+        return 'No Epic achievements are available for this game.';
+      }
+      return 'No Epic achievements loaded.';
+    }
+    if (tab == 'Steam') {
+      return 'Steam achievements are not loaded for this game.';
+    }
+    return 'No achievements found for this game.';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Shortcuts(
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
+          },
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              DismissIntent: CallbackAction<DismissIntent>(
+                onInvoke: (_) {
+                  Navigator.of(context).pop();
+                  return null;
+                },
+              ),
+            },
+            child: Focus(
+              autofocus: true,
+              child: ValueListenableBuilder<Game>(
+                valueListenable: widget.game,
+                builder: (context, game, _) {
+                  final stores = achievementStores(game);
+                  final tabs = <(String, String)>[
+                    for (final store in stores) (store, storeLabel(store)),
+                    ('Total', 'Total'),
+                  ];
+                  final currentTab = tabs.any((tab) => tab.$1 == _tab)
+                      ? _tab
+                      : 'Total';
+                  final set = currentTab == 'Total'
+                      ? totalSet(game)
+                      : setForStore(game, currentTab);
+                  final items = set?.items ?? const <GameAchievement>[];
+                  final total = set?.totalCount;
+                  final unlocked = set?.unlockedCount;
+                  final multipleStores = stores.length > 1;
+                  final percent = unlocked != null &&
+                          total != null &&
+                          total > 0
+                      ? (100 * unlocked / total).round()
+                      : null;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 20, 16, 8),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Achievements',
+                                    style: gs(24,
+                                        weight: 700, color: C.onSurface),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    game.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: gs(14,
+                                        color: C.onSurfaceVariant),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Pressable(
+                              onTap: () => Navigator.of(context).pop(),
+                              focusRadius: S.full,
+                              semanticLabel: 'Close achievements',
+                              builder: (context, state) {
+                                return Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: state.hovered
+                                        ? C.surfaceContainerHighest
+                                        : Colors.transparent,
+                                    borderRadius:
+                                        BorderRadius.circular(S.full),
+                                  ),
+                                  child: const SymbolIcon(
+                                    'close',
+                                    size: 22,
+                                    color: C.onSurfaceVariant,
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final tab in tabs)
+                              ChipButton(
+                                label: tab.$2,
+                                selected: currentTab == tab.$1,
+                                onTap: () {
+                                  setState(() => _tab = tab.$1);
+                                  if (_scroll.hasClients) _scroll.jumpTo(0);
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (total != null) ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 18, 24, 0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (unlocked != null) ...[
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      '$unlocked / $total',
+                                      style: gs(28,
+                                          weight: 600,
+                                          lineHeight: 1.2,
+                                          color: C.onSurface),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 3),
+                                      child: Text(
+                                        '${percent ?? 0}% complete',
+                                        style: gs(14,
+                                            color: C.onSurfaceVariant),
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    if (currentTab != 'Total' && multipleStores)
+                                      Padding(
+                                        padding: const EdgeInsets.only(bottom: 3),
+                                        child: Text(
+                                          storeLabel(currentTab),
+                                          style: gs(14,
+                                              color: C.onSurfaceVariant),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                AchievementProgress(
+                                  value: unlocked,
+                                  max: total,
+                                ),
+                              ] else
+                                Text(
+                                  '$total achievements',
+                                  style: gs(20,
+                                      weight: 500, color: C.onSurface),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                      ] else
+                        const SizedBox(height: 8),
+                      Expanded(
+                        child: items.isEmpty
+                            ? Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                                child: Align(
+                                  alignment: Alignment.topLeft,
+                                  child: Text(
+                                    _emptyMessage(currentTab),
+                                    style: gs(15,
+                                        lineHeight: 22 / 15,
+                                        color: C.onSurfaceVariant),
+                                  ),
+                                ),
+                              )
+                            : Scrollbar(
+                                controller: _scroll,
+                                thumbVisibility: false,
+                                radius: const Radius.circular(3),
+                                thickness: 5,
+                                child: ListView.separated(
+                                  controller: _scroll,
+                                  padding: const EdgeInsets.fromLTRB(
+                                      24, 0, 24, 24),
+                                  itemCount: items.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(height: 8),
+                                  itemBuilder: (context, index) =>
+                                      _AchievementRow(
+                                    item: items[index],
+                                    showStore: currentTab == 'Total' &&
+                                        multipleStores,
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+    );
+  }
+}
+
+class _AchievementRow extends StatelessWidget {
+  const _AchievementRow({required this.item, required this.showStore});
+
+  final GameAchievement item;
+  final bool showStore;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasIcon = item.icon != null && item.icon!.isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: C.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(S.l),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Opacity(
+            opacity: item.unlocked ? 1 : 0.5,
+            child: Container(
+              width: 48,
+              height: 48,
+              alignment: Alignment.center,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: C.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(S.m),
+              ),
+              child: hasIcon
+                  ? ArtImage(url: item.icon, fit: BoxFit.cover)
+                  : SymbolIcon(
+                      item.unlocked ? 'emoji_events' : 'lock',
+                      size: 22,
+                      color: item.unlocked
+                          ? C.primary
+                          : C.onSurfaceVariant,
+                    ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        item.title,
+                        style: gs(15,
+                            weight: 600,
+                            lineHeight: 20 / 15,
+                            color: item.unlocked
+                                ? C.onSurface
+                                : C.onSurfaceVariant),
+                      ),
+                    ),
+                    if (showStore && item.store.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: C.secondaryContainer,
+                            borderRadius: BorderRadius.circular(S.full),
+                          ),
+                          child: Text(
+                            storeLabel(item.store),
+                            style: gs(11,
+                                weight: 500,
+                                color: C.onSecondaryContainer),
+                          ),
+                        ),
+                      ),
+                    if (item.unlocked)
+                      const Padding(
+                        padding: EdgeInsets.only(left: 8),
+                        child: SymbolIcon(
+                          'check',
+                          size: 18,
+                          color: C.primary,
+                        ),
+                      ),
+                  ],
+                ),
+                if (item.description.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      item.description,
+                      style: gs(13.33,
+                          lineHeight: 1.35, color: C.onSurfaceVariant),
+                    ),
+                  ),
+                if (item.unlocked && item.unlockedAt != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Unlocked ${item.unlockedAt}',
+                      style: gs(12, color: C.primary),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+

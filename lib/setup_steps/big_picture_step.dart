@@ -1,0 +1,381 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../tokens.dart';
+import '../widgets.dart';
+import 'toggle.dart';
+
+class BigPictureStep extends StatefulWidget {
+  const BigPictureStep({
+    super.key,
+    required this.active,
+    required this.volume,
+    required this.startInBigPicture,
+    required this.onVolumeChange,
+    required this.onStartInBigPictureChange,
+  });
+
+  final bool active;
+  final int volume;
+  final bool startInBigPicture;
+  final ValueChanged<int> onVolumeChange;
+  final ValueChanged<bool> onStartInBigPictureChange;
+
+  @override
+  State<BigPictureStep> createState() => _BigPictureStepState();
+}
+
+class _BigPictureStepState extends State<BigPictureStep> {
+  bool _testing = false;
+  String _status = '';
+  Timer? _timer;
+
+  @override
+  void didUpdateWidget(covariant BigPictureStep oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ((!widget.active || !_testing) && _timer != null) {
+      _stopTest();
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _startTest() {
+    setState(() {
+      _testing = true;
+      _status = 'Connect a controller and press a button.';
+    });
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      if (mounted && _status != 'Connect a controller and press a button.') {
+        setState(() => _status = 'Connect a controller and press a button.');
+      }
+    });
+  }
+
+  void _stopTest() {
+    _timer?.cancel();
+    _timer = null;
+    if (mounted) {
+      setState(() => _testing = false);
+    } else {
+      _testing = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final volume = widget.volume;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_testing)
+          MDButton(
+            label: 'Stop controller test',
+            kind: MDButtonKind.tonal,
+            height: 48,
+            textSize: 14,
+            onTap: _stopTest,
+          )
+        else
+          MDButton(
+            label: 'Test controller',
+            kind: MDButtonKind.outlined,
+            height: 48,
+            textSize: 14,
+            onTap: _startTest,
+          ),
+        if (_testing) ...[
+          const SizedBox(height: 8),
+          Text(_status, style: gs(13.33, color: C.onSurfaceVariant)),
+        ],
+        const SizedBox(height: 8),
+        _VolumeControl(
+          volume: volume,
+          onChanged: widget.onVolumeChange,
+        ),
+        const SizedBox(height: 8),
+        Toggle(
+          label: 'Start in Big Picture',
+          checked: widget.startInBigPicture,
+          onChange: widget.onStartInBigPictureChange,
+        ),
+      ],
+    );
+  }
+}
+
+class _VolumeControl extends StatefulWidget {
+  const _VolumeControl({required this.volume, required this.onChanged});
+
+  final int volume;
+  final ValueChanged<int> onChanged;
+
+  @override
+  State<_VolumeControl> createState() => _VolumeControlState();
+}
+
+class _VolumeDownIntent extends Intent {
+  const _VolumeDownIntent();
+}
+
+class _VolumeUpIntent extends Intent {
+  const _VolumeUpIntent();
+}
+
+class _VolumePageDownIntent extends Intent {
+  const _VolumePageDownIntent();
+}
+
+class _VolumePageUpIntent extends Intent {
+  const _VolumePageUpIntent();
+}
+
+class _VolumeStartIntent extends Intent {
+  const _VolumeStartIntent();
+}
+
+class _VolumeEndIntent extends Intent {
+  const _VolumeEndIntent();
+}
+
+class _VolumeControlState extends State<_VolumeControl> {
+  bool _focused = false;
+
+  void _set(int value) {
+    final next = value.clamp(0, 100);
+    if (next != widget.volume) widget.onChanged(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget row = SettingRow(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+      minHeight: 0,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('Sound volume', style: gs(16))),
+              Text(
+                '${widget.volume}%',
+                style: gs(16, weight: 500, color: C.primary).copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          _VolumeSlider(
+            volume: widget.volume,
+            onChanged: _set,
+            onFocusChange: (value) => setState(() => _focused = value),
+            semanticLabel: 'Sound volume',
+          ),
+        ],
+      ),
+    );
+    if (_focused) {
+      row = CustomPaint(
+        foregroundPainter: const _RowFocusPainter(),
+        child: row,
+      );
+    }
+    return row;
+  }
+}
+
+class _RowFocusPainter extends CustomPainter {
+  const _RowFocusPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Rect.fromLTWH(-3.5, -3.5, size.width + 7, size.height + 7);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(S.l + 2)),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = C.primary,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _RowFocusPainter oldDelegate) => false;
+}
+
+class _VolumeSlider extends StatefulWidget {
+  const _VolumeSlider({
+    required this.volume,
+    required this.onChanged,
+    required this.onFocusChange,
+    required this.semanticLabel,
+  });
+
+  final int volume;
+  final ValueChanged<int> onChanged;
+  final ValueChanged<bool> onFocusChange;
+  final String semanticLabel;
+
+  @override
+  State<_VolumeSlider> createState() => _VolumeSliderState();
+}
+
+class _VolumeSliderState extends State<_VolumeSlider> {
+  final FocusNode _focusNode = FocusNode();
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _setFromX(double x, double width) {
+    final trackWidth = width - 4;
+    if (trackWidth <= 0) return;
+    final fraction = ((x - 2) / trackWidth).clamp(0.0, 1.0);
+    widget.onChanged((fraction * 100).round());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      slider: true,
+      label: widget.semanticLabel,
+      value: '${widget.volume}%',
+      child: FocusableActionDetector(
+        focusNode: _focusNode,
+        mouseCursor: SystemMouseCursors.click,
+        onShowFocusHighlight: widget.onFocusChange,
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.arrowLeft): _VolumeDownIntent(),
+          SingleActivator(LogicalKeyboardKey.arrowDown): _VolumeDownIntent(),
+          SingleActivator(LogicalKeyboardKey.arrowRight): _VolumeUpIntent(),
+          SingleActivator(LogicalKeyboardKey.arrowUp): _VolumeUpIntent(),
+          SingleActivator(LogicalKeyboardKey.pageDown): _VolumePageDownIntent(),
+          SingleActivator(LogicalKeyboardKey.pageUp): _VolumePageUpIntent(),
+          SingleActivator(LogicalKeyboardKey.home): _VolumeStartIntent(),
+          SingleActivator(LogicalKeyboardKey.end): _VolumeEndIntent(),
+        },
+        actions: <Type, Action<Intent>>{
+          _VolumeDownIntent: CallbackAction<_VolumeDownIntent>(
+            onInvoke: (_) {
+              widget.onChanged((widget.volume - 1).clamp(0, 100));
+              return null;
+            },
+          ),
+          _VolumeUpIntent: CallbackAction<_VolumeUpIntent>(
+            onInvoke: (_) {
+              widget.onChanged((widget.volume + 1).clamp(0, 100));
+              return null;
+            },
+          ),
+          _VolumePageDownIntent: CallbackAction<_VolumePageDownIntent>(
+            onInvoke: (_) {
+              widget.onChanged((widget.volume - 10).clamp(0, 100));
+              return null;
+            },
+          ),
+          _VolumePageUpIntent: CallbackAction<_VolumePageUpIntent>(
+            onInvoke: (_) {
+              widget.onChanged((widget.volume + 10).clamp(0, 100));
+              return null;
+            },
+          ),
+          _VolumeStartIntent: CallbackAction<_VolumeStartIntent>(
+            onInvoke: (_) {
+              widget.onChanged(0);
+              return null;
+            },
+          ),
+          _VolumeEndIntent: CallbackAction<_VolumeEndIntent>(
+            onInvoke: (_) {
+              widget.onChanged(100);
+              return null;
+            },
+          ),
+        },
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            final trackWidth = width - 4;
+            final f = widget.volume / 100;
+            final filled = (trackWidth * f - 6).clamp(0.0, trackWidth);
+            final unfilled = (trackWidth - trackWidth * f - 6)
+                .clamp(0.0, trackWidth);
+            final indicatorCenter = 2 + trackWidth * f;
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (d) => _setFromX(d.localPosition.dx, width),
+              onPanStart: (d) => _setFromX(d.localPosition.dx, width),
+              onPanUpdate: (d) => _setFromX(d.localPosition.dx, width),
+              child: SizedBox(
+                height: 48,
+                width: width,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    if (filled > 0)
+                      Positioned(
+                        left: 2,
+                        top: 20,
+                        width: filled,
+                        height: 8,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: C.primary,
+                            borderRadius: const BorderRadius.only(
+                              topLeft: Radius.circular(8),
+                              bottomLeft: Radius.circular(8),
+                              topRight: Radius.circular(3),
+                              bottomRight: Radius.circular(3),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (unfilled > 0)
+                      Positioned(
+                        right: 2,
+                        top: 20,
+                        width: unfilled,
+                        height: 8,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: C.outlineVariant,
+                            borderRadius: const BorderRadius.only(
+                              topLeft: Radius.circular(3),
+                              bottomLeft: Radius.circular(3),
+                              topRight: Radius.circular(8),
+                              bottomRight: Radius.circular(8),
+                            ),
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      left: indicatorCenter - 2,
+                      top: 8,
+                      width: 4,
+                      height: 32,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: C.primary,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
