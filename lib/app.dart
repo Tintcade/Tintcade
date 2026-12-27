@@ -8,10 +8,13 @@ import 'package:material_ui/material_ui.dart';
 import 'art_cache.dart';
 import 'config.dart';
 import 'game_library.dart';
+import 'epic.dart';
 import 'logo.dart';
+import 'notifications.dart';
 import 'pages.dart';
 import 'platform.dart' show errorText;
 import 'setup.dart';
+import 'steam.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
@@ -108,10 +111,15 @@ List<Game> _mergeFresh(List<Game> old, List<Game> fresh) {
         game.copyWith(
           name: byId[game.id]!.name,
           favorite: byId[game.id]!.favorite,
+          steamAppId: byId[game.id]!.steamAppId,
+          installPath: byId[game.id]!.installPath,
+          installed: byId[game.id]!.installed || game.installed,
           description: byId[game.id]!.description,
           genres: byId[game.id]!.genres,
           achievements: byId[game.id]!.achievements,
           achievementTotal: byId[game.id]!.achievementTotal,
+          achievementSets: byId[game.id]!.achievementSets,
+          achievementPriority: byId[game.id]!.achievementPriority,
           art: mergeArt(byId[game.id]!.art, game.art),
         ),
   ];
@@ -216,7 +224,6 @@ class _AppScreenState extends State<AppScreen> {
     super.initState();
     _initAudio();
     _loadConfig();
-    _loadLibrary();
   }
 
   void _initAudio() {
@@ -290,8 +297,10 @@ class _AppScreenState extends State<AppScreen> {
     } catch (_) {
       loaded = Config.defaultConfig;
     }
+    notifications.enabled = loaded.soundNotifications;
     if (!mounted) return;
     setState(() => _config = loaded);
+    _loadLibrary();
     _checkLoadingDone();
   }
 
@@ -312,14 +321,29 @@ class _AppScreenState extends State<AppScreen> {
       });
     }
     try {
-      final result = await loadGames();
+      final config = _config;
+      final epic = config?.stores.contains('Epic') == true
+          ? await loadEpicLibrary() : <EpicEntry>[];
+      final steamArtForEpic = config?.library.steamArtForEpic ?? true;
+      final ignoreTintcadeSystem =
+          config?.library.ignoreTintcadeSystem ?? false;
+      final result = await loadGames(
+        epic: epic,
+        useSteamArtForEpic: steamArtForEpic,
+        ignoreTintcadeSystem: ignoreTintcadeSystem,
+      );
       if (!mounted || token != _loadToken) return;
       setState(() {
         _games = result.games;
         _steamError = result.steamError;
       });
       _preloadArt(result.games, token);
-      refreshSteamGames().then((fresh) {
+      unawaited(_resolveEpicSteamMatches(epic, token));
+      refreshSteamGames(
+        epic: epic,
+        useSteamArtForEpic: steamArtForEpic,
+        ignoreTintcadeSystem: ignoreTintcadeSystem,
+      ).then((fresh) {
         if (!mounted || token != _loadToken || fresh == null) return;
         setState(() {
           _games = _mergeFresh(_games, fresh.games);
@@ -338,6 +362,54 @@ class _AppScreenState extends State<AppScreen> {
       });
       _checkLoadingDone();
     }
+  }
+
+  Future<void> _resolveEpicSteamMatches(List<EpicEntry> epic, int token) async {
+    if (_config?.library.steamArtForEpic != true) return;
+    final queue = [
+      for (final entry in epic)
+        if (_games.any((game) =>
+            game.epic?.app == entry.app &&
+            game.store == 'Epic' &&
+            game.steamAppId == null))
+          entry,
+    ];
+    if (queue.isEmpty) return;
+    Future<void> worker() async {
+      while (true) {
+        if (!mounted || token != _loadToken || queue.isEmpty) return;
+        if (_config?.library.steamArtForEpic != true) return;
+        final entry = queue.removeAt(0);
+        final appid = await matchSteamStoreTitle(entry.title);
+        if (appid == null || !mounted || token != _loadToken) continue;
+        List<Game>? updated;
+        setState(() {
+          updated = [
+            for (final game in _games)
+              if (game.epic?.app == entry.app &&
+                  game.store == 'Epic' &&
+                  game.steamAppId == null)
+                game.copyWith(
+                  steamAppId: appid,
+                  art: steamStoreArt(
+                    appid,
+                    logo: game.epic?.logo,
+                    icon: game.art.icon,
+                  ),
+                )
+              else
+                game,
+          ];
+          _games = updated!;
+        });
+        ArtCache.preloadAll(_artUrls([
+          for (final game in updated!)
+            if (game.epic?.app == entry.app) game,
+        ]));
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 4; i++) worker()]);
   }
 
   void _checkLoadingDone() {
@@ -434,7 +506,16 @@ class _AppScreenState extends State<AppScreen> {
   }
 
   void _changeConfig(Config next) {
+    final epicChanged = _config?.stores.contains('Epic') != next.stores.contains('Epic');
+    final steamArtChanged =
+        _config?.library.steamArtForEpic != next.library.steamArtForEpic;
+    final ignoreTintcadeChanged = _config?.library.ignoreTintcadeSystem !=
+        next.library.ignoreTintcadeSystem;
+    notifications.enabled = next.soundNotifications;
     setState(() => _config = next);
+    if (epicChanged || steamArtChanged || ignoreTintcadeChanged) {
+      _reloadLibrary();
+    }
     unawaited(saveConfig(next).catchError((_) => next));
   }
 
@@ -509,7 +590,10 @@ class _AppScreenState extends State<AppScreen> {
             child: Setup(
               config: _config!,
               onChange: (next) => setState(() => _config = next),
-              onFinish: () => _setPhase(Phase.restoring),
+              onFinish: () {
+                _reloadLibrary();
+                _setPhase(Phase.restoring);
+              },
             ),
           ));
         }
@@ -564,6 +648,19 @@ class _AppScreenState extends State<AppScreen> {
               steamError: _steamError,
               libraryVersion: _libraryVersion,
               onReloadLibrary: _reloadLibrary,
+            ),
+          ));
+        }
+
+        if (_phase == Phase.complete && _config != null) {
+          children.add(Positioned(
+            key: const ValueKey('toasts'),
+            top: 100,
+            right: L.margin,
+            child: NotificationToasts(
+              enabled: _config!.soundNotifications,
+              soundEnabled: _config!.soundUiSounds,
+              volume: _config!.volume / 100,
             ),
           ));
         }
@@ -1367,7 +1464,10 @@ class _ShellState extends State<_Shell> with SingleTickerProviderStateMixin {
             const SizedBox(height: 32),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: L.margin),
-              child: SizedBox(height: 56, child: _Header()),
+              child: SizedBox(
+                height: 56,
+                child: _Header(showBell: widget.config.soundNotifications),
+              ),
             ),
             Expanded(
               child: AnimatedBuilder(
@@ -1434,7 +1534,9 @@ class _ShellState extends State<_Shell> with SingleTickerProviderStateMixin {
 }
 
 class _Header extends StatelessWidget {
-  const _Header();
+  const _Header({required this.showBell});
+
+  final bool showBell;
 
   @override
   Widget build(BuildContext context) {
@@ -1461,20 +1563,29 @@ class _Header extends StatelessWidget {
         Expanded(
           child: Align(
             alignment: Alignment.centerRight,
-            child: Semantics(
-              label: 'Profile',
-              image: true,
-              child: Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: const BoxDecoration(
-                  color: C.primaryContainer,
-                  shape: BoxShape.circle,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (showBell) ...const [
+                  NotificationBell(),
+                  SizedBox(width: 12),
+                ],
+                Semantics(
+                  label: 'Profile',
+                  image: true,
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    decoration: const BoxDecoration(
+                      color: C.primaryContainer,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const SymbolIcon('person',
+                        size: 22, color: C.onPrimaryContainer),
+                  ),
                 ),
-                child: const SymbolIcon('person',
-                    size: 22, color: C.onPrimaryContainer),
-              ),
+              ],
             ),
           ),
         ),
@@ -1530,14 +1641,17 @@ class _SearchBoxState extends State<_SearchBox> {
           const SymbolIcon('search', size: 22, color: C.onSurfaceVariant),
           const SizedBox(width: 12),
           Expanded(
-            child: TextField(
-              focusNode: _focus,
-              style: gs(15, color: C.onSurface),
-              cursorColor: C.primary,
-              textAlignVertical: TextAlignVertical.center,
-              decoration: InputDecoration.collapsed(
-                hintText: 'Search games',
-                hintStyle: gs(15, color: C.onSurfaceVariant),
+            child: Transform.translate(
+              offset: const Offset(0, -3),
+              child: TextField(
+                focusNode: _focus,
+                style: gs(15, color: C.onSurface),
+                cursorColor: C.primary,
+                textAlignVertical: TextAlignVertical.center,
+                decoration: InputDecoration.collapsed(
+                  hintText: 'Search games',
+                  hintStyle: gs(15, color: C.onSurfaceVariant),
+                ),
               ),
             ),
           ),

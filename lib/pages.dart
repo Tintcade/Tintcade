@@ -2,10 +2,15 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'achievements.dart';
 import 'art_cache.dart';
+import 'epic.dart';
 import 'config.dart';
 import 'game_detail.dart';
 import 'game_library.dart';
+import 'game_action.dart';
+import 'notifications.dart';
+import 'paths.dart';
 import 'platform.dart' show errorText;
 import 'smooth_scroll.dart';
 import 'steam.dart';
@@ -24,7 +29,7 @@ const pageLabels = [
 ];
 const pageIcons = [
   'home',
-  'library_books',
+  'widgets',
   'download',
   'storefront',
   'settings',
@@ -64,9 +69,12 @@ class _ShellBackdropState extends State<ShellBackdrop> {
       _data = cached;
       return;
     }
+    final url = widget.url;
     _data = null;
-    ArtCache.load(widget.url).then((data) {
-      if (mounted && data != null) setState(() => _data = data);
+    ArtCache.load(url).then((data) {
+      if (mounted && widget.url == url && data != null) {
+        setState(() => _data = data);
+      }
     });
   }
 
@@ -78,8 +86,7 @@ class _ShellBackdropState extends State<ShellBackdrop> {
       return LayoutBuilder(
         builder: (context, constraints) {
           final width = constraints.maxWidth;
-          final ratio = (data.width ?? 16) / (data.height ?? 9);
-          final height = width / ratio;
+          final height = constraints.maxHeight / 2;
           final dpr = MediaQuery.devicePixelRatioOf(context);
           return Align(
             alignment: Alignment.topCenter,
@@ -193,7 +200,8 @@ class _PagesSectionState extends State<PagesSection> {
   String _pickError = '';
   int? _currentId;
   String _filter = 'All';
-  final Set<int> _requestedDetails = {};
+  final Set<String> _requestedDetails = {};
+  final Set<String> _requestedEpic = {};
   final Set<String> _visited = {};
   final List<SmoothScrollController> _controllers =
       List.generate(pageLabels.length, (_) => SmoothScrollController());
@@ -241,6 +249,7 @@ class _PagesSectionState extends State<PagesSection> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.libraryVersion != widget.libraryVersion) {
       _requestedDetails.clear();
+      _requestedEpic.clear();
     }
     _maybeRequestDetails();
     if (oldWidget.activeIndex != widget.activeIndex ||
@@ -255,29 +264,93 @@ class _PagesSectionState extends State<PagesSection> {
 
   void _maybeRequestDetails() {
     final selected = _selected;
-    if (selected == null || selected.store != 'Steam') return;
-    final id = selected.id;
-    if (_requestedDetails.contains(id)) return;
-    _requestedDetails.add(id);
-    loadSteamDetails(selected).then((details) {
-      if (!mounted) return;
-      widget.updateGames((old) => [
-            for (final game in old)
-              if (game.id == id)
-                game.copyWith(
-                  description: details.description,
-                  genres: details.genres,
-                  achievementTotal:
-                      details.achievementTotal ?? game.achievementTotal,
-                  achievements: details.achievements ?? game.achievements,
-                  art: mergeArt(game.art, details.art),
-                )
-              else
-                game,
-          ]);
-    }).catchError((_) {
-      _requestedDetails.remove(id);
-    });
+    if (selected == null) return;
+    final useSteamArt = widget.config.library.steamArtForEpic;
+    final steamAppId = selected.store == 'Steam'
+        ? -selected.id
+        : (selected.epic != null && useSteamArt ? selected.steamAppId : null);
+    if (steamAppId != null) {
+      final id = selected.id;
+      final key = 'steam:$id';
+      if (!_requestedDetails.contains(key)) {
+        _requestedDetails.add(key);
+        loadSteamDetailsForApp(steamAppId).then((details) {
+          if (!mounted) return;
+          final items = details.achievementItems ?? const <GameAchievement>[];
+          final total = details.achievementTotal ??
+              (items.isNotEmpty ? items.length : null);
+          final unlocked = details.achievements != null &&
+                  details.achievements!.length >= 2
+              ? details.achievements![0]
+              : null;
+          final set = (total != null || items.isNotEmpty)
+              ? AchievementSet(
+                  items: items,
+                  unlocked: unlocked,
+                  total: total,
+                ).withStore('Steam')
+              : null;
+          widget.updateGames((old) => [
+                for (final game in old)
+                  if (game.id == id)
+                    game.copyWith(
+                      description: details.description.isNotEmpty
+                          ? details.description
+                          : game.description,
+                      genres: details.genres.isNotEmpty
+                          ? details.genres
+                          : game.genres,
+                      achievementTotal:
+                          details.achievementTotal ?? game.achievementTotal,
+                      achievements: details.achievements ?? game.achievements,
+                      achievementSets: {
+                        ...game.achievementSets,
+                        if (set != null && set.hasAny) 'Steam': set,
+                      },
+                      art: mergeArt(game.art, details.art),
+                    )
+                  else
+                    game,
+              ]);
+        }).catchError((_) {
+          _requestedDetails.remove(key);
+        });
+      }
+    }
+    final epic = selected.epic;
+    if (epic != null) {
+      final key = epic.app;
+      if (!_requestedEpic.contains(key)) {
+        _requestedEpic.add(key);
+        loadEpicAchievements(epic).then((set) {
+          if (!mounted || set == null) return;
+          widget.updateGames((old) => [
+                for (final game in old)
+                  if (game.epic?.app == key)
+                    game.copyWith(
+                      achievementSets: {
+                        ...game.achievementSets,
+                        'Epic': set.withStore('Epic'),
+                      },
+                      achievementTotal: game.store == 'Epic' &&
+                              !(game.achievementSets['Steam']?.hasAny ??
+                                  false)
+                          ? (set.totalCount ?? game.achievementTotal)
+                          : game.achievementTotal,
+                      achievements: game.store == 'Epic' &&
+                              !(game.achievementSets['Steam']?.hasAny ??
+                                  false) &&
+                              set.unlockedCount != null &&
+                              set.totalCount != null
+                          ? [set.unlockedCount!, set.totalCount!]
+                          : game.achievements,
+                    )
+                  else
+                    game,
+              ]);
+        });
+      }
+    }
   }
 
   Future<void> _saveGame(Game next) async {
@@ -307,6 +380,11 @@ class _PagesSectionState extends State<PagesSection> {
           _currentId = game.id;
           _filter = 'All';
         });
+        notifications.notify(
+          title: 'Game added',
+          body: '${game.name} is in your library.',
+          icon: 'add',
+        );
       }
     } catch (error) {
       if (mounted) setState(() => _pickError = errorText(error));
@@ -397,12 +475,13 @@ class _PagesSectionState extends State<PagesSection> {
             pageBody = StoresView(
               config: widget.config,
               onChange: widget.onChange,
-              onSteamChange: widget.onReloadLibrary,
+              onLibraryChange: widget.onReloadLibrary,
             );
           } else if (label == 'Settings') {
             pageBody = SettingsView(
               config: widget.config,
               onChange: widget.onChange,
+              onReloadLibrary: widget.onReloadLibrary,
             );
           } else {
             pageBody = AddGameView(
@@ -511,6 +590,7 @@ class HomeView extends StatefulWidget {
 
 class _HomeViewState extends State<HomeView> {
   String _status = '';
+  String? _failedHeroLogo;
   Timer? _timer;
 
   @override
@@ -519,21 +599,7 @@ class _HomeViewState extends State<HomeView> {
     super.dispose();
   }
 
-  Future<void> _play() async {
-    final current = widget.current;
-    if (current == null) return;
-    _timer?.cancel();
-    try {
-      final result = await playGame(current);
-      if (!mounted) return;
-      setState(() => _status = result);
-      _timer = Timer(const Duration(milliseconds: 1600), () {
-        if (mounted) setState(() => _status = '');
-      });
-    } catch (error) {
-      if (mounted) setState(() => _status = errorText(error));
-    }
-  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -543,7 +609,7 @@ class _HomeViewState extends State<HomeView> {
         (
           entry,
           storeLabel(entry),
-          widget.games.where((game) => game.store == entry).length,
+          widget.games.where((game) => game.stores.contains(entry)).length,
         ),
     ];
     final recent = widget.games
@@ -556,16 +622,21 @@ class _HomeViewState extends State<HomeView> {
       heroCard = _hero(
         overline: 'Continue playing',
         title: current.name,
-        meta: storeLabel(current.store) +
+        meta: current.stores.map(storeLabel).join(' · ') +
             (current.lastPlayed != null && current.lastPlayed!.isNotEmpty
                 ? ' · Last played ${current.lastPlayed}'
                 : ''),
         actions: [
-          CssButton(
-            label: current.installed ? 'Play' : 'Install',
-            kind: CssButtonKind.filled,
-            onTap: _play,
-          ),
+          GameAction(game: current, onStatus: (message) {
+            if (!mounted || widget.current?.id != current.id) return;
+            _timer?.cancel();
+            setState(() => _status = message);
+            if (message.isNotEmpty) {
+              _timer = Timer(const Duration(seconds: 4), () {
+                if (mounted) setState(() => _status = '');
+              });
+            }
+          }),
           CssButton(
             label: 'Details',
             kind: CssButtonKind.outlineLight,
@@ -573,12 +644,16 @@ class _HomeViewState extends State<HomeView> {
           ),
         ],
         status: _status,
+        background: current.art.background ??
+            current.art.wide ??
+            current.art.cover,
+        logo: current.art.logo,
       );
     } else {
       heroCard = _hero(
         overline: 'Your library',
         title: 'No games yet',
-        meta: 'Log in to Steam on the Stores page to load your games, or add a game.',
+        meta: 'Connect Steam or enable Epic library sync in Stores, or add a game.',
         actions: [
           CssButton(
             label: 'Log in to Steam',
@@ -698,7 +773,20 @@ class _HomeViewState extends State<HomeView> {
     required String meta,
     required List<Widget> actions,
     required String status,
+    String? background,
+    String? logo,
   }) {
+    if (background != null && background.isNotEmpty) {
+      return _artHero(
+        overline: overline,
+        title: title,
+        meta: meta,
+        actions: actions,
+        status: status,
+        background: background,
+        logo: logo,
+      );
+    }
     return Container(
       constraints: const BoxConstraints(minHeight: 228),
       padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 28),
@@ -753,6 +841,142 @@ class _HomeViewState extends State<HomeView> {
     );
   }
 
+  Widget _artHero({
+    required String overline,
+    required String title,
+    required String meta,
+    required List<Widget> actions,
+    required String status,
+    required String background,
+    String? logo,
+  }) {
+    final logoUrl =
+        logo != null && logo.isNotEmpty && _failedHeroLogo != logo ? logo : null;
+    return Container(
+      constraints: const BoxConstraints(minHeight: 228),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: C.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(S.xl),
+      ),
+      child: IntrinsicHeight(
+        child: Stack(
+          children: [
+            Positioned.fill(child: ArtImage(url: background, fit: BoxFit.cover)),
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.centerRight,
+                    end: Alignment.centerLeft,
+                    stops: const [0.0, 0.35, 0.70, 1.0],
+                    colors: [
+                      Colors.transparent,
+                      fade(C.surfaceContainerHigh, 0.30),
+                      fade(C.surfaceContainerHigh, 0.90),
+                      C.surfaceContainerHigh,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Positioned.fill(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(0, 12, 22, 12),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FractionallySizedBox(
+                    widthFactor: 0.44,
+                    heightFactor: 1.0,
+                    child: logoUrl != null
+                        ? ArtImage(
+                            url: logoUrl,
+                            fit: BoxFit.contain,
+                            alignment: Alignment.centerRight,
+                            onFailed: () {
+                              if (mounted) {
+                                setState(() => _failedHeroLogo = logo);
+                              }
+                            },
+                          )
+                        : Align(
+                            alignment: Alignment.centerRight,
+                            child: Text(
+                              title,
+                              textAlign: TextAlign.right,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: gs(28,
+                                  weight: 600,
+                                  lineHeight: 1.1,
+                                  letterSpacingEm: -0.02,
+                                  color: C.onSurface),
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+            ),
+            FractionallySizedBox(
+              widthFactor: 0.64,
+              alignment: Alignment.topLeft,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(32, 24, 0, 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      overline,
+                      style: gs(40,
+                          weight: 600,
+                          lineHeight: 1.05,
+                          letterSpacingEm: -0.02,
+                          color: C.onSurface),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: gs(19,
+                          weight: 600, lineHeight: 24 / 19, color: C.onSurface),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      meta,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: gs(14,
+                          lineHeight: 20 / 14, color: C.onSurfaceVariant),
+                    ),
+                    const Spacer(),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16),
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: actions,
+                      ),
+                    ),
+                    if (status.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(
+                          status,
+                          style: gs(14,
+                              lineHeight: 20 / 14, color: C.onSurfaceVariant),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _storeItem(String name, int count) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -770,7 +994,7 @@ class _HomeViewState extends State<HomeView> {
               color: C.surfaceContainerHighest,
               shape: BoxShape.circle,
             ),
-            child: const SymbolIcon('storefront', size: 20, color: C.primary),
+            child: StoreIcon(name == 'Epic Games' ? 'Epic' : name, size: 20),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -885,8 +1109,8 @@ class _LibraryViewState extends State<LibraryView> {
     if (widget.filter == 'All') return widget.games;
     return widget.games.where((game) {
       if (widget.filter == 'Favorites') return game.favorite;
-      if (widget.filter == 'Epic Games') return game.store == 'Epic';
-      return game.store == widget.filter;
+      if (widget.filter == 'Epic Games') return game.stores.contains('Epic');
+      return game.stores.contains(widget.filter);
     }).toList();
   }
 
@@ -946,7 +1170,7 @@ class _LibraryViewState extends State<LibraryView> {
               else if (shown.isEmpty)
                 Text(
                   widget.games.isEmpty
-                      ? 'Your library is empty. Log in to Steam on the Stores page to load your games, or add a game.'
+                      ? 'Your library is empty. Connect Steam or enable Epic library sync in Stores, or add a game.'
                       : 'No games match this filter.',
                   style: gs(15, lineHeight: 22 / 15, color: C.onSurfaceVariant),
                 ),
@@ -1015,13 +1239,19 @@ class _LibraryItem extends StatelessWidget {
           children: [
             AspectRatio(
               aspectRatio: 3 / 4,
-              child: Cover(
-                game: game,
-                radius: S.l,
-                labelSize: labelSize,
-                hovered: state.hovered,
-                pressed: state.pressed,
-              ),
+              child: Stack(fit: StackFit.expand, children: [
+                Cover(game: game, radius: S.l, labelSize: labelSize,
+                    hovered: state.hovered, pressed: state.pressed),
+                if (game.store != 'Local')
+                  Positioned(top: 6, right: 6, child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(color: C.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(S.m)),
+                    child: Row(mainAxisSize: MainAxisSize.min, spacing: 4, children: [
+                      for (final store in game.stores) StoreIcon(store, size: 20),
+                    ]),
+                  )),
+              ]),
             ),
             const SizedBox(height: 8),
             Text(
@@ -1071,30 +1301,17 @@ class DownloadsView extends StatelessWidget {
   }
 }
 
-class _StoreRowDef {
-  const _StoreRowDef(this.id, this.name, this.soon);
-  final String id;
-  final String name;
-  final bool soon;
-}
-
-const _storeRows = [
-  _StoreRowDef('Steam', 'Steam', false),
-  _StoreRowDef('Epic', 'Epic Games', false),
-  _StoreRowDef('GOG', 'GOG Galaxy', true),
-];
-
 class StoresView extends StatefulWidget {
   const StoresView({
     super.key,
     required this.config,
     required this.onChange,
-    required this.onSteamChange,
+    required this.onLibraryChange,
   });
 
   final Config config;
   final ValueChanged<Config> onChange;
-  final VoidCallback onSteamChange;
+  final VoidCallback onLibraryChange;
 
   @override
   State<StoresView> createState() => _StoresViewState();
@@ -1104,7 +1321,9 @@ class _StoresViewState extends State<StoresView> {
   String? _busy;
   SteamAccount? _steam;
   String _steamError = '';
-  Timer? _epicTimer;
+  EpicAccount? _epic;
+  String _epicError = '';
+  String _epicStatus = '';
 
   @override
   void initState() {
@@ -1112,24 +1331,25 @@ class _StoresViewState extends State<StoresView> {
     steamAccount().then((account) {
       if (!mounted) return;
       setState(() => _steam = account);
-      _setSteamStore(account != null);
+      _setStore('Steam', account != null);
     }).catchError((Object error) {
       if (mounted) setState(() => _steamError = errorText(error));
     });
+    epicAccount().then((account) {
+      if (!mounted) return;
+      setState(() => _epic = account);
+      _setStore('Epic', account != null);
+    }).catchError((Object error) {
+      if (mounted) setState(() => _epicError = errorText(error));
+    });
   }
 
-  @override
-  void dispose() {
-    _epicTimer?.cancel();
-    super.dispose();
-  }
-
-  void _setSteamStore(bool connected) {
+  void _setStore(String id, bool connected) {
     final current = widget.config;
     final list = current.stores;
     final next = connected
-        ? (list.contains('Steam') ? list : [...list, 'Steam'])
-        : list.where((store) => store != 'Steam').toList();
+        ? (list.contains(id) ? list : [...list, id])
+        : list.where((store) => store != id).toList();
     if (next.length == list.length) return;
     widget.onChange(current.copyWith(stores: next));
   }
@@ -1144,10 +1364,21 @@ class _StoresViewState extends State<StoresView> {
       final account = await steamLogin();
       if (!mounted) return;
       setState(() => _steam = account);
-      _setSteamStore(true);
-      widget.onSteamChange();
+      _setStore('Steam', true);
+      widget.onLibraryChange();
+      notifications.notify(
+        title: 'Steam',
+        body: 'Signed in as ${account.name}.',
+        icon: 'storefront',
+      );
     } catch (error) {
-      if (mounted) setState(() => _steamError = errorText(error));
+      final message = errorText(error);
+      if (mounted) setState(() => _steamError = message);
+      notifications.notify(
+        title: 'Steam sign in failed',
+        body: message,
+        icon: 'error',
+      );
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -1163,8 +1394,13 @@ class _StoresViewState extends State<StoresView> {
       await steamLogout();
       if (!mounted) return;
       setState(() => _steam = null);
-      _setSteamStore(false);
-      widget.onSteamChange();
+      _setStore('Steam', false);
+      widget.onLibraryChange();
+      notifications.notify(
+        title: 'Steam',
+        body: 'Signed out.',
+        icon: 'storefront',
+      );
     } catch (error) {
       if (mounted) setState(() => _steamError = errorText(error));
     } finally {
@@ -1172,34 +1408,110 @@ class _StoresViewState extends State<StoresView> {
     }
   }
 
-  void _manageEpic() {
-    if (_busy != null) return;
-    const id = 'Epic';
-    final stores = widget.config.stores;
-    if (stores.contains(id)) {
-      widget.onChange(widget.config.copyWith(
-        stores: stores.where((store) => store != id).toList(),
-      ));
-      return;
-    }
-    setState(() => _busy = id);
-    _epicTimer?.cancel();
-    _epicTimer = Timer(const Duration(seconds: 1), () {
-      if (!mounted) return;
-      if (widget.config.stores.contains(id)) {
-        setState(() => _busy = null);
-        return;
-      }
-      widget.onChange(widget.config.copyWith(
-        stores: [...widget.config.stores, id],
-      ));
-      setState(() => _busy = null);
+  Future<void> _afterEpicLogin(EpicAccount account) async {
+    if (!mounted) return;
+    setState(() {
+      _epic = account;
+      _epicStatus = 'Syncing Epic library with Legendary…';
     });
+    _setStore('Epic', true);
+    try {
+      await refreshLegendaryLibrary();
+      if (!mounted) return;
+      setState(() => _epicStatus = 'Epic library synced with Legendary');
+      notifications.notify(
+        title: 'Epic Games',
+        body: 'Epic library synced with Legendary.',
+        icon: 'storefront',
+      );
+    } catch (error) {
+      if (mounted) setState(() => _epicStatus = errorText(error));
+    }
+    if (mounted) widget.onLibraryChange();
+  }
+
+  Future<void> _logInEpic() async {
+    if (_busy != null) return;
+    setState(() {
+      _busy = 'Epic-login';
+      _epicError = '';
+      _epicStatus = '';
+    });
+    try {
+      final account = await epicLogin();
+      await _afterEpicLogin(account);
+    } catch (error) {
+      if (mounted) setState(() => _epicError = errorText(error));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _logInEpicWithCode() async {
+    if (_busy != null) return;
+    setState(() => _epicError = '');
+    await openEpicLoginPage();
+    if (!mounted) return;
+    final account = await showDialog<EpicAccount>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: fade(C.scrim, 0.65),
+      builder: (context) => const _EpicCodeDialog(),
+    );
+    if (account == null || !mounted) return;
+    setState(() {
+      _busy = 'Epic-sync';
+      _epicError = '';
+      _epicStatus = '';
+    });
+    try {
+      await _afterEpicLogin(account);
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _logOutEpic() async {
+    if (_busy != null) return;
+    setState(() {
+      _busy = 'Epic-logout';
+      _epicError = '';
+      _epicStatus = '';
+    });
+    try {
+      await epicLogout();
+      if (!mounted) return;
+      setState(() => _epic = null);
+      _setStore('Epic', false);
+      widget.onLibraryChange();
+    } catch (error) {
+      if (mounted) setState(() => _epicError = errorText(error));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _refreshEpic() async {
+    if (_busy != null || _epic == null) return;
+    setState(() {
+      _busy = 'Epic-refresh';
+      _epicError = '';
+      _epicStatus = '';
+    });
+    try {
+      await refreshLegendaryLibrary();
+      if (!mounted) return;
+      widget.onLibraryChange();
+      setState(() => _epicStatus = 'Epic library synced with Legendary');
+    } catch (error) {
+      if (mounted) setState(() => _epicError = errorText(error));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final stores = widget.config.stores;
     final steam = _steam;
     final steamStatus = _busy == 'Steam'
         ? (steam != null
@@ -1219,7 +1531,7 @@ class _StoresViewState extends State<StoresView> {
               borderRadius: BorderRadius.circular(S.m),
               child: ArtImage(url: steam.avatar, fit: BoxFit.cover),
             )
-          : const SymbolIcon('storefront', size: 26, color: C.primary),
+          : const StoreIcon('Steam', size: 26),
       title: 'Steam',
       status: steamStatus,
       button: CssButton(
@@ -1235,27 +1547,78 @@ class _StoresViewState extends State<StoresView> {
         child: Text(_steamError, style: gs(16)),
       ));
     }
-    for (final store in _storeRows.where((s) => s.id != 'Steam')) {
-      final connected = !store.soon && stores.contains(store.id);
-      final status = store.soon
-          ? 'Soon'
-          : _busy == store.id
-              ? 'Connecting…'
-              : connected
-                  ? 'Connected'
-                  : 'Not connected';
+    {
+      final epic = _epic;
+      final epicBusy = _busy == 'Epic-login' ||
+          _busy == 'Epic-logout' ||
+          _busy == 'Epic-refresh' ||
+          _busy == 'Epic-sync';
+      final status = _busy == 'Epic-login'
+          ? 'Waiting for the Epic login window…'
+          : _busy == 'Epic-logout'
+              ? 'Logging out…'
+              : _busy == 'Epic-refresh'
+                  ? 'Refreshing…'
+                  : _busy == 'Epic-sync'
+                      ? 'Syncing Epic library with Legendary…'
+                      : epic != null
+                          ? (_epicStatus.isNotEmpty
+                              ? _epicStatus
+                              : 'Logged in as ${epic.name}')
+                          : 'Not connected';
+      final actions = <Widget>[
+        if (epic != null && !epicBusy) ...[
+          CssButton(
+            label: 'Refresh',
+            kind: CssButtonKind.tonal,
+            enabled: _busy == null,
+            onTap: _refreshEpic,
+          ),
+          const SizedBox(width: 8),
+        ],
+        if (epicBusy)
+          CssButton(
+            label: _busy == 'Epic-login'
+                ? 'Opening Epic…'
+                : _busy == 'Epic-logout'
+                    ? 'Logging out…'
+                    : _busy == 'Epic-refresh'
+                        ? 'Refreshing…'
+                        : 'Syncing…',
+            kind: CssButtonKind.tonal,
+            enabled: false,
+            onTap: null,
+          )
+        else ...[
+          if (epic == null) ...[
+            CssButton(
+              label: 'Use a code',
+              kind: CssButtonKind.text,
+              enabled: _busy == null,
+              onTap: _logInEpicWithCode,
+            ),
+            const SizedBox(width: 4),
+          ],
+          CssButton(
+            label: epic != null ? 'Log out' : 'Log in',
+            kind: CssButtonKind.tonal,
+            enabled: _busy == null,
+            onTap: epic != null ? _logOutEpic : _logInEpic,
+          ),
+        ],
+      ];
       rows.add(_row(
-        leading:
-            const SymbolIcon('storefront', size: 26, color: C.primary),
-        title: store.name,
+        leading: const StoreIcon('Epic', size: 26),
+        title: 'Epic Games',
         status: status,
-        button: CssButton(
-          label: 'Manage',
-          kind: CssButtonKind.tonal,
-          enabled: !(store.soon || _busy == store.id),
-          onTap: _manageEpic,
-        ),
+        button: Row(mainAxisSize: MainAxisSize.min, children: actions),
       ));
+      if (_epicError.isNotEmpty) {
+        rows.add(Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Text(_epicError, style: gs(16)),
+        ));
+      }
     }
 
     return Column(
@@ -1336,8 +1699,166 @@ class _StoresViewState extends State<StoresView> {
   }
 }
 
+class _EpicCodeDialog extends StatefulWidget {
+  const _EpicCodeDialog();
+
+  @override
+  State<_EpicCodeDialog> createState() => _EpicCodeDialogState();
+}
+
+class _EpicCodeDialogState extends State<_EpicCodeDialog> {
+  final TextEditingController _code = TextEditingController();
+  bool _busy = false;
+  String _error = '';
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    if (_code.text.trim().isEmpty) {
+      setState(() => _error = 'Paste the authorizationCode value first.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    try {
+      final account = await epicLoginWithCode(_code.text);
+      if (!mounted) return;
+      Navigator.of(context).pop(account);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = errorText(error);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_busy,
+      child: Dialog(
+        backgroundColor: C.surfaceContainer,
+        elevation: 0,
+        shadowColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(S.xl),
+        ),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 540),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Alternative Epic login',
+                  style: gs(24, weight: 700, color: C.onSurface),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Log in to Epic in your browser. Copy the authorizationCode value from the page, then paste it here.',
+                  style: gs(14,
+                      lineHeight: 20 / 14, color: C.onSurfaceVariant),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SelectableText(
+                        epicLoginPageUrl,
+                        style: gs(13, color: C.primary),
+                      ),
+                    ),
+                    CssButton(
+                      label: 'Open browser',
+                      kind: CssButtonKind.text,
+                      height: 36,
+                      enabled: !_busy,
+                      onTap: () => openEpicLoginPage(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _code,
+                  enabled: !_busy,
+                  autofocus: true,
+                  maxLines: 1,
+                  textAlignVertical: TextAlignVertical.center,
+                  style: gs(14, color: C.onSurface),
+                  cursorColor: C.primary,
+                  onSubmitted: (_) => _submit(),
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: C.surfaceContainerHigh,
+                    hintText: 'authorizationCode',
+                    hintStyle: gs(14, color: C.onSurfaceVariant),
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 14),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(S.m),
+                      borderSide: BorderSide.none,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(S.m),
+                      borderSide: BorderSide.none,
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(S.m),
+                      borderSide: const BorderSide(color: C.primary, width: 2),
+                    ),
+                  ),
+                ),
+                if (_error.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                      _error,
+                      style: gs(13, color: C.error),
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    CssButton(
+                      label: 'Cancel',
+                      kind: CssButtonKind.text,
+                      enabled: !_busy,
+                      onTap: () => Navigator.of(context).pop(),
+                    ),
+                    const SizedBox(width: 8),
+                    CssButton(
+                      label: _busy ? 'Signing in…' : 'Log in',
+                      enabled: !_busy,
+                      onTap: _submit,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 const _settingsTabs = [
   ('appearance', 'Appearance'),
+  ('library', 'Library'),
   ('sound', 'Sound'),
   ('startup', 'Startup'),
 ];
@@ -1347,10 +1868,12 @@ class SettingsView extends StatefulWidget {
     super.key,
     required this.config,
     required this.onChange,
+    required this.onReloadLibrary,
   });
 
   final Config config;
   final ValueChanged<Config> onChange;
+  final VoidCallback onReloadLibrary;
 
   @override
   State<SettingsView> createState() => _SettingsViewState();
@@ -1360,6 +1883,8 @@ class _SettingsViewState extends State<SettingsView>
     with TickerProviderStateMixin {
   String _tab = 'appearance';
   bool _leaving = false;
+  bool _importing = false;
+  String _libraryStatus = '';
   Timer? _leaveTimer;
   late final AnimationController _tabIn = AnimationController(
     vsync: this,
@@ -1392,6 +1917,46 @@ class _SettingsViewState extends State<SettingsView>
       _leave.value = 0;
       _tabIn.forward(from: 0);
     });
+  }
+
+  Future<void> _importSteamGames() async {
+    if (_importing) return;
+    setState(() {
+      _importing = true;
+      _libraryStatus = '';
+    });
+    try {
+      final games = await importInstalledSteamGames();
+      if (!mounted) return;
+      final message = games.isEmpty
+          ? 'No installed Steam games found.'
+          : 'Imported ${games.length} installed Steam game${games.length == 1 ? '' : 's'}.';
+      setState(() => _libraryStatus = message);
+      notifications.notify(
+        title: games.isEmpty ? 'Steam import' : 'Steam games imported',
+        body: message,
+        icon: 'download',
+      );
+      widget.onReloadLibrary();
+    } catch (error) {
+      final message = errorText(error);
+      if (mounted) setState(() => _libraryStatus = message);
+      notifications.notify(
+        title: 'Steam import failed',
+        body: message,
+        icon: 'error',
+      );
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _openAppsFolder() async {
+    try {
+      await openTintcadeAppsFolder();
+    } catch (error) {
+      if (mounted) setState(() => _libraryStatus = errorText(error));
+    }
   }
 
   @override
@@ -1431,6 +1996,105 @@ class _SettingsViewState extends State<SettingsView>
           ));
         },
       ));
+      rows.add(gap());
+      rows.add(ToggleRow(
+        settingsStyle: true,
+        label: 'Use Steam art for Epic games',
+        title: 'Use Steam art for Epic games',
+        detail: 'Use Steam covers, backgrounds, and game details when the game is on Steam.',
+        checked: config.library.steamArtForEpic,
+        onChanged: (value) {
+          change(config.copyWith(
+            library: config.library.copyWith(steamArtForEpic: value),
+          ));
+        },
+      ));
+    } else if (_tab == 'library') {
+      rows.add(ToggleRow(
+        settingsStyle: true,
+        label: 'Ignore Tintcade system',
+        title: 'Ignore Tintcade system',
+        detail:
+            'Hide the Tintcade library and use games installed by Steam and Epic with their launchers.',
+        checked: config.library.ignoreTintcadeSystem,
+        onChanged: (value) {
+          change(config.copyWith(
+            library: config.library.copyWith(ignoreTintcadeSystem: value),
+          ));
+        },
+      ));
+      rows.add(gap());
+      rows.add(SettingRow(
+        padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Installed Steam games',
+                      style: gs(16, weight: 500, lineHeight: 22 / 16)),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Import games installed in Steam. Tintcade uses their Steam folder and launches them with Steam.',
+                    style: gs(14,
+                        lineHeight: 20 / 14, color: C.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 16),
+            CssButton(
+              label: _importing ? 'Importing…' : 'Import installed Steam games',
+              kind: CssButtonKind.tonal,
+              enabled: !_importing,
+              onTap: _importSteamGames,
+            ),
+          ],
+        ),
+      ));
+      rows.add(gap());
+      rows.add(SettingRow(
+        padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Tintcade games folder',
+                      style: gs(16, weight: 500, lineHeight: 22 / 16)),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Downloads will use this folder. Installed Steam games keep using their Steam folder.',
+                    style: gs(14,
+                        lineHeight: 20 / 14, color: C.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    tintcadeAppsDir().path,
+                    style: gs(13, color: C.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 16),
+            CssButton(
+              label: 'Open folder',
+              kind: CssButtonKind.tonal,
+              onTap: _openAppsFolder,
+            ),
+          ],
+        ),
+      ));
+      if (_libraryStatus.isNotEmpty) {
+        rows.add(Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(_libraryStatus, style: gs(14)),
+        ));
+      }
     } else if (_tab == 'sound') {
       rows.add(ToggleRow(
         settingsStyle: true,
@@ -1453,6 +2117,17 @@ class _SettingsViewState extends State<SettingsView>
         checked: config.soundUiSounds,
         onChanged: (value) {
           change(config.copyWith(soundUiSounds: value));
+        },
+      ));
+      rows.add(gap());
+      rows.add(ToggleRow(
+        settingsStyle: true,
+        label: 'Notifications',
+        title: 'Notifications',
+        detail: 'Show alerts for game launches, imports, and account changes.',
+        checked: config.soundNotifications,
+        onChanged: (value) {
+          change(config.copyWith(soundNotifications: value));
         },
       ));
     } else {

@@ -6,15 +6,99 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'achievements.dart';
 import 'art_cache.dart';
+import 'epic.dart';
 import 'game_library.dart';
+import 'game_action.dart';
 import 'platform.dart' show errorText;
+import 'smooth_scroll.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
 typedef SaveGame = Future<void> Function(Game next);
 
 String storeLabel(String store) => store == 'Epic' ? 'Epic Games' : store;
+
+List<String> _achievementStores(Game game) {
+  final stores = <String>[];
+  void add(String store) {
+    if (store != 'Local' && !stores.contains(store)) stores.add(store);
+  }
+  for (final store in game.stores) {
+    add(store);
+  }
+  for (final store in game.achievementSets.keys) {
+    add(store);
+  }
+  return stores;
+}
+
+AchievementSet? _setForStore(Game game, String store) {
+  final set = game.achievementSets[store];
+  if (set != null && set.hasAny) return set;
+  if (store == game.store && game.achievements != null) {
+    final list = game.achievements!;
+    final total = game.achievementTotal ??
+        (list.length >= 2 ? list[1] : null);
+    final unlocked = list.isNotEmpty ? list[0] : null;
+    if (total != null || unlocked != null) {
+      return AchievementSet(unlocked: unlocked, total: total);
+    }
+  }
+  if (store == game.store && game.achievementTotal != null) {
+    return AchievementSet(total: game.achievementTotal);
+  }
+  return set;
+}
+
+AchievementSet _totalSet(Game game) {
+  final sets = <AchievementSet>[];
+  for (final store in _achievementStores(game)) {
+    final set = _setForStore(game, store);
+    if (set != null && set.hasAny) sets.add(set);
+  }
+  if (sets.isEmpty) return const AchievementSet();
+  final items = <GameAchievement>[];
+  var total = 0;
+  var unlocked = 0;
+  var unlockedKnown = true;
+  for (final set in sets) {
+    items.addAll(set.items);
+    total += set.totalCount ?? 0;
+    final count = set.unlockedCount;
+    if (count == null) {
+      unlockedKnown = false;
+    } else {
+      unlocked += count;
+    }
+  }
+  return AchievementSet(
+    items: items,
+    unlocked: unlockedKnown && total > 0 ? unlocked : null,
+    total: total > 0 ? total : (items.isNotEmpty ? items.length : null),
+  );
+}
+
+String _effectiveAchievementStore(Game game) {
+  final stores = _achievementStores(game);
+  final priority = game.achievementPriority;
+  if (priority == 'Total') return 'Total';
+  if (priority.isNotEmpty && stores.contains(priority)) return priority;
+  if (stores.contains(game.store)) return game.store;
+  return stores.isEmpty ? 'Total' : stores.first;
+}
+
+AchievementSet? _priorityAchievementSet(Game game) {
+  final key = _effectiveAchievementStore(game);
+  if (key == 'Total') return _totalSet(game);
+  return _setForStore(game, key);
+}
+
+bool _hasAchievements(Game game) {
+  if (game.achievementSets.values.any((set) => set.hasAny)) return true;
+  return game.achievements != null || game.achievementTotal != null;
+}
 
 class ContainedArt extends StatefulWidget {
   const ContainedArt({
@@ -129,6 +213,7 @@ class GameDetail extends StatefulWidget {
 
 class _GameDetailState extends State<GameDetail> {
   bool _editing = false;
+  bool _achievementsOpening = false;
   bool _busy = false;
   String _status = '';
   bool _logoFailed = false;
@@ -138,6 +223,20 @@ class _GameDetailState extends State<GameDetail> {
   final OverlayPortalController _menuPortal = OverlayPortalController();
   final LayerLink _menuLink = LayerLink();
   final Object _menuTapGroup = Object();
+  final GlobalKey _achievementsKey = GlobalKey();
+  late final ValueNotifier<Game> _gameNotifier;
+
+  @override
+  void initState() {
+    super.initState();
+    _gameNotifier = ValueNotifier<Game>(widget.game);
+  }
+
+  @override
+  void dispose() {
+    _gameNotifier.dispose();
+    super.dispose();
+  }
 
   void _setMenu(bool open) {
     if (open == _menuOpen) return;
@@ -152,6 +251,9 @@ class _GameDetailState extends State<GameDetail> {
   @override
   void didUpdateWidget(covariant GameDetail oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.game != widget.game) {
+      _gameNotifier.value = widget.game;
+    }
     if (oldWidget.game.id != widget.game.id) {
       _logoFailed = false;
       _status = '';
@@ -161,14 +263,7 @@ class _GameDetailState extends State<GameDetail> {
     }
   }
 
-  Future<void> _play() async {
-    try {
-      final result = await playGame(widget.game);
-      if (mounted) setState(() => _status = result);
-    } catch (e) {
-      if (mounted) setState(() => _status = errorText(e));
-    }
-  }
+
 
   Future<void> _toggleFavorite() async {
     setState(() => _busy = true);
@@ -206,6 +301,135 @@ class _GameDetailState extends State<GameDetail> {
       ),
     );
     if (mounted) setState(() => _editing = false);
+  }
+
+  Future<void> _setAchievementPriority(String priority) async {
+    try {
+      await widget.save(widget.game.copyWith(achievementPriority: priority));
+    } catch (_) {
+      if (mounted) setState(() => _status = 'Could not save settings.');
+    }
+  }
+
+  Future<void> _openSettings() async {
+    if (_editing) return;
+    _setMenu(false);
+    setState(() => _editing = true);
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: fade(C.scrim, 0.65),
+      builder: (context) => _GameSettingsDialog(
+        game: _gameNotifier,
+        onPriority: _setAchievementPriority,
+      ),
+    );
+    if (mounted) setState(() => _editing = false);
+  }
+
+  Future<void> _openAchievements() async {
+    if (_achievementsOpening) return;
+    final reduced = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final box =
+        _achievementsKey.currentContext?.findRenderObject() as RenderBox?;
+    Rect? startRect;
+    if (box != null && box.hasSize) {
+      startRect = box.localToGlobal(Offset.zero) & box.size;
+    }
+    setState(() => _achievementsOpening = true);
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close achievements',
+      barrierColor: fade(C.scrim, 0.65),
+      transitionDuration:
+          reduced ? Duration.zero : M.achievementsExpandDuration,
+      pageBuilder: (context, animation, secondaryAnimation) =>
+          _AchievementsDialog(game: _gameNotifier),
+      transitionBuilder: (context, animation, secondaryAnimation, child) {
+        double revealAt(double value, double start, double end) {
+          final x = ((value - start) / (end - start)).clamp(0.0, 1.0);
+          return M.achievementsText.transform(x);
+        }
+
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final width =
+                (constraints.maxWidth - 48).clamp(0.0, 760.0).toDouble();
+            final height =
+                (constraints.maxHeight - 48).clamp(0.0, 640.0).toDouble();
+            final endRect = Rect.fromCenter(
+              center: Offset(
+                  constraints.maxWidth / 2, constraints.maxHeight / 2),
+              width: width,
+              height: height,
+            );
+            final from = startRect ??
+                Rect.fromCenter(
+                  center: endRect.center,
+                  width: 200,
+                  height: 120,
+                );
+            return AnimatedBuilder(
+              animation: animation,
+              builder: (context, _) {
+                final raw = animation.value;
+                final closing = animation.status == AnimationStatus.reverse;
+                final curve =
+                    closing ? M.achievementsShrink : M.achievementsExpand;
+                final t = reduced ? 1.0 : curve.transform(raw);
+                final rect = reduced ? endRect : Rect.lerp(from, endRect, t)!;
+                final reveal = reduced
+                    ? 1.0
+                    : closing
+                        ? revealAt(raw, 0.55, 0.88)
+                        : revealAt(raw, 0.30, 0.68);
+                final color =
+                    Color.lerp(C.surfaceContainerHigh, C.surfaceContainer,
+                        curve.transform(reduced ? 1.0 : raw)) ??
+                        C.surfaceContainer;
+                return SizedBox.expand(
+                  child: Stack(
+                    children: [
+                      Positioned.fromRect(
+                        rect: rect,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: color,
+                            borderRadius: BorderRadius.circular(S.xl),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: OverflowBox(
+                            alignment: Alignment.center,
+                            minWidth: width,
+                            maxWidth: width,
+                            minHeight: height,
+                            maxHeight: height,
+                            child: Transform.scale(
+                              scale: reduced ? 1.0 : 0.97 + 0.03 * reveal,
+                              child: Opacity(
+                                opacity: reveal,
+                                child: child,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+    if (!mounted) return;
+    if (!reduced) {
+      await Future<void>.delayed(M.achievementsExpandDuration);
+      if (!mounted) return;
+    }
+    setState(() => _achievementsOpening = false);
   }
 
   @override
@@ -286,8 +510,7 @@ class _GameDetailState extends State<GameDetail> {
             );
           }
           final about = game.description.isNotEmpty;
-          final achieve = game.achievements != null ||
-              (game.achievementTotal != null);
+          final achieve = _hasAchievements(game);
           if (about || achieve) {
             addGap();
             if (about && achieve) {
@@ -387,7 +610,7 @@ class _GameDetailState extends State<GameDetail> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Text(
-              '${storeLabel(game.store)} · ${game.installed ? 'Installed' : 'Not installed'}',
+              '${game.stores.map(storeLabel).join(' · ')} · ${game.installed ? 'Installed' : 'Not installed'}',
               style: gs(16, color: C.onSurfaceVariant),
             ),
           ),
@@ -445,12 +668,39 @@ class _GameDetailState extends State<GameDetail> {
                   child: TapRegion(
                     groupId: _menuTapGroup,
                     onTapOutside: (_) => _setMenu(false),
-                    child: CssButton(
-                      label: 'Manage Art',
-                      kind: CssButtonKind.tonal,
-                      borderRadius: S.m,
-                      height: 40,
-                      onTap: _openArtEditor,
+                    child: IntrinsicWidth(
+                      child: Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: C.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(S.l),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            CssButton(
+                              label: 'Settings',
+                              icon: 'settings',
+                              kind: CssButtonKind.text,
+                              borderRadius: S.m,
+                              height: 40,
+                              horizontalPadding: 14,
+                              onTap: _openSettings,
+                            ),
+                            const SizedBox(height: 2),
+                            CssButton(
+                              label: 'Manage Art',
+                              icon: 'image',
+                              kind: CssButtonKind.text,
+                              borderRadius: S.m,
+                              height: 40,
+                              horizontalPadding: 14,
+                              onTap: _openArtEditor,
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -498,13 +748,11 @@ class _GameDetailState extends State<GameDetail> {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        CssButton(
-          label: game.installed ? 'Play' : 'Install',
-          kind: CssButtonKind.filled,
-          icon: game.installed ? 'play_arrow' : 'download',
-          iconSize: 22,
-          onTap: _play,
-        ),
+        GameAction(game: game, onStatus: (message) {
+          if (mounted && widget.game.id == game.id) {
+            setState(() => _status = message);
+          }
+        }),
         Pressable(
           onTap: _busy ? null : _toggleFavorite,
           enabled: !_busy,
@@ -647,50 +895,72 @@ class _GameDetailState extends State<GameDetail> {
   }
 
   Widget _achievementsCard(Game game) {
-    final achievements = game.achievements;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      decoration: BoxDecoration(
-        color: C.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(S.xl),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Achievements',
-            style: gs(22, weight: 500, lineHeight: 1.3, color: C.onSurface),
+    final summary = _priorityAchievementSet(game);
+    if (summary == null) return const SizedBox.shrink();
+    final unlocked = summary.unlockedCount;
+    final total = summary.totalCount;
+    final reduced = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final duration = Duration(milliseconds: reduced ? 0 : 140);
+    final curve = M.achievementsCard;
+
+    return Pressable(
+      key: _achievementsKey,
+      onTap: _achievementsOpening ? null : _openAchievements,
+      focusRadius: S.xl,
+      semanticLabel: 'Open achievements',
+      builder: (context, state) {
+        return AnimatedContainer(
+          duration: Duration(milliseconds: reduced ? 0 : 160),
+          curve: curve,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          decoration: BoxDecoration(
+            color: state.hovered
+                ? mix(C.onSurface, 0.06, C.surfaceContainerHigh)
+                : C.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(S.xl),
           ),
-          if (achievements != null && achievements.length >= 2) ...[
-            Padding(
-              padding: const EdgeInsets.only(top: 2, bottom: 10),
-              child: Text(
-                '${achievements[0]} / ${achievements[1]}',
-                style: gs(28,
-                    weight: 600, lineHeight: 1.2, color: C.onSurface),
-              ),
+          child: AnimatedOpacity(
+            opacity: _achievementsOpening ? 0 : 1,
+            duration: duration,
+            curve: curve,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Achievements',
+                  style: gs(22,
+                      weight: 500, lineHeight: 1.3, color: C.onSurface),
+                ),
+                if (unlocked != null && total != null) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, bottom: 10),
+                    child: Text(
+                      '$unlocked / $total',
+                      style: gs(28,
+                          weight: 600, lineHeight: 1.2, color: C.onSurface),
+                    ),
+                  ),
+                  _AchievementProgress(value: unlocked, max: total),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                      '${(100 * unlocked / (total == 0 ? 1 : total)).round()}% complete',
+                      style: gs(16, color: C.onSurfaceVariant),
+                    ),
+                  ),
+                ] else if (total != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      '$total achievements',
+                      style: gs(16, color: C.onSurfaceVariant),
+                    ),
+                  ),
+              ],
             ),
-            _AchievementProgress(
-              value: achievements[0],
-              max: achievements[1],
-            ),
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Text(
-                '${(100 * achievements[0] / (achievements[1] == 0 ? 1 : achievements[1])).round()}% complete',
-                style: gs(16, color: C.onSurfaceVariant),
-              ),
-            ),
-          ] else if (game.achievementTotal != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                '${game.achievementTotal} achievements',
-                style: gs(16, color: C.onSurfaceVariant),
-              ),
-            ),
-        ],
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -723,6 +993,492 @@ class _AchievementProgress extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _GameSettingsDialog extends StatelessWidget {
+  const _GameSettingsDialog({required this.game, required this.onPriority});
+
+  final ValueNotifier<Game> game;
+  final Future<void> Function(String priority) onPriority;
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: C.surfaceContainer,
+      elevation: 0,
+      shadowColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(S.xl),
+      ),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: Shortcuts(
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
+          },
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              DismissIntent: CallbackAction<DismissIntent>(
+                onInvoke: (_) {
+                  Navigator.of(context).pop();
+                  return null;
+                },
+              ),
+            },
+            child: Focus(
+              autofocus: true,
+              child: ValueListenableBuilder<Game>(
+                valueListenable: game,
+                builder: (context, value, _) {
+                  final stores = _achievementStores(value);
+                  final current = _effectiveAchievementStore(value);
+                  final options = [
+                    for (final store in stores) storeLabel(store),
+                    'Total',
+                  ];
+                  final selected =
+                      current == 'Total' ? 'Total' : storeLabel(current);
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 20, 24, 4),
+                        child: Text(
+                          'Settings',
+                          style: gs(24, weight: 700, color: C.onSurface),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+                        child: Text(
+                          'Choose which launcher’s achievements to prioritize on this game’s card.',
+                          style: gs(14,
+                              lineHeight: 20 / 14, color: C.onSurfaceVariant),
+                        ),
+                      ),
+                      if (stores.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+                          child: Text(
+                            'This game has no launcher achievements.',
+                            style: gs(16, color: C.onSurfaceVariant),
+                          ),
+                        )
+                      else
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Choice(
+                            label: 'Achievements priority',
+                            options: options,
+                            value: selected,
+                            onChange: (label) {
+                              final key = label == 'Total'
+                                  ? 'Total'
+                                  : label == 'Epic Games'
+                                      ? 'Epic'
+                                      : label;
+                              onPriority(key);
+                            },
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            CssButton(
+                              label: 'Close',
+                              kind: CssButtonKind.text,
+                              onTap: () => Navigator.of(context).pop(),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AchievementsDialog extends StatefulWidget {
+  const _AchievementsDialog({required this.game});
+
+  final ValueNotifier<Game> game;
+
+  @override
+  State<_AchievementsDialog> createState() => _AchievementsDialogState();
+}
+
+class _AchievementsDialogState extends State<_AchievementsDialog> {
+  final SmoothScrollController _scroll = SmoothScrollController();
+  late String _tab = _effectiveAchievementStore(widget.game.value);
+  bool? _epicSignedIn;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_achievementStores(widget.game.value).contains('Epic')) {
+      epicAccount().then((account) {
+        if (mounted) setState(() => _epicSignedIn = account != null);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  String _emptyMessage(String tab) {
+    if (tab == 'Epic') {
+      if (_epicSignedIn == false) {
+        return 'Log in to Epic Games in Stores to load Epic achievements.';
+      }
+      if (_epicSignedIn == true) {
+        return 'No Epic achievements are available for this game.';
+      }
+      return 'No Epic achievements loaded.';
+    }
+    if (tab == 'Steam') {
+      return 'Steam achievements are not loaded for this game.';
+    }
+    return 'No achievements found for this game.';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Shortcuts(
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
+          },
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              DismissIntent: CallbackAction<DismissIntent>(
+                onInvoke: (_) {
+                  Navigator.of(context).pop();
+                  return null;
+                },
+              ),
+            },
+            child: Focus(
+              autofocus: true,
+              child: ValueListenableBuilder<Game>(
+                valueListenable: widget.game,
+                builder: (context, game, _) {
+                  final stores = _achievementStores(game);
+                  final tabs = <(String, String)>[
+                    for (final store in stores) (store, storeLabel(store)),
+                    ('Total', 'Total'),
+                  ];
+                  final currentTab = tabs.any((tab) => tab.$1 == _tab)
+                      ? _tab
+                      : 'Total';
+                  final set = currentTab == 'Total'
+                      ? _totalSet(game)
+                      : _setForStore(game, currentTab);
+                  final items = set?.items ?? const <GameAchievement>[];
+                  final total = set?.totalCount;
+                  final unlocked = set?.unlockedCount;
+                  final multipleStores = stores.length > 1;
+                  final percent = unlocked != null &&
+                          total != null &&
+                          total > 0
+                      ? (100 * unlocked / total).round()
+                      : null;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 20, 16, 8),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Achievements',
+                                    style: gs(24,
+                                        weight: 700, color: C.onSurface),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    game.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: gs(14,
+                                        color: C.onSurfaceVariant),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Pressable(
+                              onTap: () => Navigator.of(context).pop(),
+                              focusRadius: S.full,
+                              semanticLabel: 'Close achievements',
+                              builder: (context, state) {
+                                return Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: state.hovered
+                                        ? C.surfaceContainerHighest
+                                        : Colors.transparent,
+                                    borderRadius:
+                                        BorderRadius.circular(S.full),
+                                  ),
+                                  child: const SymbolIcon(
+                                    'close',
+                                    size: 22,
+                                    color: C.onSurfaceVariant,
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final tab in tabs)
+                              ChipButton(
+                                label: tab.$2,
+                                selected: currentTab == tab.$1,
+                                onTap: () {
+                                  setState(() => _tab = tab.$1);
+                                  if (_scroll.hasClients) _scroll.jumpTo(0);
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (total != null) ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 18, 24, 0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (unlocked != null) ...[
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      '$unlocked / $total',
+                                      style: gs(28,
+                                          weight: 600,
+                                          lineHeight: 1.2,
+                                          color: C.onSurface),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 3),
+                                      child: Text(
+                                        '${percent ?? 0}% complete',
+                                        style: gs(14,
+                                            color: C.onSurfaceVariant),
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    if (currentTab != 'Total' && multipleStores)
+                                      Padding(
+                                        padding: const EdgeInsets.only(bottom: 3),
+                                        child: Text(
+                                          storeLabel(currentTab),
+                                          style: gs(14,
+                                              color: C.onSurfaceVariant),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                _AchievementProgress(
+                                  value: unlocked,
+                                  max: total,
+                                ),
+                              ] else
+                                Text(
+                                  '$total achievements',
+                                  style: gs(20,
+                                      weight: 500, color: C.onSurface),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                      ] else
+                        const SizedBox(height: 8),
+                      Expanded(
+                        child: items.isEmpty
+                            ? Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                                child: Align(
+                                  alignment: Alignment.topLeft,
+                                  child: Text(
+                                    _emptyMessage(currentTab),
+                                    style: gs(15,
+                                        lineHeight: 22 / 15,
+                                        color: C.onSurfaceVariant),
+                                  ),
+                                ),
+                              )
+                            : Scrollbar(
+                                controller: _scroll,
+                                thumbVisibility: false,
+                                radius: const Radius.circular(3),
+                                thickness: 5,
+                                child: ListView.separated(
+                                  controller: _scroll,
+                                  padding: const EdgeInsets.fromLTRB(
+                                      24, 0, 24, 24),
+                                  itemCount: items.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(height: 8),
+                                  itemBuilder: (context, index) =>
+                                      _AchievementRow(
+                                    item: items[index],
+                                    showStore: currentTab == 'Total' &&
+                                        multipleStores,
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+    );
+  }
+}
+
+class _AchievementRow extends StatelessWidget {
+  const _AchievementRow({required this.item, required this.showStore});
+
+  final GameAchievement item;
+  final bool showStore;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasIcon = item.icon != null && item.icon!.isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: C.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(S.l),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Opacity(
+            opacity: item.unlocked ? 1 : 0.5,
+            child: Container(
+              width: 48,
+              height: 48,
+              alignment: Alignment.center,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: C.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(S.m),
+              ),
+              child: hasIcon
+                  ? ArtImage(url: item.icon, fit: BoxFit.cover)
+                  : SymbolIcon(
+                      item.unlocked ? 'emoji_events' : 'lock',
+                      size: 22,
+                      color: item.unlocked
+                          ? C.primary
+                          : C.onSurfaceVariant,
+                    ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        item.title,
+                        style: gs(15,
+                            weight: 600,
+                            lineHeight: 20 / 15,
+                            color: item.unlocked
+                                ? C.onSurface
+                                : C.onSurfaceVariant),
+                      ),
+                    ),
+                    if (showStore && item.store.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: C.secondaryContainer,
+                            borderRadius: BorderRadius.circular(S.full),
+                          ),
+                          child: Text(
+                            storeLabel(item.store),
+                            style: gs(11,
+                                weight: 500,
+                                color: C.onSecondaryContainer),
+                          ),
+                        ),
+                      ),
+                    if (item.unlocked)
+                      const Padding(
+                        padding: EdgeInsets.only(left: 8),
+                        child: SymbolIcon(
+                          'check',
+                          size: 18,
+                          color: C.primary,
+                        ),
+                      ),
+                  ],
+                ),
+                if (item.description.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      item.description,
+                      style: gs(13.33,
+                          lineHeight: 1.35, color: C.onSurfaceVariant),
+                    ),
+                  ),
+                if (item.unlocked && item.unlockedAt != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Unlocked ${item.unlockedAt}',
+                      style: gs(12, color: C.primary),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

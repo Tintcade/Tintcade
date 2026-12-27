@@ -106,21 +106,38 @@ class HomeConfig {
 }
 
 class LibraryConfig {
-  const LibraryConfig({required this.hideUninstalled, required this.hideTools});
+  const LibraryConfig({
+    required this.hideUninstalled,
+    required this.hideTools,
+    this.steamArtForEpic = true,
+    this.ignoreTintcadeSystem = false,
+  });
 
   final bool hideUninstalled;
   final bool hideTools;
+  final bool steamArtForEpic;
+  final bool ignoreTintcadeSystem;
 
-  LibraryConfig copyWith({bool? hideUninstalled, bool? hideTools}) {
+  LibraryConfig copyWith({
+    bool? hideUninstalled,
+    bool? hideTools,
+    bool? steamArtForEpic,
+    bool? ignoreTintcadeSystem,
+  }) {
     return LibraryConfig(
       hideUninstalled: hideUninstalled ?? this.hideUninstalled,
       hideTools: hideTools ?? this.hideTools,
+      steamArtForEpic: steamArtForEpic ?? this.steamArtForEpic,
+      ignoreTintcadeSystem:
+          ignoreTintcadeSystem ?? this.ignoreTintcadeSystem,
     );
   }
 
   Map<String, dynamic> toJson() => {
         'hideUninstalled': hideUninstalled,
         'hideTools': hideTools,
+        'steamArtForEpic': steamArtForEpic,
+        'ignoreTintcadeSystem': ignoreTintcadeSystem,
       };
 }
 
@@ -163,6 +180,7 @@ class Config {
     required this.appearance,
     required this.home,
     required this.soundUiSounds,
+    required this.soundNotifications,
     required this.volume,
     required this.startInBigPicture,
     required this.startup,
@@ -175,6 +193,7 @@ class Config {
   final AppearanceConfig appearance;
   final HomeConfig home;
   final bool soundUiSounds;
+  final bool soundNotifications;
   final int volume;
   final bool startInBigPicture;
   final StartupConfig startup;
@@ -183,7 +202,12 @@ class Config {
     version: 1,
     firstSetupCompleted: false,
     stores: [],
-    library: LibraryConfig(hideUninstalled: false, hideTools: false),
+    library: LibraryConfig(
+      hideUninstalled: false,
+      hideTools: false,
+      steamArtForEpic: true,
+      ignoreTintcadeSystem: false,
+    ),
     appearance: AppearanceConfig(
       gameBackgroundMode: 'Card',
       theme: 'System',
@@ -199,6 +223,7 @@ class Config {
       backgroundMusic: true,
     ),
     soundUiSounds: false,
+    soundNotifications: true,
     volume: 35,
     startInBigPicture: false,
     startup: StartupConfig(
@@ -215,6 +240,7 @@ class Config {
     AppearanceConfig? appearance,
     HomeConfig? home,
     bool? soundUiSounds,
+    bool? soundNotifications,
     int? volume,
     bool? startInBigPicture,
     StartupConfig? startup,
@@ -227,6 +253,8 @@ class Config {
       appearance: appearance ?? this.appearance,
       home: home ?? this.home,
       soundUiSounds: soundUiSounds ?? this.soundUiSounds,
+      soundNotifications:
+          soundNotifications ?? this.soundNotifications,
       volume: volume ?? this.volume,
       startInBigPicture: startInBigPicture ?? this.startInBigPicture,
       startup: startup ?? this.startup,
@@ -240,7 +268,10 @@ class Config {
         'library': library.toJson(),
         'appearance': appearance.toJson(),
         'home': home.toJson(),
-        'sound': {'uiSounds': soundUiSounds},
+        'sound': {
+          'uiSounds': soundUiSounds,
+          'notifications': soundNotifications,
+        },
         'bigPicture': {
           'volume': volume,
           'startInBigPicture': startInBigPicture,
@@ -333,6 +364,12 @@ Config normalizeConfig(dynamic raw) {
       hideUninstalled:
           _bool(library['hideUninstalled'], d.library.hideUninstalled),
       hideTools: _bool(library['hideTools'], d.library.hideTools),
+      steamArtForEpic:
+          _bool(library['steamArtForEpic'], d.library.steamArtForEpic),
+      ignoreTintcadeSystem: _bool(
+        library['ignoreTintcadeSystem'],
+        d.library.ignoreTintcadeSystem,
+      ),
     ),
     appearance: AppearanceConfig(
       gameBackgroundMode: backgroundModeRaw == true
@@ -358,6 +395,8 @@ Config normalizeConfig(dynamic raw) {
       backgroundMusic: _bool(home['backgroundMusic'], d.home.backgroundMusic),
     ),
     soundUiSounds: _bool(sound['uiSounds'], d.soundUiSounds),
+    soundNotifications:
+        _bool(sound['notifications'], d.soundNotifications),
     volume: _number(bigPicture['volume'], d.volume),
     startInBigPicture:
         _bool(bigPicture['startInBigPicture'], d.startInBigPicture),

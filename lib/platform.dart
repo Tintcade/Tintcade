@@ -64,7 +64,27 @@ Future<String> steamLoginCookie() async {
   }
 }
 
+Future<String> epicLoginResult() async {
+  if (!Platform.isLinux) {
+    throw PlatformExceptionText(
+      'Epic login is not available on this platform yet.',
+    );
+  }
+  try {
+    final result = await _channel.invokeMethod<String>('epicLogin');
+    if (result == null || result.isEmpty) {
+      throw PlatformExceptionText('Epic login was cancelled.');
+    }
+    return result;
+  } on MissingPluginException {
+    throw PlatformExceptionText('Epic login is not available in this window.');
+  } on PlatformException catch (e) {
+    throw PlatformExceptionText(e.message ?? e.code);
+  }
+}
+
 Future<void> revealInFolder(String path) async {
+  final isDir = Directory(path).existsSync();
   if (Platform.isLinux) {
     try {
       final result = await Process.run('dbus-send', [
@@ -78,20 +98,23 @@ Future<void> revealInFolder(String path) async {
       ]);
       if (result.exitCode == 0) return;
     } catch (_) {}
-    final dir = File(path).parent.path;
+    final target = isDir ? path : File(path).parent.path;
     await Process.start(
       'xdg-open',
-      [dir],
+      [target],
       mode: ProcessStartMode.detached,
     );
     return;
   }
   if (Platform.isWindows) {
-    await Process.start('explorer', ['/select,$path']);
+    await Process.start(
+      'explorer',
+      [isDir ? path : '/select,$path'],
+    );
     return;
   }
   if (Platform.isMacOS) {
-    await Process.start('open', ['-R', path]);
+    await Process.start('open', [if (isDir) path else '-R', if (!isDir) path]);
     return;
   }
   throw PlatformExceptionText('Could not open the game folder.');

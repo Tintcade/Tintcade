@@ -128,3 +128,17 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
   install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
     COMPONENT Runtime)
 endif()
+
+# Ship the Legendary zipapp matching the Flutter target architecture.
+if(FLUTTER_TARGET_PLATFORM STREQUAL "linux-arm64")
+  set(LEGENDARY_ARCH arm64)
+elseif(FLUTTER_TARGET_PLATFORM STREQUAL "linux-x64")
+  set(LEGENDARY_ARCH x86_64)
+else()
+  message(FATAL_ERROR "No bundled Legendary for ${FLUTTER_TARGET_PLATFORM}")
+endif()
+set(LEGENDARY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/legendary")
+install(PROGRAMS "${LEGENDARY_DIR}/legendary_linux_${LEGENDARY_ARCH}"
+  DESTINATION libexec RENAME legendary COMPONENT Runtime)
+install(FILES "${LEGENDARY_DIR}/LICENSE" "${LEGENDARY_DIR}/README.md"
+  DESTINATION data/licenses/legendary COMPONENT Runtime)

@@ -12,7 +12,7 @@ const setupSteps = [
   (
     label: 'Accounts',
     title: 'Connect accounts',
-    hint: 'Choose at least one demo account to continue.',
+    hint: 'Choose at least one store to continue.',
   ),
   (
     label: 'Library',
@@ -588,14 +588,13 @@ class _AccountCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SymbolIcon(connected ? 'check' : 'storefront',
-                  size: 32, color: C.primary),
+              StoreIcon(name, size: 32),
               const SizedBox(height: 16),
               TweenColor(
                 color: fg,
                 duration: const Duration(milliseconds: 200),
                 child: Text(
-                  connected ? '$name connected' : 'Sign in with $name',
+                  name == 'Epic' ? 'Epic Games' : connected ? '$name connected' : 'Sign in with $name',
                   style: gs(16, weight: 700),
                 ),
               ),
@@ -604,7 +603,7 @@ class _AccountCard extends StatelessWidget {
                 color: smallFg,
                 duration: const Duration(milliseconds: 200),
                 child: Text(
-                  connected
+                  name == 'Epic' ? (connected ? 'Library sync enabled' : 'Enable library sync') : connected
                       ? 'Disconnect demo account'
                       : 'Connect demo account',
                   style: gs(13.33),

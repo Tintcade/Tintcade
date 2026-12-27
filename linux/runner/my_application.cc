@@ -2,6 +2,7 @@
 
 #include <flutter_linux/flutter_linux.h>
 #include <gtk/gtk.h>
+#include <jsc/jsc.h>
 #include <libsoup/soup.h>
 #include <webkit2/webkit2.h>
 
@@ -42,6 +43,7 @@ static void pick_file_response(GtkNativeDialog* dialog,
     fl_method_call_respond_success(request->call, fl_value_new_null(),
                                    nullptr);
   }
+  g_object_unref(request->call);
   g_free(path);
   g_object_unref(dialog);
   g_free(request);
@@ -79,7 +81,7 @@ static void handle_pick_file(MyApplication* self, FlMethodCall* method_call) {
     }
   }
   PickFileRequest* request = g_new0(PickFileRequest, 1);
-  request->call = method_call;
+  request->call = FL_METHOD_CALL(g_object_ref(method_call));
   gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dialog), TRUE);
   g_signal_connect(dialog, "response", G_CALLBACK(pick_file_response),
                    request);
@@ -144,6 +146,8 @@ static void steam_login_finish(SteamLoginRequest* req,
         req->call,
         fl_value_new_string(cookie != nullptr ? cookie : ""), nullptr);
   }
+  g_object_unref(req->call);
+  req->call = nullptr;
   if (req->window != nullptr) {
     GtkWindow* window = req->window;
     req->window = nullptr;
@@ -224,9 +228,13 @@ static void steam_login_window_destroy(GtkWidget* widget, gpointer user_data) {
       req->timeout_id = 0;
     }
     if (req->cancellable != nullptr) g_cancellable_cancel(req->cancellable);
-    fl_method_call_respond_error(req->call, "steam_login",
-                                 "Steam login was cancelled.", nullptr,
-                                 nullptr);
+    if (req->call != nullptr) {
+      fl_method_call_respond_error(req->call, "steam_login",
+                                   "Steam login was cancelled.", nullptr,
+                                   nullptr);
+      g_object_unref(req->call);
+      req->call = nullptr;
+    }
   }
   steam_login_unref(req);
 }
@@ -246,7 +254,7 @@ static void handle_steam_login(MyApplication* self, FlMethodCall* method_call) {
   gtk_container_add(GTK_CONTAINER(login_window), GTK_WIDGET(web));
 
   SteamLoginRequest* req = g_new0(SteamLoginRequest, 1);
-  req->call = method_call;
+  req->call = FL_METHOD_CALL(g_object_ref(method_call));
   req->window = login_window;
   req->context = WEBKIT_WEB_CONTEXT(g_object_ref(context));
   req->manager = WEBKIT_COOKIE_MANAGER(
@@ -261,6 +269,189 @@ static void handle_steam_login(MyApplication* self, FlMethodCall* method_call) {
   webkit_web_view_load_uri(web, "https://steamcommunity.com/my/");
 }
 
+struct EpicLoginRequest {
+  FlMethodCall* call;
+  GtkWindow* window;
+  guint timeout_id;
+  gboolean done;
+};
+
+static const gchar* kEpicLoginScript =
+    "(function() {"
+    "var done = window.__tintcadeEpicDone === true;"
+    "function send(kind, value) {"
+    "if (done || typeof value !== 'string' || !value) return;"
+    "done = true;"
+    "window.__tintcadeEpicDone = true;"
+    "try { window.webkit.messageHandlers.epicLogin.postMessage(kind + ':' + value); } catch (e) {}"
+    "}"
+    "var ue = window.ue = window.ue || {};"
+    "var prompt = ue.signinprompt = ue.signinprompt || {};"
+    "prompt.requestexchangecodesignin = function(code, param) {"
+    "if (typeof code === 'string') send('token', code);"
+    "else if (code && typeof code.exchangeCode === 'string') send('token', code.exchangeCode);"
+    "else if (code && typeof code.code === 'string') send('token', code.code);"
+    "};"
+    "prompt.registersignincompletecallback = function() {"
+    "if (done) return;"
+    "setTimeout(function() {"
+    "if (done) return;"
+    "try {"
+    "var req = new XMLHttpRequest();"
+    "req.addEventListener('load', function() {"
+    "if (done) return;"
+    "try {"
+    "var data = JSON.parse(req.responseText);"
+    "if (data && typeof data.authorizationCode === 'string') {"
+    "send('code', data.authorizationCode);"
+    "} else if (data && typeof data.exchangeCode === 'string') {"
+    "send('token', data.exchangeCode);"
+    "} else if (data && typeof data.sid === 'string') {"
+    "send('sid', data.sid);"
+    "}"
+    "} catch (e) {}"
+    "});"
+    "req.open('GET', '/id/api/redirect?');"
+    "req.send();"
+    "} catch (e) {}"
+    "}, 400);"
+    "};"
+    "ue.common = ue.common || {};"
+    "if (!ue.common.launchexternalurl) {"
+    "ue.common.launchexternalurl = function(url) {"
+    "try { window.open(url, '_blank'); } catch (e) {}"
+    "};"
+    "}"
+    "})();";
+
+static void epic_login_load_changed(WebKitWebView* web,
+                                    WebKitLoadEvent event,
+                                    gpointer user_data) {
+  (void)user_data;
+  if (event == WEBKIT_LOAD_FINISHED) {
+    webkit_web_view_evaluate_javascript(web, kEpicLoginScript, -1, nullptr,
+                                        nullptr, nullptr, nullptr, nullptr);
+  }
+}
+
+static void epic_login_finish(EpicLoginRequest* req,
+                              const gchar* value,
+                              const gchar* error_message) {
+  if (req->done) return;
+  req->done = TRUE;
+  if (req->timeout_id != 0) {
+    g_source_remove(req->timeout_id);
+    req->timeout_id = 0;
+  }
+  if (error_message != nullptr) {
+    fl_method_call_respond_error(req->call, "epic_login", error_message,
+                                 nullptr, nullptr);
+  } else {
+    fl_method_call_respond_success(
+        req->call, fl_value_new_string(value != nullptr ? value : ""),
+        nullptr);
+  }
+  g_object_unref(req->call);
+  req->call = nullptr;
+  if (req->window != nullptr) {
+    GtkWindow* window = req->window;
+    req->window = nullptr;
+    gtk_widget_destroy(GTK_WIDGET(window));
+  }
+}
+
+static void epic_login_message(WebKitUserContentManager* manager,
+                               WebKitJavascriptResult* result,
+                               gpointer user_data) {
+  (void)manager;
+  EpicLoginRequest* req = static_cast<EpicLoginRequest*>(user_data);
+  if (req->done || result == nullptr) return;
+  JSCValue* value = webkit_javascript_result_get_js_value(result);
+  if (value == nullptr || !jsc_value_is_string(value)) return;
+  gchar* text = jsc_value_to_string(value);
+  if (text == nullptr) return;
+  if (g_str_has_prefix(text, "token:") || g_str_has_prefix(text, "sid:") ||
+      g_str_has_prefix(text, "code:")) {
+    epic_login_finish(req, text, nullptr);
+  }
+  g_free(text);
+}
+
+static gboolean epic_login_timeout(gpointer user_data) {
+  EpicLoginRequest* req = static_cast<EpicLoginRequest*>(user_data);
+  req->timeout_id = 0;
+  epic_login_finish(req, nullptr, "Epic login timed out. Try again.");
+  return G_SOURCE_REMOVE;
+}
+
+static void epic_login_window_destroy(GtkWidget* widget, gpointer user_data) {
+  (void)widget;
+  EpicLoginRequest* req = static_cast<EpicLoginRequest*>(user_data);
+  req->window = nullptr;
+  if (!req->done) {
+    req->done = TRUE;
+    if (req->timeout_id != 0) {
+      g_source_remove(req->timeout_id);
+      req->timeout_id = 0;
+    }
+    if (req->call != nullptr) {
+      fl_method_call_respond_error(req->call, "epic_login",
+                                   "Epic login was cancelled.", nullptr,
+                                   nullptr);
+      g_object_unref(req->call);
+      req->call = nullptr;
+    }
+  }
+  g_free(req);
+}
+
+static void handle_epic_login(MyApplication* self, FlMethodCall* method_call) {
+  GtkWindow* login_window = GTK_WINDOW(gtk_window_new(GTK_WINDOW_TOPLEVEL));
+  gtk_window_set_title(login_window, "Log in to Epic Games");
+  gtk_window_set_default_size(login_window, 720, 840);
+  if (self->window != nullptr) {
+    gtk_window_set_transient_for(login_window, self->window);
+    gtk_window_set_modal(login_window, TRUE);
+    gtk_window_set_destroy_with_parent(login_window, TRUE);
+  }
+
+  WebKitUserContentManager* manager = webkit_user_content_manager_new();
+  webkit_user_content_manager_register_script_message_handler(manager,
+                                                               "epicLogin");
+  EpicLoginRequest* req = g_new0(EpicLoginRequest, 1);
+  req->call = FL_METHOD_CALL(g_object_ref(method_call));
+  req->window = login_window;
+  g_signal_connect(manager, "script-message-received::epicLogin",
+                   G_CALLBACK(epic_login_message), req);
+  WebKitUserScript* script = webkit_user_script_new(
+      kEpicLoginScript, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+      WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, nullptr, nullptr);
+  webkit_user_content_manager_add_script(manager, script);
+  webkit_user_script_unref(script);
+
+  WebKitWebView* web =
+      WEBKIT_WEB_VIEW(webkit_web_view_new_with_user_content_manager(manager));
+  g_object_unref(manager);
+  webkit_website_data_manager_clear(
+      webkit_web_view_get_website_data_manager(web),
+      WEBKIT_WEBSITE_DATA_COOKIES, 0, nullptr, nullptr, nullptr);
+  WebKitSettings* settings = webkit_web_view_get_settings(web);
+  webkit_settings_set_user_agent(
+      settings,
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
+  gtk_container_add(GTK_CONTAINER(login_window), GTK_WIDGET(web));
+  g_signal_connect(web, "load-changed", G_CALLBACK(epic_login_load_changed),
+                   nullptr);
+
+  g_signal_connect(login_window, "destroy",
+                   G_CALLBACK(epic_login_window_destroy), req);
+  req->timeout_id =
+      g_timeout_add_seconds(300, epic_login_timeout, req);
+  gtk_widget_show_all(GTK_WIDGET(login_window));
+  webkit_web_view_load_uri(web, "https://www.epicgames.com/id/login");
+}
+
 static void platform_method_call(FlMethodChannel* channel,
                                  FlMethodCall* method_call,
                                  gpointer user_data) {
@@ -271,6 +462,8 @@ static void platform_method_call(FlMethodChannel* channel,
     handle_pick_file(self, method_call);
   } else if (g_strcmp0(name, "steamLogin") == 0) {
     handle_steam_login(self, method_call);
+  } else if (g_strcmp0(name, "epicLogin") == 0) {
+    handle_epic_login(self, method_call);
   } else {
     fl_method_call_respond_not_implemented(method_call, nullptr);
   }

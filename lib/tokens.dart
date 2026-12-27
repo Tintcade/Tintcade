@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'easings.dart';
+
 class C {
   static const primary = Color(0xFFD3BCFD);
   static const onPrimary = Color(0xFF2B2150);
@@ -64,6 +66,11 @@ class M {
   static const easeOut = Cubic(0, 0, 0.58, 1);
   static const easeIn = Cubic(0.42, 0, 1, 1);
   static const easeInOut = Cubic(0.42, 0, 0.58, 1);
+  static const achievementsExpand = easeOutCubic;
+  static const achievementsShrink = easeInOutCubic;
+  static const achievementsText = easeOutCubic;
+  static const achievementsCard = easeInOutQuad;
+  static const achievementsExpandDuration = Duration(milliseconds: 480);
 }
 
 Color mix(Color a, double percent, Color b) {

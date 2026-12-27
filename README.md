@@ -91,23 +91,15 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
  
 - [x] Log in to Steam
 - [x] List your Steam games, installed and not installed
-- [ ] Log in to Epic Games
-- [ ] List your Epic games, installed and not installed
-- [ ] Log in to GOG Galaxy
-- [ ] Log in to Ubisoft Connect
-- [ ] Log in to itch.io
-- [ ] Log in to Amazon Games
-- [ ] Log in to Battle.net
-- [ ] Log in to EA app
-- [ ] Log in to Rockstar Games Launcher
-- [ ] Log in to Riot Client
-- [ ] Log in to Xbox app (PC Game Pass)
-- [ ] Log out and switch accounts
+- [x] Log in to Epic Games
+- [x] List your Epic games, installed and not installed
+- [x] Log out from launchers 
+- [ ] Switch accounts in launchers
 - [ ] SteamGridDB support for cover art and backgrounds
 - [ ] Steam ProtonDB support to see which games launch
 - [ ] Pick an install method for a game
 - [ ] Install a game from Tintcade
-- [ ] Import a game you already have on your PC
+- [x] Import a game you already have on your PC
 - [ ] Uninstall a game
 - [ ] Launch a game without opening a launcher
  
@@ -130,10 +122,10 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 <summary><b>4. Everyday comfort</b></summary>
  
 - [ ] Search, sort and filter
-- [ ] Favorites and hidden games
-- [ ] Recently played
-- [ ] Settings screen
-- [ ] Merge duplicates across stores
+- [x] Favorites and hidden games
+- [x] Recently played
+- [x] Settings screen
+- [x] Merge duplicates across stores
  
 </details>
  

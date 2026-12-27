@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
 
+import 'achievements.dart';
 import 'paths.dart';
 import 'platform.dart' show PlatformExceptionText, steamLoginCookie;
 
+const steamAchievementIcons =
+    'https://shared.akamai.steamstatic.com/community_assets/images/apps';
 const steamCdn =
     'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps';
 const steamFastly =
@@ -13,7 +16,7 @@ const steamFastly =
 const steamIcons =
     'https://media.steampowered.com/steamcommunity/public/images/apps';
 const steamcmdApi = 'https://api.steamcmd.net/v1/info';
-const cacheVersion = 1;
+const cacheVersion = 2;
 const detailsMaxAge = Duration(hours: 24);
 
 class SteamAccount {
@@ -76,6 +79,7 @@ class SteamDetails {
     this.logo,
     this.achievementTotal,
     this.achievements,
+    this.achievementItems,
   });
 
   String description;
@@ -84,6 +88,7 @@ class SteamDetails {
   String? logo;
   int? achievementTotal;
   List<int>? achievements;
+  List<GameAchievement>? achievementItems;
 
   Map<String, dynamic> toJson() => {
         'description': description,
@@ -92,6 +97,9 @@ class SteamDetails {
         'logo': logo,
         'achievementTotal': achievementTotal,
         'achievements': achievements,
+        'achievementItems': achievementItems == null
+            ? null
+            : [for (final item in achievementItems!) item.toJson()],
       };
 
   factory SteamDetails.fromJson(dynamic raw) {
@@ -107,6 +115,13 @@ class SteamDetails {
       final list = map['achievements'] as List;
       achievements = [_asInt(list[0]) ?? 0, _asInt(list[1]) ?? 0];
     }
+    List<GameAchievement>? achievementItems;
+    if (map['achievementItems'] is List) {
+      achievementItems = [
+        for (final item in map['achievementItems'] as List)
+          GameAchievement.fromJson(item),
+      ];
+    }
     return SteamDetails(
       description: map['description'] is String ? map['description'] as String : '',
       genres: genres,
@@ -114,6 +129,7 @@ class SteamDetails {
       logo: map['logo'] is String ? map['logo'] as String : null,
       achievementTotal: _asInt(map['achievementTotal']),
       achievements: achievements,
+      achievementItems: achievementItems,
     );
   }
 }
@@ -333,6 +349,88 @@ String cleanDescription(String text) {
 
 String coverUrl(int appid) => '$steamCdn/$appid/library_600x900.jpg';
 String wideUrl(int appid) => '$steamCdn/$appid/header.jpg';
+String heroUrl(int appid) => '$steamCdn/$appid/library_hero.jpg';
+
+String steamTitleKey(String title) => title.toLowerCase()
+    .replaceAll(RegExp(r'[™®©]'), '')
+    .replaceAll(RegExp(r"['’]"), '')
+    .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ').trim();
+
+Map<String, dynamic>? _steamSearchCache;
+
+Map<String, dynamic> _searchCache() {
+  if (_steamSearchCache != null) return _steamSearchCache!;
+  try {
+    final file = steamSearchCacheFile();
+    if (file.existsSync()) {
+      final raw = jsonDecode(file.readAsStringSync());
+      if (raw is Map) {
+        return _steamSearchCache = Map<String, dynamic>.from(raw);
+      }
+    }
+  } catch (_) {}
+  return _steamSearchCache = <String, dynamic>{};
+}
+
+/// Returns null when the title is not in the cache. Returns 0 after a miss.
+int? cachedSteamStoreMatch(String title) {
+  final key = steamTitleKey(title);
+  if (key.isEmpty) return null;
+  final map = _searchCache();
+  if (!map.containsKey(key)) return null;
+  final value = map[key];
+  return value is int && value > 0 ? value : 0;
+}
+
+Future<void> _saveSearchCache() async {
+  try {
+    final file = steamSearchCacheFile();
+    await file.parent.create(recursive: true);
+    final temp = File('${file.path}.tmp');
+    await temp.writeAsString(jsonEncode(_searchCache()));
+    await temp.rename(file.path);
+  } catch (_) {}
+}
+
+/// Finds a Steam store app by exact normalized title and caches the result.
+Future<int?> matchSteamStoreTitle(String title) async {
+  final key = steamTitleKey(title);
+  if (key.isEmpty) return null;
+  final cached = cachedSteamStoreMatch(title);
+  if (cached != null) return cached > 0 ? cached : null;
+  int? found;
+  try {
+    final url =
+        'https://store.steampowered.com/api/storesearch/?term=${Uri.encodeQueryComponent(title)}&cc=US&l=en';
+    final body = await _httpGet(
+      url,
+      timeout: const Duration(seconds: 8),
+    );
+    dynamic root;
+    try {
+      root = _decodeJson(body);
+    } catch (_) {
+      root = null;
+    }
+    final items = root is Map ? root['items'] : null;
+    if (items is List) {
+      for (final item in items) {
+        if (item is! Map || item['type'] != 'app') continue;
+        final id = item['id'];
+        final name = item['name'];
+        if (id is int && id > 0 && name is String && steamTitleKey(name) == key) {
+          found = id;
+          break;
+        }
+      }
+    }
+  } catch (_) {
+    return null;
+  }
+  _searchCache()[key] = found ?? 0;
+  await _saveSearchCache();
+  return found;
+}
 
 String? iconFromHash(int appid, String hash) {
   final trimmed = hash.trim();
@@ -761,6 +859,220 @@ String? localLibraryLogo(int appid) {
 bool isPlainLogo(int appid, String logo) =>
     logo == '$steamFastly/$appid/logo.png' || logo == '$steamCdn/$appid/logo.png';
 
+class InstalledSteamGame {
+  const InstalledSteamGame({
+    required this.appid,
+    required this.name,
+    required this.installPath,
+    this.sizeBytes,
+  });
+
+  final int appid;
+  final String name;
+  final String installPath;
+  final int? sizeBytes;
+
+  Map<String, dynamic> toJson() => {
+        'appid': appid,
+        'name': name,
+        'installPath': installPath,
+        'sizeBytes': sizeBytes,
+      };
+
+  factory InstalledSteamGame.fromJson(dynamic raw) {
+    final map = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+    return InstalledSteamGame(
+      appid: _asInt(map['appid']) ?? 0,
+      name: map['name'] is String ? map['name'] as String : '',
+      installPath: map['installPath'] is String ? map['installPath'] as String : '',
+      sizeBytes: _asInt(map['sizeBytes']),
+    );
+  }
+}
+
+String _vdfText(String value) => value
+    .replaceAll(r'\\', '\\')
+    .replaceAll(r'\"', '"')
+    .replaceAll(r'\n', '\n')
+    .replaceAll(r'\t', '\t');
+
+List<String> parseSteamLibraryFolders(String text) {
+  final out = <String>[];
+  final pattern = RegExp(r'"path"\s+"([^"]*)"', caseSensitive: false);
+  for (final match in pattern.allMatches(text)) {
+    final path = _vdfText(match.group(1) ?? '').trim();
+    if (path.isNotEmpty && !out.contains(path)) out.add(path);
+  }
+  return out;
+}
+
+Map<String, String> parseSteamManifest(String text) {
+  final out = <String, String>{};
+  final pattern = RegExp(r'^\s*"([^"]+)"\s+"([^"]*)"', multiLine: true);
+  for (final match in pattern.allMatches(text)) {
+    final key = match.group(1) ?? '';
+    final value = _vdfText(match.group(2) ?? '');
+    if (key.isNotEmpty) out.putIfAbsent(key, () => value);
+  }
+  return out;
+}
+
+bool _steamToolName(String name) {
+  final lower = name.toLowerCase();
+  return lower.startsWith('steam linux runtime') ||
+      lower.startsWith('proton ') ||
+      lower == 'steamworks common redistributables' ||
+      lower == 'steamvr';
+}
+
+List<String> steamLibraryRoots({List<String>? installRoots}) {
+  final roots = <String>[];
+  final seen = <String>{};
+  void add(String root) {
+    if (root.isEmpty) return;
+    var resolved = root;
+    try {
+      resolved = Directory(root).resolveSymbolicLinksSync();
+    } catch (_) {}
+    if (!Directory(resolved).existsSync()) return;
+    if (seen.add(resolved)) roots.add(resolved);
+  }
+
+  for (final root in installRoots ?? steamInstallRoots()) {
+    add(root);
+    for (final folder in ['steamapps/libraryfolders.vdf', 'config/libraryfolders.vdf']) {
+      try {
+        final file = File('$root/$folder');
+        if (!file.existsSync()) continue;
+        for (final path in parseSteamLibraryFolders(file.readAsStringSync())) {
+          add(path);
+        }
+      } catch (_) {}
+    }
+  }
+  return roots;
+}
+
+List<InstalledSteamGame> scanInstalledSteamGames({List<String>? libraryRoots}) {
+  final games = <int, InstalledSteamGame>{};
+  for (final root in libraryRoots ?? steamLibraryRoots()) {
+    for (final folder in ['steamapps', 'SteamApps']) {
+      final steamapps = Directory('$root/$folder');
+      if (!steamapps.existsSync()) continue;
+      List<FileSystemEntity> entries;
+      try {
+        entries = steamapps.listSync(followLinks: false);
+      } catch (_) {
+        continue;
+      }
+      for (final entry in entries) {
+        if (entry is! File) continue;
+        final base = entry.path.split(Platform.pathSeparator).last;
+        if (!base.startsWith('appmanifest_') || !base.endsWith('.acf')) {
+          continue;
+        }
+        try {
+          final data = parseSteamManifest(entry.readAsStringSync());
+          final appid = int.tryParse(data['appid'] ?? '') ??
+              int.tryParse(base.substring(12, base.length - 4));
+          final name = (data['name'] ?? '').trim();
+          final installDir = (data['installdir'] ?? '').trim();
+          if (appid == null || appid <= 0 || name.isEmpty) continue;
+          if (installDir.isEmpty || _steamToolName(name)) continue;
+          final installPath = '${steamapps.path}/common/$installDir';
+          if (!Directory(installPath).existsSync()) continue;
+          final size = int.tryParse(data['SizeOnDisk'] ?? '');
+          games.putIfAbsent(
+            appid,
+            () => InstalledSteamGame(
+              appid: appid,
+              name: name,
+              installPath: installPath,
+              sizeBytes: size != null && size > 0 ? size : null,
+            ),
+          );
+        } catch (_) {}
+      }
+    }
+  }
+  final list = games.values.toList();
+  list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  return list;
+}
+
+Future<void> _writeInstalledSteam(List<InstalledSteamGame> games) async {
+  final file = steamInstalledFile();
+  try {
+    await file.parent.create(recursive: true);
+    final json = const JsonEncoder.withIndent('  ').convert({
+      'games': [for (final game in games) game.toJson()],
+    });
+    final temp = File('${file.path}.tmp');
+    await temp.writeAsString('$json\n');
+    await temp.rename(file.path);
+  } catch (_) {}
+}
+
+Future<List<InstalledSteamGame>> _readInstalledSteam() async {
+  try {
+    final file = steamInstalledFile();
+    if (!await file.exists()) return [];
+    final raw = jsonDecode(await file.readAsString());
+    final list = raw is Map ? raw['games'] : raw;
+    if (list is! List) return [];
+    return [for (final item in list) InstalledSteamGame.fromJson(item)]
+        .where((game) => game.appid > 0 && game.installPath.isNotEmpty)
+        .toList();
+  } catch (_) {
+    return [];
+  }
+}
+
+Future<List<InstalledSteamGame>> installedSteamGames({
+  bool refresh = false,
+  List<String>? libraryRoots,
+}) async {
+  final file = steamInstalledFile();
+  if (!refresh && await file.exists()) return _readInstalledSteam();
+  final games = scanInstalledSteamGames(libraryRoots: libraryRoots);
+  await _writeInstalledSteam(games);
+  return games;
+}
+
+Future<List<InstalledSteamGame>> importInstalledSteamGames({
+  List<String>? libraryRoots,
+  bool write = true,
+}) async {
+  final games = scanInstalledSteamGames(libraryRoots: libraryRoots);
+  if (write) await _writeInstalledSteam(games);
+  return games;
+}
+
+String steamLaunchUri(int appid) => 'steam://launch/$appid';
+
+Future<void> launchSteamGame(int appid) async {
+  final uri = steamLaunchUri(appid);
+  if (Platform.isLinux) {
+    try {
+      final opened = await Process.run('xdg-open', [uri]);
+      if (opened.exitCode == 0) return;
+    } catch (_) {}
+    try {
+      final opened = await Process.run('steam', [uri]);
+      if (opened.exitCode == 0) return;
+    } catch (_) {}
+    throw PlatformExceptionText('Could not open the game in Steam.');
+  }
+  final opener = Platform.isWindows ? 'rundll32.exe' : 'open';
+  final result = await Process.run(opener, [
+    if (Platform.isWindows) 'url.dll,FileProtocolHandler',
+    uri,
+  ]);
+  if (result.exitCode != 0) {
+    throw PlatformExceptionText('Could not open the game in Steam.');
+  }
+}
+
 SteamDetails parseStoreDetails(int appid, String body) {
   dynamic root;
   try {
@@ -799,7 +1111,7 @@ SteamDetails parseStoreDetails(int appid, String body) {
   final achievementsMap = _asMap(data['achievements']);
   final total = _asInt(achievementsMap['total']);
   final achievementTotal = (total != null && total > 0) ? total : null;
-  final hero = '$steamCdn/$appid/library_hero.jpg';
+  final hero = heroUrl(appid);
   final assetsRaw = data['library_assets_full'];
   final logo = (assetsRaw != null ? extractLibraryLogo(appid, assetsRaw) : null) ??
       '$steamFastly/$appid/logo.png';
@@ -840,7 +1152,26 @@ Future<SteamDetails> fetchStoreDetails(int appid) async {
   }
 }
 
-int? parseUnlockedAchievements(String html) {
+class SteamAchievementData {
+  const SteamAchievementData({
+    this.unlocked,
+    this.total,
+    this.items = const [],
+  });
+
+  final int? unlocked;
+  final int? total;
+  final List<GameAchievement> items;
+}
+
+String? _achievementDate(dynamic value) {
+  final seconds = _asInt(value);
+  if (seconds == null || seconds <= 0) return null;
+  final date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000).toLocal();
+  return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+}
+
+SteamAchievementData? parseSteamAchievements(int appid, String html) {
   const marker = 'id="valve-ssr-data"';
   final start = html.indexOf(marker);
   if (start < 0) return null;
@@ -856,16 +1187,6 @@ int? parseUnlockedAchievements(String html) {
     return null;
   }
   final rootMap = _asMap(root);
-  final loader = _asList(rootMap['loaderData']);
-  if (loader == null) return null;
-  var loggedIn = false;
-  if (loader.isNotEmpty && loader.first is String) {
-    try {
-      final data = _asMap(jsonDecode(loader.first as String));
-      final steamid = data['steamid'];
-      loggedIn = steamid is String && steamid != '0' && steamid.isNotEmpty;
-    } catch (_) {}
-  }
   final renderContext = _asMap(rootMap['renderContext']);
   final queryDataRaw = renderContext['queryData'];
   if (queryDataRaw is! String) return null;
@@ -877,62 +1198,133 @@ int? parseUnlockedAchievements(String html) {
   }
   final queries = _asList(_asMap(queryData)['queries']);
   if (queries == null) return null;
+  final schema = <String, Map<String, dynamic>>{};
+  final schemaOrder = <String>[];
+  final unlockedByKey = <String, ({bool unlocked, int? time})>{};
+  var hasUserData = false;
   for (final query in queries) {
     final queryMap = _asMap(query);
     final key = _asList(queryMap['queryKey']);
-    if (key == null) continue;
-    final isUserAchievements =
-        key.isNotEmpty &&
-        key[0] == 'achievements' &&
-        key.length > 2 &&
-        key[2] == 'user_achievements';
-    if (!isUserAchievements) continue;
+    if (key == null ||
+        key.length < 3 ||
+        key[0] != 'achievements') {
+      continue;
+    }
     final state = _asMap(queryMap['state']);
     final data = _asMap(state['data']);
-    if (!data.containsKey('achievements')) continue;
-    final achievements = data['achievements'];
-    int count;
-    if (achievements is Map) {
-      if (achievements.isEmpty) return loggedIn ? 0 : null;
-      count = 0;
-      for (final value in achievements.values) {
-        if (value == true) {
-          count++;
-        } else if (value is num) {
-          if (value > 0) count++;
-        } else if (value is Map) {
+    final kind = key[2];
+    if (kind == 'schema_v2') {
+      final groups = _asList(data['groups']);
+      if (groups == null) continue;
+      for (final rawGroup in groups) {
+        final items = _asList(_asMap(rawGroup)['achievements']);
+        if (items == null) continue;
+        for (final rawItem in items) {
+          final item = Map<String, dynamic>.from(_asMap(rawItem));
+          final internalKey = valueText(item['internal_key']);
+          final apiName = valueText(item['api_name']);
+          final id = internalKey ?? apiName;
+          if (id == null || id.isEmpty) continue;
+          schema[id] = item;
+          schemaOrder.add(id);
+        }
+      }
+    } else if (kind == 'user_achievements') {
+      if (!data.containsKey('achievements')) continue;
+      hasUserData = true;
+      final raw = data['achievements'];
+      if (raw is Map) {
+        for (final entry in raw.entries) {
+          final keyName = entry.key.toString();
+          final value = entry.value;
+          if (value is Map) {
+            final fields = Map<String, dynamic>.from(value);
+            final unlocked = fields['unlocked'] == true ||
+                fields['achieved'] == true;
+            final internalKey =
+                valueText(fields['internal_key']) ??
+                valueText(fields['api_name']) ??
+                keyName;
+            unlockedByKey[internalKey] = (
+              unlocked: unlocked,
+              time: _asInt(fields['unlock_time']) ??
+                  _asInt(fields['unlocktime']),
+            );
+          } else if (value == true || (value is num && value > 0)) {
+            unlockedByKey[keyName] = (unlocked: true, time: null);
+          }
+        }
+      } else if (raw is List) {
+        for (final value in raw) {
+          if (value is! Map) continue;
           final fields = Map<String, dynamic>.from(value);
-          if (fields['achieved'] == true || fields['unlocked'] == true) {
-            count++;
+          final unlocked = fields['unlocked'] == true ||
+              fields['achieved'] == true ||
+              ((_asInt(fields['unlocktime']) ?? 0) > 0);
+          final id = valueText(fields['internal_key']) ??
+              valueText(fields['api_name']) ??
+              valueText(fields['name']);
+          if (id != null) {
+            unlockedByKey[id] = (
+              unlocked: unlocked,
+              time: _asInt(fields['unlock_time']) ??
+                  _asInt(fields['unlocktime']),
+            );
           }
         }
       }
-    } else if (achievements is List) {
-      if (achievements.isEmpty) return loggedIn ? 0 : null;
-      count = 0;
-      for (final value in achievements) {
-        if (value == true) {
-          count++;
-        } else if (value is Map) {
-          final fields = Map<String, dynamic>.from(value);
-          if (fields['achieved'] == true ||
-              ((_asInt(fields['unlocktime']) ?? 0) > 0)) {
-            count++;
-          }
-        }
-      }
-    } else {
-      return null;
     }
-    return count;
   }
-  return null;
+  if (!hasUserData || schema.isEmpty) return null;
+  final items = <GameAchievement>[];
+  var count = 0;
+  for (final id in schemaOrder) {
+    final item = schema[id]!;
+    final internalKey = valueText(item['internal_key']) ?? id;
+    final apiName = valueText(item['api_name']) ?? internalKey;
+    final user = unlockedByKey[internalKey] ?? unlockedByKey[apiName];
+    final unlocked = user?.unlocked ?? false;
+    if (unlocked) count++;
+    final hidden = item['hidden'] == true;
+    final title = valueText(item['name']) ??
+        valueText(item['display_name']) ??
+        'Achievement';
+    var description = cleanDescription(valueText(item['description']) ?? '');
+    if (hidden && !unlocked && description.isEmpty) {
+      description = 'Hidden achievement';
+    }
+    final iconFile = unlocked
+        ? valueText(item['icon_achieved'])
+        : valueText(item['icon_unachieved']);
+    items.add(GameAchievement(
+      id: apiName,
+      title: title,
+      description: description,
+      icon: iconFile == null || iconFile.isEmpty
+          ? null
+          : '$steamAchievementIcons/$appid/$iconFile',
+      unlocked: unlocked,
+      unlockedAt: _achievementDate(user?.time),
+      hidden: hidden,
+      store: 'Steam',
+    ));
+  }
+  final unlocked = hasUserData ? count : null;
+  return SteamAchievementData(
+    unlocked: unlocked,
+    total: items.length,
+    items: items,
+  );
 }
 
-Future<int?> fetchUnlockedAchievements(
+int? parseUnlockedAchievements(String html) {
+  return parseSteamAchievements(0, html)?.unlocked;
+}
+
+Future<SteamAchievementData?> fetchSteamAchievements(
+  int appid,
   String id,
   String cookie,
-  int appid,
 ) async {
   if (id.isEmpty || cookie.isEmpty) return null;
   try {
@@ -941,7 +1333,7 @@ Future<int?> fetchUnlockedAchievements(
       timeout: const Duration(seconds: 10),
       headers: {'Cookie': 'steamLoginSecure=$cookie'},
     );
-    return parseUnlockedAchievements(body);
+    return parseSteamAchievements(appid, body);
   } catch (_) {
     return null;
   }
@@ -1163,14 +1555,19 @@ Future<SteamDetails> steamGameDetails(int appid) async {
     if (hashed != null) details.logo = hashed;
   }
   if (details.achievementTotal != null) {
-    final unlocked = await fetchUnlockedAchievements(
+    final data = await fetchSteamAchievements(
+      appid,
       session.id,
       session.webCookie,
-      appid,
     );
-    if (unlocked != null) {
-      final total = details.achievementTotal!;
-      details.achievements = [unlocked < total ? unlocked : total, total];
+    if (data != null) {
+      final total = data.total ?? details.achievementTotal!;
+      if (total > 0) details.achievementTotal = total;
+      if (data.items.isNotEmpty) details.achievementItems = data.items;
+      if (data.unlocked != null) {
+        final count = data.unlocked! < total ? data.unlocked! : total;
+        details.achievements = [count, total];
+      }
     }
   }
   try {
