@@ -149,6 +149,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [ ] Tintcade account
 - [ ] Friends and chat across Tintcade accounts
 - [ ] Other social features (parties, game invites, voice chat)
+- [ ] Add Steam Overlay replacement to work in ALL games
  
 </details>
  
