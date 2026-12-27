@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../config.dart';
 import '../game_library.dart' show pickImagePath;
+import '../notifications.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 
@@ -41,20 +42,22 @@ class AppearanceStep extends StatefulWidget {
 }
 
 class _AppearanceStepState extends State<AppearanceStep> {
-  String _error = '';
   int _latestFile = 0;
 
   void _update(AppearanceConfig next) => widget.onChange(next);
 
   Future<void> _chooseWallpaper() async {
     final request = ++_latestFile;
-    setState(() => _error = '');
     String? path;
     try {
       path = await pickImagePath();
     } catch (e) {
       if (request == _latestFile && mounted) {
-        setState(() => _error = 'Choose a readable wallpaper image.');
+        notifications.notify(
+          title: 'Wallpaper',
+          body: 'Choose a readable wallpaper image.',
+          icon: 'error',
+        );
       }
       return;
     }
@@ -72,8 +75,11 @@ class _AppearanceStepState extends State<AppearanceStep> {
       ));
     } catch (_) {
       if (mounted && request == _latestFile) {
-        setState(
-            () => _error = 'Choose a readable wallpaper image.');
+        notifications.notify(
+          title: 'Wallpaper',
+          body: 'Choose a readable wallpaper image.',
+          icon: 'error',
+        );
       }
     }
   }
@@ -163,10 +169,6 @@ class _AppearanceStepState extends State<AppearanceStep> {
               ],
             ),
           ),
-          if (_error.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(_error, style: gs(13.33, color: C.error)),
-          ],
         ],
         if (value.accentSource == 'Custom color') ...[
           SettingRow(

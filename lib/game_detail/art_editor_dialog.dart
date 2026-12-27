@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../art_cache.dart';
 import '../game_library.dart';
+import '../notifications.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'achievement_sets.dart';
@@ -28,7 +29,6 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
   late final GameArt _art = widget.game.art.copy();
   int _reading = 0;
   bool _saving = false;
-  String _error = '';
 
   @override
   void dispose() {
@@ -40,7 +40,6 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
     int request = 0;
     setState(() {
       _reading += 1;
-      _error = '';
       request = _reading;
     });
     try {
@@ -69,11 +68,11 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
         _art.set(slot, dataUrl);
       });
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _error = 'This image could not be opened. Choose another file.';
-        });
-      }
+      notifications.notify(
+        title: 'Artwork',
+        body: 'This image could not be opened. Choose another file.',
+        icon: 'error',
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -86,10 +85,7 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
 
   Future<void> _submit() async {
     if (_saving || _reading > 0 || _name.text.trim().isEmpty) return;
-    setState(() {
-      _saving = true;
-      _error = '';
-    });
+    setState(() => _saving = true);
     try {
       await widget.save(widget.game.copyWith(
         name: _name.text.trim(),
@@ -97,13 +93,13 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
       ));
       if (mounted) Navigator.of(context).pop();
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _error =
-              'Could not save artwork. Check the available storage and try again.';
-          _saving = false;
-        });
-      }
+      notifications.notify(
+        title: 'Artwork',
+        body:
+            'Could not save artwork. Check the available storage and try again.',
+        icon: 'error',
+      );
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -210,14 +206,6 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
                       ),
                     ),
                   ),
-                  if (_error.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-                      child: Text(
-                        _error,
-                        style: gs(16, color: C.error),
-                      ),
-                    ),
                   Padding(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 24, vertical: 18),

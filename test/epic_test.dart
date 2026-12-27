@@ -37,8 +37,6 @@ void main() {
             body: LibraryView(
               games: games,
               loaded: true,
-              steamError: '',
-              loadError: '',
               filter: filter,
               setFilter: (_) {},
               onOpen: (_, _) {},

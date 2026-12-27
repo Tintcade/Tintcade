@@ -45,7 +45,6 @@ class _AppScreenState extends State<AppScreen> {
   Config? _config;
   List<Game> _games = [];
   bool _gamesLoaded = false;
-  String _steamError = '';
   String _loadError = '';
   int _libraryVersion = 0;
   int _loadToken = 0;
@@ -162,7 +161,6 @@ class _AppScreenState extends State<AppScreen> {
     final token = ++_loadToken;
     if (mounted) {
       setState(() {
-        _steamError = '';
         _loadError = '';
       });
     }
@@ -181,8 +179,14 @@ class _AppScreenState extends State<AppScreen> {
       if (!mounted || token != _loadToken) return;
       setState(() {
         _games = result.games;
-        _steamError = result.steamError;
       });
+      if (result.steamError.isNotEmpty) {
+        notifications.notify(
+          title: 'Steam',
+          body: result.steamError,
+          icon: 'error',
+        );
+      }
       _preloadArt(result.games, token);
       unawaited(_resolveEpicSteamMatches(epic, token));
       refreshSteamGames(
@@ -193,19 +197,28 @@ class _AppScreenState extends State<AppScreen> {
         if (!mounted || token != _loadToken || fresh == null) return;
         setState(() {
           _games = mergeFresh(_games, fresh.games);
-          _steamError = '';
         });
         ArtCache.preloadAll(artUrls(fresh.games));
       }).catchError((Object error) {
         if (!mounted || token != _loadToken || result.steamCount > 0) return;
-        setState(() => _steamError = errorText(error));
+        notifications.notify(
+          title: 'Steam',
+          body: errorText(error),
+          icon: 'error',
+        );
       });
     } catch (error) {
       if (!mounted || token != _loadToken) return;
+      final message = errorText(error);
       setState(() {
-        _loadError = errorText(error);
+        _loadError = message;
         _gamesLoaded = true;
       });
+      notifications.notify(
+        title: 'Library',
+        body: message,
+        icon: 'error',
+      );
       _checkLoadingDone();
     }
   }
@@ -491,7 +504,6 @@ class _AppScreenState extends State<AppScreen> {
               },
               loaded: _gamesLoaded,
               loadError: _loadError,
-              steamError: _steamError,
               libraryVersion: _libraryVersion,
               onReloadLibrary: _reloadLibrary,
             ),

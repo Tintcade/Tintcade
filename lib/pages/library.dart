@@ -11,8 +11,6 @@ class LibraryView extends StatefulWidget {
     super.key,
     required this.games,
     required this.loaded,
-    required this.steamError,
-    required this.loadError,
     required this.filter,
     required this.setFilter,
     required this.onOpen,
@@ -21,8 +19,6 @@ class LibraryView extends StatefulWidget {
 
   final List<Game> games;
   final bool loaded;
-  final String steamError;
-  final String loadError;
   final String filter;
   final ValueChanged<String> setFilter;
   final void Function(int id, String trigger) onOpen;
@@ -64,19 +60,6 @@ class _LibraryViewState extends State<LibraryView> {
                     color: C.onSurface),
               ),
               const SizedBox(height: 20),
-              if (widget.loadError.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: Text(
-                    'Could not load the library. ${widget.loadError}',
-                    style: gs(16),
-                  ),
-                ),
-              if (widget.steamError.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: Text(widget.steamError, style: gs(16)),
-                ),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,

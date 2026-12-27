@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../config.dart';
+import '../notifications.dart';
 import '../platform.dart' show errorText;
 import '../setup_steps.dart';
 import '../tokens.dart';
@@ -31,7 +32,6 @@ class _SetupState extends State<Setup> with TickerProviderStateMixin {
   int _step = 0;
   bool _leaving = false;
   bool _saving = false;
-  String _saveError = '';
   Timer? _leaveTimer;
 
   late final AnimationController _reveal = AnimationController(
@@ -91,7 +91,6 @@ class _SetupState extends State<Setup> with TickerProviderStateMixin {
   Future<void> _finish() async {
     setState(() {
       _saving = true;
-      _saveError = '';
     });
     try {
       final saved = await saveConfig(
@@ -101,10 +100,12 @@ class _SetupState extends State<Setup> with TickerProviderStateMixin {
       widget.onFinish();
     } catch (error) {
       if (!mounted) return;
-      setState(() {
-        _saveError = errorText(error);
-        _saving = false;
-      });
+      notifications.notify(
+        title: 'Settings',
+        body: 'Could not save settings: ${errorText(error)}',
+        icon: 'error',
+      );
+      setState(() => _saving = false);
     }
   }
 
@@ -339,18 +340,10 @@ class _SetupState extends State<Setup> with TickerProviderStateMixin {
 
   Widget _buildFooter(List<String> stores) {
     final last = _step == setupSteps.length - 1;
-    final Widget footerText;
-    if (_saveError.isNotEmpty) {
-      footerText = Text(
-        'Could not save settings: $_saveError',
-        style: gs(13.33, color: C.error),
-      );
-    } else {
-      footerText = Text(
-        _saving ? 'Saving settings…' : 'Settings save when you finish',
-        style: gs(13.33, color: C.onSurfaceVariant),
-      );
-    }
+    final footerText = Text(
+      _saving ? 'Saving settings…' : 'Settings save when you finish',
+      style: gs(13.33, color: C.onSurfaceVariant),
+    );
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [

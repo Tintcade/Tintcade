@@ -19,20 +19,17 @@ class GameAction extends StatelessWidget {
   const GameAction({
     super.key,
     required this.game,
-    required this.onStatus,
     this.launch = startGame,
   });
   final Game game;
   final Future<GameProcess> Function(Game) launch;
   int get _key => game.epic?.installPath != null ? game.epic!.id : game.id;
-  final ValueChanged<String> onStatus;
 
   Future<void> _start() async {
     if (_sessions.value.containsKey(_key)) return;
     final session = _Session();
     _sessions.value = {..._sessions.value, _key: session};
     try {
-      onStatus('');
       final process = await launch(game);
       session.process = process;
       session.phase.value = _Phase.running;
@@ -44,7 +41,6 @@ class GameAction extends StatelessWidget {
       );
     } catch (error) {
       final message = errorText(error);
-      onStatus(message);
       notifications.notify(
         title: game.name,
         body: message,
@@ -82,7 +78,6 @@ class GameAction extends StatelessWidget {
     try {
       if (!await session.process!.signal(force) &&
           _sessions.value[_key] == session) {
-        onStatus('Could not signal the game process.');
         notifications.notify(
           title: game.name,
           body: 'Could not signal the game process.',
@@ -91,7 +86,6 @@ class GameAction extends StatelessWidget {
       }
     } catch (error) {
       final message = errorText(error);
-      onStatus(message);
       notifications.notify(
         title: game.name,
         body: message,

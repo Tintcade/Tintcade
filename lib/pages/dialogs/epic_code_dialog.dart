@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../epic.dart';
+import '../../notifications.dart';
 import '../../platform.dart' show errorText;
 import '../../tokens.dart';
 import '../../widgets.dart';
@@ -15,7 +16,6 @@ class EpicCodeDialog extends StatefulWidget {
 class EpicCodeDialogState extends State<EpicCodeDialog> {
   final TextEditingController _code = TextEditingController();
   bool _busy = false;
-  String _error = '';
 
   @override
   void dispose() {
@@ -26,24 +26,25 @@ class EpicCodeDialogState extends State<EpicCodeDialog> {
   Future<void> _submit() async {
     if (_busy) return;
     if (_code.text.trim().isEmpty) {
-      setState(() => _error = 'Paste the authorizationCode value first.');
+      notifications.notify(
+        title: 'Epic Games',
+        body: 'Paste the authorizationCode value first.',
+        icon: 'error',
+      );
       return;
     }
-    setState(() {
-      _busy = true;
-      _error = '';
-    });
+    setState(() => _busy = true);
     try {
       final account = await epicLoginWithCode(_code.text);
       if (!mounted) return;
       Navigator.of(context).pop(account);
     } catch (error) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = errorText(error);
-        });
-      }
+      notifications.notify(
+        title: 'Epic sign in failed',
+        body: errorText(error),
+        icon: 'error',
+      );
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -127,14 +128,6 @@ class EpicCodeDialogState extends State<EpicCodeDialog> {
                     ),
                   ),
                 ),
-                if (_error.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Text(
-                      _error,
-                      style: gs(13, color: C.error),
-                    ),
-                  ),
                 const SizedBox(height: 16),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,

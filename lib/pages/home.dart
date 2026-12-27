@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../art_cache.dart';
@@ -31,17 +29,7 @@ class HomeView extends StatefulWidget {
 }
 
 class _HomeViewState extends State<HomeView> {
-  String _status = '';
   String? _failedHeroLogo;
-  Timer? _timer;
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-
 
   @override
   Widget build(BuildContext context) {
@@ -69,23 +57,13 @@ class _HomeViewState extends State<HomeView> {
                 ? ' · Last played ${current.lastPlayed}'
                 : ''),
         actions: [
-          GameAction(game: current, onStatus: (message) {
-            if (!mounted || widget.current?.id != current.id) return;
-            _timer?.cancel();
-            setState(() => _status = message);
-            if (message.isNotEmpty) {
-              _timer = Timer(const Duration(seconds: 4), () {
-                if (mounted) setState(() => _status = '');
-              });
-            }
-          }),
+          GameAction(game: current),
           CssButton(
             label: 'Details',
             kind: CssButtonKind.outlineLight,
             onTap: () => widget.onOpen(current.id, 'hero-details'),
           ),
         ],
-        status: _status,
         background: current.art.background ??
             current.art.wide ??
             current.art.cover,
@@ -108,7 +86,6 @@ class _HomeViewState extends State<HomeView> {
             onTap: () => widget.onNavigate('Add game'),
           ),
         ],
-        status: '',
       );
     }
 
@@ -214,7 +191,6 @@ class _HomeViewState extends State<HomeView> {
     required String title,
     required String meta,
     required List<Widget> actions,
-    required String status,
     String? background,
     String? logo,
   }) {
@@ -224,7 +200,6 @@ class _HomeViewState extends State<HomeView> {
         title: title,
         meta: meta,
         actions: actions,
-        status: status,
         background: background,
         logo: logo,
       );
@@ -268,15 +243,6 @@ class _HomeViewState extends State<HomeView> {
                 children: actions,
               ),
             ),
-            if (status.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  status,
-                  style: gs(14,
-                      lineHeight: 20 / 14, color: C.onPrimaryContainer),
-                ),
-              ),
           ],
         ),
       ),
@@ -288,7 +254,6 @@ class _HomeViewState extends State<HomeView> {
     required String title,
     required String meta,
     required List<Widget> actions,
-    required String status,
     required String background,
     String? logo,
   }) {
@@ -400,15 +365,6 @@ class _HomeViewState extends State<HomeView> {
                         children: actions,
                       ),
                     ),
-                    if (status.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 10),
-                        child: Text(
-                          status,
-                          style: gs(14,
-                              lineHeight: 20 / 14, color: C.onSurfaceVariant),
-                        ),
-                      ),
                   ],
                 ),
               ),

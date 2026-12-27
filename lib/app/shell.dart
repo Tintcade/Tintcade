@@ -26,7 +26,6 @@ class Shell extends StatefulWidget {
     required this.updateGames,
     required this.loaded,
     required this.loadError,
-    required this.steamError,
     required this.libraryVersion,
     required this.onReloadLibrary,
   });
@@ -46,7 +45,6 @@ class Shell extends StatefulWidget {
   final UpdateGames updateGames;
   final bool loaded;
   final String loadError;
-  final String steamError;
   final int libraryVersion;
   final VoidCallback onReloadLibrary;
 
@@ -148,7 +146,6 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
                   updateGames: widget.updateGames,
                   loaded: widget.loaded,
                   loadError: widget.loadError,
-                  steamError: widget.steamError,
                   libraryVersion: widget.libraryVersion,
                   onReloadLibrary: widget.onReloadLibrary,
                 ),

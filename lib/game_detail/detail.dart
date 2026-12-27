@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../art_cache.dart';
 import '../game_action.dart';
 import '../game_library.dart';
+import '../notifications.dart';
 import '../platform.dart' show errorText;
 import '../tokens.dart';
 import '../widgets.dart';
@@ -40,7 +41,6 @@ class _GameDetailState extends State<GameDetail> {
   bool _editing = false;
   bool _achievementsOpening = false;
   bool _busy = false;
-  String _status = '';
   bool _logoFailed = false;
   bool _menuOpen = false;
   bool _menuHovered = false;
@@ -81,7 +81,6 @@ class _GameDetailState extends State<GameDetail> {
     }
     if (oldWidget.game.id != widget.game.id) {
       _logoFailed = false;
-      _status = '';
     }
     if (oldWidget.game.art.logo != widget.game.art.logo) {
       _logoFailed = false;
@@ -97,7 +96,11 @@ class _GameDetailState extends State<GameDetail> {
         widget.game.copyWith(favorite: !widget.game.favorite),
       );
     } catch (_) {
-      if (mounted) setState(() => _status = 'Could not save favorite.');
+      notifications.notify(
+        title: widget.game.name,
+        body: 'Could not save favorite.',
+        icon: 'error',
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -106,9 +109,19 @@ class _GameDetailState extends State<GameDetail> {
   Future<void> _openFolder() async {
     try {
       final result = await showGameFolder(widget.game);
-      if (mounted) setState(() => _status = result);
+      if (result.isNotEmpty) {
+        notifications.notify(
+          title: widget.game.name,
+          body: result,
+          icon: 'error',
+        );
+      }
     } catch (e) {
-      if (mounted) setState(() => _status = errorText(e));
+      notifications.notify(
+        title: widget.game.name,
+        body: errorText(e),
+        icon: 'error',
+      );
     }
   }
 
@@ -132,7 +145,11 @@ class _GameDetailState extends State<GameDetail> {
     try {
       await widget.save(widget.game.copyWith(achievementPriority: priority));
     } catch (_) {
-      if (mounted) setState(() => _status = 'Could not save settings.');
+      notifications.notify(
+        title: widget.game.name,
+        body: 'Could not save settings.',
+        icon: 'error',
+      );
     }
   }
 
@@ -573,11 +590,7 @@ class _GameDetailState extends State<GameDetail> {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        GameAction(game: game, onStatus: (message) {
-          if (mounted && widget.game.id == game.id) {
-            setState(() => _status = message);
-          }
-        }),
+        GameAction(game: game),
         Pressable(
           onTap: _busy ? null : _toggleFavorite,
           enabled: !_busy,
@@ -641,8 +654,6 @@ class _GameDetailState extends State<GameDetail> {
             },
           ),
         moreMenu(),
-        if (_status.isNotEmpty)
-          Text(_status, style: gs(13.33)),
       ],
     );
   }

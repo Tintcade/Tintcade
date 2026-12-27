@@ -53,7 +53,6 @@ class PagesSection extends StatefulWidget {
     required this.updateGames,
     required this.loaded,
     required this.loadError,
-    required this.steamError,
     required this.libraryVersion,
     required this.onReloadLibrary,
   });
@@ -72,7 +71,6 @@ class PagesSection extends StatefulWidget {
   final UpdateGames updateGames;
   final bool loaded;
   final String loadError;
-  final String steamError;
   final int libraryVersion;
   final VoidCallback onReloadLibrary;
 
@@ -83,7 +81,6 @@ class PagesSection extends StatefulWidget {
 class _PagesSectionState extends State<PagesSection> {
   bool _picking = false;
   Game? _added;
-  String _pickError = '';
   int? _currentId;
   String _filter = 'All';
   final Set<String> _requestedDetails = {};
@@ -251,7 +248,6 @@ class _PagesSectionState extends State<PagesSection> {
   Future<void> _addGame() async {
     setState(() {
       _picking = true;
-      _pickError = '';
     });
     try {
       final game = await pickGame();
@@ -273,7 +269,11 @@ class _PagesSectionState extends State<PagesSection> {
         );
       }
     } catch (error) {
-      if (mounted) setState(() => _pickError = errorText(error));
+      notifications.notify(
+        title: 'Could not add game',
+        body: errorText(error),
+        icon: 'error',
+      );
     } finally {
       if (mounted) setState(() => _picking = false);
     }
@@ -321,8 +321,6 @@ class _PagesSectionState extends State<PagesSection> {
               child: LibraryView(
                 games: widget.games,
                 loaded: widget.loaded,
-                steamError: widget.steamError,
-                loadError: active ? widget.loadError : '',
                 filter: _filter,
                 setFilter: (value) => setState(() => _filter = value),
                 onOpen: widget.onOpenGame,
@@ -380,26 +378,14 @@ class _PagesSectionState extends State<PagesSection> {
                       (game) => game.id == _added!.id,
                       orElse: () => _added!,
                     ),
-              pickError: _pickError,
               onChoose: _addGame,
               onViewGame: (id) => widget.onOpenGame(id, 'added-details'),
             );
           }
 
-          final List<Widget> children = [];
-          if (active && widget.loadError.isNotEmpty) {
-            children.add(Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Text(
-                'Could not load the library. ${widget.loadError}',
-                style: gs(16),
-              ),
-            ));
-          }
-          children.add(pageBody);
           final content = Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
+            children: [pageBody],
           );
 
           pageWidget = Scrollbar(

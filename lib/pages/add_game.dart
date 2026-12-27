@@ -11,7 +11,6 @@ class AddGameView extends StatelessWidget {
     required this.loadError,
     required this.picking,
     required this.added,
-    required this.pickError,
     required this.onChoose,
     required this.onViewGame,
   });
@@ -20,7 +19,6 @@ class AddGameView extends StatelessWidget {
   final String loadError;
   final bool picking;
   final Game? added;
-  final String pickError;
   final VoidCallback onChoose;
   final ValueChanged<int> onViewGame;
 
@@ -81,11 +79,6 @@ class AddGameView extends StatelessWidget {
                     '${added.name} is in your library.',
                     style: gs(16),
                   ),
-                ),
-              if (pickError.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 16),
-                  child: Text(pickError, style: gs(16)),
                 ),
             ],
           ),

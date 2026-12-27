@@ -25,7 +25,6 @@ void main() {
     final signals = <bool>[];
     final control = GameAction(
       game: game,
-      onStatus: (_) {},
       launch: (_) async => GameProcess(exit.future, (force) async {
         signals.add(force);
         if (force) exit.complete();

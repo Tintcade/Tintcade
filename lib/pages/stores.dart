@@ -32,9 +32,7 @@ class StoresView extends StatefulWidget {
 class _StoresViewState extends State<StoresView> {
   String? _busy;
   SteamAccount? _steam;
-  String _steamError = '';
   EpicAccount? _epic;
-  String _epicError = '';
   String _epicStatus = '';
   List<SteamAccount> _steamAccounts = [];
   List<EpicAccount> _epicAccounts = [];
@@ -47,14 +45,22 @@ class _StoresViewState extends State<StoresView> {
       setState(() => _steam = account);
       _setStore('Steam', account != null);
     }).catchError((Object error) {
-      if (mounted) setState(() => _steamError = errorText(error));
+      notifications.notify(
+        title: 'Steam',
+        body: errorText(error),
+        icon: 'error',
+      );
     });
     epicAccount().then((account) {
       if (!mounted) return;
       setState(() => _epic = account);
       _setStore('Epic', account != null);
     }).catchError((Object error) {
-      if (mounted) setState(() => _epicError = errorText(error));
+      notifications.notify(
+        title: 'Epic Games',
+        body: errorText(error),
+        icon: 'error',
+      );
     });
     _refreshSavedAccounts();
   }
@@ -85,7 +91,6 @@ class _StoresViewState extends State<StoresView> {
     if (_busy != null) return;
     setState(() {
       _busy = 'Steam-login';
-      _steamError = '';
     });
     try {
       final account = await steamLogin();
@@ -102,7 +107,6 @@ class _StoresViewState extends State<StoresView> {
       );
     } catch (error) {
       final message = errorText(error);
-      if (mounted) setState(() => _steamError = message);
       notifications.notify(
         title: 'Steam sign in failed',
         body: message,
@@ -117,7 +121,6 @@ class _StoresViewState extends State<StoresView> {
     if (_busy != null) return;
     setState(() {
       _busy = 'Steam-logout';
-      _steamError = '';
     });
     try {
       await steamLogout();
@@ -133,7 +136,11 @@ class _StoresViewState extends State<StoresView> {
         icon: 'storefront',
       );
     } catch (error) {
-      if (mounted) setState(() => _steamError = errorText(error));
+      notifications.notify(
+        title: 'Steam sign out failed',
+        body: errorText(error),
+        icon: 'error',
+      );
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -168,7 +175,6 @@ class _StoresViewState extends State<StoresView> {
     if (choice == _steam?.id) return;
     setState(() {
       _busy = 'Steam-switch';
-      _steamError = '';
     });
     try {
       final account = await switchSteamAccount(choice);
@@ -184,7 +190,11 @@ class _StoresViewState extends State<StoresView> {
         icon: 'storefront',
       );
     } catch (error) {
-      if (mounted) setState(() => _steamError = errorText(error));
+      notifications.notify(
+        title: 'Steam switch failed',
+        body: errorText(error),
+        icon: 'error',
+      );
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -207,7 +217,12 @@ class _StoresViewState extends State<StoresView> {
         icon: 'storefront',
       );
     } catch (error) {
-      if (mounted) setState(() => _epicStatus = errorText(error));
+      if (mounted) setState(() => _epicStatus = '');
+      notifications.notify(
+        title: 'Epic sync failed',
+        body: errorText(error),
+        icon: 'error',
+      );
     }
     await _refreshSavedAccounts();
     if (mounted) widget.onLibraryChange();
@@ -238,14 +253,17 @@ class _StoresViewState extends State<StoresView> {
     if (choice == _epic?.id) return;
     setState(() {
       _busy = 'Epic-switch';
-      _epicError = '';
       _epicStatus = '';
     });
     try {
       final account = await switchEpicAccount(choice);
       await _afterEpicLogin(account);
     } catch (error) {
-      if (mounted) setState(() => _epicError = errorText(error));
+      notifications.notify(
+        title: 'Epic switch failed',
+        body: errorText(error),
+        icon: 'error',
+      );
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -255,14 +273,17 @@ class _StoresViewState extends State<StoresView> {
     if (_busy != null) return;
     setState(() {
       _busy = 'Epic-login';
-      _epicError = '';
       _epicStatus = '';
     });
     try {
       final account = await epicLogin();
       await _afterEpicLogin(account);
     } catch (error) {
-      if (mounted) setState(() => _epicError = errorText(error));
+      notifications.notify(
+        title: 'Epic sign in failed',
+        body: errorText(error),
+        icon: 'error',
+      );
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -270,7 +291,6 @@ class _StoresViewState extends State<StoresView> {
 
   Future<void> _logInEpicWithCode() async {
     if (_busy != null) return;
-    setState(() => _epicError = '');
     await openEpicLoginPage();
     if (!mounted) return;
     final account = await showDialog<EpicAccount>(
@@ -282,7 +302,6 @@ class _StoresViewState extends State<StoresView> {
     if (account == null || !mounted) return;
     setState(() {
       _busy = 'Epic-sync';
-      _epicError = '';
       _epicStatus = '';
     });
     try {
@@ -296,7 +315,6 @@ class _StoresViewState extends State<StoresView> {
     if (_busy != null) return;
     setState(() {
       _busy = 'Epic-logout';
-      _epicError = '';
       _epicStatus = '';
     });
     try {
@@ -308,7 +326,11 @@ class _StoresViewState extends State<StoresView> {
       if (!mounted) return;
       widget.onLibraryChange();
     } catch (error) {
-      if (mounted) setState(() => _epicError = errorText(error));
+      notifications.notify(
+        title: 'Epic sign out failed',
+        body: errorText(error),
+        icon: 'error',
+      );
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -318,7 +340,6 @@ class _StoresViewState extends State<StoresView> {
     if (_busy != null || _epic == null) return;
     setState(() {
       _busy = 'Epic-refresh';
-      _epicError = '';
       _epicStatus = '';
     });
     try {
@@ -327,7 +348,11 @@ class _StoresViewState extends State<StoresView> {
       widget.onLibraryChange();
       setState(() => _epicStatus = 'Epic library synced with Legendary');
     } catch (error) {
-      if (mounted) setState(() => _epicError = errorText(error));
+      notifications.notify(
+        title: 'Epic refresh failed',
+        body: errorText(error),
+        icon: 'error',
+      );
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -392,12 +417,6 @@ class _StoresViewState extends State<StoresView> {
       status: steamStatus,
       button: Row(mainAxisSize: MainAxisSize.min, children: steamActions),
     ));
-    if (_steamError.isNotEmpty) {
-      rows.add(Padding(
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Text(_steamError, style: gs(16)),
-      ));
-    }
     {
       final epic = _epic;
       final epicBusy = _busy == 'Epic-login' ||
@@ -487,12 +506,6 @@ class _StoresViewState extends State<StoresView> {
         status: status,
         button: Row(mainAxisSize: MainAxisSize.min, children: actions),
       ));
-      if (_epicError.isNotEmpty) {
-        rows.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Text(_epicError, style: gs(16)),
-        ));
-      }
     }
 
     return Column(

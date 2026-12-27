@@ -39,7 +39,6 @@ class _SettingsViewState extends State<SettingsView>
   String _tab = 'appearance';
   bool _leaving = false;
   bool _importing = false;
-  String _libraryStatus = '';
   Timer? _leaveTimer;
   late final AnimationController _tabIn = AnimationController(
     vsync: this,
@@ -78,7 +77,6 @@ class _SettingsViewState extends State<SettingsView>
     if (_importing) return;
     setState(() {
       _importing = true;
-      _libraryStatus = '';
     });
     try {
       final games = await importInstalledSteamGames();
@@ -86,7 +84,6 @@ class _SettingsViewState extends State<SettingsView>
       final message = games.isEmpty
           ? 'No installed Steam games found.'
           : 'Imported ${games.length} installed Steam game${games.length == 1 ? '' : 's'}.';
-      setState(() => _libraryStatus = message);
       notifications.notify(
         title: games.isEmpty ? 'Steam import' : 'Steam games imported',
         body: message,
@@ -95,7 +92,6 @@ class _SettingsViewState extends State<SettingsView>
       widget.onReloadLibrary();
     } catch (error) {
       final message = errorText(error);
-      if (mounted) setState(() => _libraryStatus = message);
       notifications.notify(
         title: 'Steam import failed',
         body: message,
@@ -110,7 +106,11 @@ class _SettingsViewState extends State<SettingsView>
     try {
       await openTintcadeAppsFolder();
     } catch (error) {
-      if (mounted) setState(() => _libraryStatus = errorText(error));
+      notifications.notify(
+        title: 'Tintcade games folder',
+        body: errorText(error),
+        icon: 'error',
+      );
     }
   }
 
@@ -244,12 +244,6 @@ class _SettingsViewState extends State<SettingsView>
           ],
         ),
       ));
-      if (_libraryStatus.isNotEmpty) {
-        rows.add(Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: Text(_libraryStatus, style: gs(14)),
-        ));
-      }
     } else if (_tab == 'sound') {
       rows.add(ToggleRow(
         settingsStyle: true,
