@@ -217,6 +217,180 @@ class _ChoiceState extends State<Choice> {
   }
 }
 
+class ChoiceButton extends StatefulWidget {
+  const ChoiceButton({
+    super.key,
+    required this.options,
+    required this.value,
+    required this.onChange,
+    this.width = 200,
+  });
+
+  final List<String> options;
+  final String value;
+  final ValueChanged<String> onChange;
+  final double width;
+
+  @override
+  State<ChoiceButton> createState() => _ChoiceButtonState();
+}
+
+class _ChoiceButtonState extends State<ChoiceButton> {
+  final GlobalKey _buttonKey = GlobalKey();
+  final Object _tapGroup = Object();
+  OverlayEntry? _entry;
+  bool _open = false;
+  bool _hovered = false;
+
+  @override
+  void dispose() {
+    _removeEntry();
+    super.dispose();
+  }
+
+  void _removeEntry() {
+    _entry?.remove();
+    _entry = null;
+  }
+
+  void _close() {
+    if (!_open) return;
+    setState(() => _open = false);
+    _removeEntry();
+  }
+
+  void _toggle() {
+    if (_open) {
+      _close();
+    } else {
+      _openMenu();
+    }
+  }
+
+  void _openMenu() {
+    if (_open) return;
+    final box = _buttonKey.currentContext?.findRenderObject() as RenderBox?;
+    final overlay = Overlay.of(context);
+    if (box == null) return;
+    final offset = box.localToGlobal(Offset.zero);
+    final buttonWidth = box.size.width;
+
+    double maxOption = 0;
+    for (final option in widget.options) {
+      final painter = TextPainter(
+        text: TextSpan(text: option, style: gs(14, weight: 450)),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout();
+      var width = painter.width + 24;
+      if (option == widget.value) width += 12 + 18;
+      if (width > maxOption) maxOption = width;
+    }
+    final menuWidth =
+        (buttonWidth > maxOption + 12 ? buttonWidth : maxOption + 12)
+            .clamp(0.0, 280.0);
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final maxLeft = screenWidth - menuWidth - 8;
+    final left = (offset.dx + buttonWidth - menuWidth)
+        .clamp(8.0, maxLeft < 8.0 ? 8.0 : maxLeft);
+
+    setState(() => _open = true);
+    _entry = OverlayEntry(
+      builder: (context) {
+        return Stack(
+          children: [
+            Positioned(
+              left: left,
+              top: offset.dy + box.size.height + 6,
+              width: menuWidth,
+              child: TapRegion(
+                groupId: _tapGroup,
+                onTapOutside: (_) => _close(),
+                child: _SelectMenu(
+                  options: widget.options,
+                  value: widget.value,
+                  onChoose: (option) {
+                    widget.onChange(option);
+                    _close();
+                  },
+                  onDismiss: _close,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    overlay.insert(_entry!);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = _hovered
+        ? mix(C.onSecondaryContainer, 0.08, C.secondaryContainer)
+        : C.secondaryContainer;
+    return SizedBox(
+      key: _buttonKey,
+      width: widget.width,
+      child: TapRegion(
+        groupId: _tapGroup,
+        onTapOutside: (_) {
+          if (_open) _close();
+        },
+        child: Pressable(
+          onTap: _toggle,
+          focusRadius: S.full,
+          focusOutlineWidth: 2,
+          focusOutlineOffset: 2,
+          semanticLabel: widget.value,
+          builder: (context, state) {
+            return MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onEnter: (_) => setState(() => _hovered = true),
+              onExit: (_) => setState(() => _hovered = false),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: M.emphasized,
+                constraints: const BoxConstraints(minHeight: 40),
+                padding: const EdgeInsets.only(left: 16, right: 10),
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: BorderRadius.circular(S.full),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        widget.value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: gs(14,
+                            weight: 500, color: C.onSecondaryContainer),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    TweenAnimationBuilder<double>(
+                      tween: Tween(end: _open ? 1 : 0),
+                      duration: const Duration(milliseconds: 220),
+                      curve: M.emphasized,
+                      builder: (context, t, child) => Transform.rotate(
+                        angle: t * 3.141592653589793,
+                        child: child,
+                      ),
+                      child: const SymbolIcon('keyboard_arrow_down',
+                          size: 20, color: C.primary),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
 class _OpenChoiceIntent extends Intent {
   const _OpenChoiceIntent();
 }

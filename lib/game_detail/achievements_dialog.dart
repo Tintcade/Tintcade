@@ -12,6 +12,14 @@ import '../widgets.dart';
 import 'achievement_progress.dart';
 import 'achievement_sets.dart';
 
+const achievementSorts = [
+  'Default',
+  'Name (A–Z)',
+  'Name (Z–A)',
+  'Unlocked first',
+  'Locked first',
+];
+
 class AchievementsDialog extends StatefulWidget {
   const AchievementsDialog({super.key, required this.game});
 
@@ -23,7 +31,9 @@ class AchievementsDialog extends StatefulWidget {
 
 class AchievementsDialogState extends State<AchievementsDialog> {
   final SmoothScrollController _scroll = SmoothScrollController();
+  final TextEditingController _search = TextEditingController();
   late String _tab = effectiveAchievementStore(widget.game.value);
+  String _sort = achievementSorts.first;
   bool? _epicSignedIn;
 
   @override
@@ -39,7 +49,46 @@ class AchievementsDialogState extends State<AchievementsDialog> {
   @override
   void dispose() {
     _scroll.dispose();
+    _search.dispose();
     super.dispose();
+  }
+
+  List<String> _terms() => _search.text
+      .trim()
+      .toLowerCase()
+      .split(RegExp(r'\s+'))
+      .where((term) => term.isNotEmpty)
+      .toList();
+
+  bool _matchesSearch(GameAchievement item, List<String> terms) {
+    if (terms.isEmpty) return true;
+    final haystack = '${item.title} ${item.description}'.toLowerCase();
+    return terms.every(haystack.contains);
+  }
+
+  List<GameAchievement> _shownItems(List<GameAchievement> items) {
+    final terms = _terms();
+    final shown = [
+      for (final item in items)
+        if (_matchesSearch(item, terms)) item,
+    ];
+    switch (_sort) {
+      case 'Name (A–Z)':
+        shown.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      case 'Name (Z–A)':
+        shown.sort((a, b) => b.title.toLowerCase().compareTo(a.title.toLowerCase()));
+      case 'Unlocked first':
+        shown.sort((a, b) {
+          if (a.unlocked != b.unlocked) return a.unlocked ? -1 : 1;
+          return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+        });
+      case 'Locked first':
+        shown.sort((a, b) {
+          if (a.unlocked != b.unlocked) return a.unlocked ? 1 : -1;
+          return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+        });
+    }
+    return shown;
   }
 
   String _emptyMessage(String tab) {
@@ -90,6 +139,7 @@ class AchievementsDialogState extends State<AchievementsDialog> {
                       ? totalSet(game)
                       : setForStore(game, currentTab);
                   final items = set?.items ?? const <GameAchievement>[];
+                  final shownItems = _shownItems(items);
                   final total = set?.totalCount;
                   final unlocked = set?.unlockedCount;
                   final multipleStores = stores.length > 1;
@@ -224,6 +274,34 @@ class AchievementsDialogState extends State<AchievementsDialog> {
                         const SizedBox(height: 14),
                       ] else
                         const SizedBox(height: 8),
+                      if (items.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: SearchField(
+                                  controller: _search,
+                                  hintText: 'Search achievements',
+                                  onChanged: (_) {
+                                    setState(() {});
+                                    if (_scroll.hasClients) _scroll.jumpTo(0);
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              ChoiceButton(
+                                options: achievementSorts,
+                                value: _sort,
+                                onChange: (value) {
+                                  setState(() => _sort = value);
+                                  if (_scroll.hasClients) _scroll.jumpTo(0);
+                                },
+                                width: 180,
+                              ),
+                            ],
+                          ),
+                        ),
                       Expanded(
                         child: items.isEmpty
                             ? Padding(
@@ -239,26 +317,40 @@ class AchievementsDialogState extends State<AchievementsDialog> {
                                   ),
                                 ),
                               )
-                            : Scrollbar(
-                                controller: _scroll,
-                                thumbVisibility: false,
-                                radius: const Radius.circular(3),
-                                thickness: 5,
-                                child: ListView.separated(
-                                  controller: _scroll,
-                                  padding: const EdgeInsets.fromLTRB(
-                                      24, 0, 24, 24),
-                                  itemCount: items.length,
-                                  separatorBuilder: (_, _) =>
-                                      const SizedBox(height: 8),
-                                  itemBuilder: (context, index) =>
-                                      _AchievementRow(
-                                    item: items[index],
-                                    showStore: currentTab == 'Total' &&
-                                        multipleStores,
+                            : shownItems.isEmpty
+                                ? Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                        24, 8, 24, 24),
+                                    child: Align(
+                                      alignment: Alignment.topLeft,
+                                      child: Text(
+                                        'No achievements match your search.',
+                                        style: gs(15,
+                                            lineHeight: 22 / 15,
+                                            color: C.onSurfaceVariant),
+                                      ),
+                                    ),
+                                  )
+                                : Scrollbar(
+                                    controller: _scroll,
+                                    thumbVisibility: false,
+                                    radius: const Radius.circular(3),
+                                    thickness: 5,
+                                    child: ListView.separated(
+                                      controller: _scroll,
+                                      padding: const EdgeInsets.fromLTRB(
+                                          24, 0, 24, 24),
+                                      itemCount: shownItems.length,
+                                      separatorBuilder: (_, _) =>
+                                          const SizedBox(height: 8),
+                                      itemBuilder: (context, index) =>
+                                          _AchievementRow(
+                                        item: shownItems[index],
+                                        showStore: currentTab == 'Total' &&
+                                            multipleStores,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ),
                       ),
                     ],
                   );

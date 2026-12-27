@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../art_cache.dart';
 import '../config.dart';
 import '../game_library.dart';
 import '../logo.dart';
@@ -115,7 +116,11 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
               padding: const EdgeInsets.symmetric(horizontal: L.margin),
               child: SizedBox(
                 height: 56,
-                child: _Header(showBell: widget.config.soundNotifications),
+                child: _Header(
+                  showBell: widget.config.soundNotifications,
+                  games: widget.games,
+                  onOpenGame: widget.onOpenGame,
+                ),
               ),
             ),
             Expanded(
@@ -182,9 +187,15 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.showBell});
+  const _Header({
+    required this.showBell,
+    required this.games,
+    required this.onOpenGame,
+  });
 
   final bool showBell;
+  final List<Game> games;
+  final void Function(int id, String trigger) onOpenGame;
 
   @override
   Widget build(BuildContext context) {
@@ -207,7 +218,10 @@ class _Header extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(width: 540, child: _SearchBox()),
+        SizedBox(
+          width: 540,
+          child: _SearchBox(games: games, onOpenGame: onOpenGame),
+        ),
         Expanded(
           child: Align(
             alignment: Alignment.centerRight,
@@ -243,7 +257,10 @@ class _Header extends StatelessWidget {
 }
 
 class _SearchBox extends StatefulWidget {
-  const _SearchBox();
+  const _SearchBox({required this.games, required this.onOpenGame});
+
+  final List<Game> games;
+  final void Function(int id, String trigger) onOpenGame;
 
   @override
   State<_SearchBox> createState() => _SearchBoxState();
@@ -251,23 +268,96 @@ class _SearchBox extends StatefulWidget {
 
 class _SearchBoxState extends State<_SearchBox> {
   final FocusNode _focus = FocusNode();
+  final TextEditingController _controller = TextEditingController();
+  final OverlayPortalController _portal = OverlayPortalController();
+  final LayerLink _link = LayerLink();
   bool _hovered = false;
   bool _focused = false;
+  bool _portalOpen = false;
+  String _query = '';
 
   @override
   void initState() {
     super.initState();
-    _focus.addListener(() {
-      if (_focused != _focus.hasFocus) {
-        setState(() => _focused = _focus.hasFocus);
-      }
-    });
+    _focus.addListener(_onFocus);
+    _controller.addListener(_onText);
   }
 
   @override
   void dispose() {
+    _controller.removeListener(_onText);
+    _controller.dispose();
+    _focus.removeListener(_onFocus);
     _focus.dispose();
     super.dispose();
+  }
+
+  void _onFocus() {
+    if (!mounted) return;
+    final focused = _focus.hasFocus;
+    if (_focused == focused) return;
+    setState(() => _focused = focused);
+    _syncPortal();
+  }
+
+  void _onText() {
+    if (!mounted) return;
+    final next = _controller.text;
+    if (next == _query) return;
+    setState(() => _query = next);
+    _syncPortal();
+  }
+
+  void _syncPortal() {
+    final shouldOpen = _focused && _query.trim().isNotEmpty;
+    if (shouldOpen == _portalOpen) return;
+    setState(() => _portalOpen = shouldOpen);
+    if (shouldOpen) {
+      _portal.show();
+    } else {
+      _portal.hide();
+    }
+  }
+
+  void _focusSearch() {
+    if (_focus.hasFocus) return;
+    _controller.selection =
+        TextSelection.collapsed(offset: _controller.text.length);
+    _focus.requestFocus();
+  }
+
+  void _clear() {
+    _controller.clear();
+    _controller.selection = const TextSelection.collapsed(offset: 0);
+    _focus.requestFocus();
+  }
+
+  List<Game> get _matches {
+    final terms = _query
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((term) => term.isNotEmpty)
+        .toList();
+    if (terms.isEmpty) return const [];
+    final games = widget.games.where((game) {
+      final haystack = [
+        game.name,
+        ...game.genres,
+        ...game.stores.map((store) => store == 'Epic' ? 'Epic Games' : store),
+      ].join(' ').toLowerCase();
+      return terms.every(haystack.contains);
+    }).toList();
+    games.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return games;
+  }
+
+  void _select(Game game) {
+    _portal.hide();
+    _portalOpen = false;
+    _focus.unfocus();
+    _controller.clear();
+    widget.onOpenGame(game.id, 'search-${game.id}');
   }
 
   @override
@@ -292,10 +382,12 @@ class _SearchBoxState extends State<_SearchBox> {
             child: Transform.translate(
               offset: const Offset(0, -3),
               child: TextField(
+                controller: _controller,
                 focusNode: _focus,
                 style: gs(15, color: C.onSurface),
                 cursorColor: C.primary,
                 textAlignVertical: TextAlignVertical.center,
+                onTapOutside: (_) => _focus.unfocus(),
                 decoration: InputDecoration.collapsed(
                   hintText: 'Search games',
                   hintStyle: gs(15, color: C.onSurfaceVariant),
@@ -303,24 +395,159 @@ class _SearchBoxState extends State<_SearchBox> {
               ),
             ),
           ),
+          if (_controller.text.isNotEmpty)
+            Pressable(
+              onTap: _clear,
+              focusRadius: S.full,
+              semanticLabel: 'Clear search',
+              builder: (context, state) => Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: SymbolIcon(
+                  'close',
+                  size: 18,
+                  color: state.hovered ? C.onSurface : C.onSurfaceVariant,
+                ),
+              ),
+            ),
         ],
       ),
     );
-    if (_focused) {
-      box = CustomPaint(
-        foregroundPainter: _RingPainter(width: 3, offset: 2, radius: S.full),
-        child: box,
-      );
-    }
+    box = CustomPaint(
+      foregroundPainter: _focused
+          ? const _RingPainter(width: 3, offset: 2, radius: S.full)
+          : null,
+      child: box,
+    );
     return MouseRegion(
       cursor: SystemMouseCursors.text,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => _focus.requestFocus(),
-        child: box,
+      child: TextFieldTapRegion(
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (_) => _focusSearch(),
+          child: OverlayPortal(
+            controller: _portal,
+            overlayChildBuilder: (context) => Align(
+              alignment: Alignment.topLeft,
+              child: CompositedTransformFollower(
+                link: _link,
+                showWhenUnlinked: false,
+                targetAnchor: Alignment.bottomLeft,
+                followerAnchor: Alignment.topLeft,
+                offset: const Offset(0, 6),
+                child: _resultsPanel(),
+              ),
+            ),
+            child: CompositedTransformTarget(link: _link, child: box),
+          ),
+        ),
       ),
+    );
+  }
+
+  Widget _resultsPanel() {
+    final results = _matches;
+    return TextFieldTapRegion(
+      child: Container(
+        width: 540,
+        decoration: BoxDecoration(
+          color: C.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(S.l),
+        ),
+        child: results.isEmpty
+            ? Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                child: Text(
+                  'No games match your search.',
+                  style: gs(14, color: C.onSurfaceVariant),
+                ),
+              )
+            : ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 360),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.all(6),
+                  itemCount: results.length,
+                  itemBuilder: (context, index) => _SearchResult(
+                    game: results[index],
+                    onTap: () => _select(results[index]),
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+class _SearchResult extends StatelessWidget {
+  const _SearchResult({required this.game, required this.onTap});
+
+  final Game game;
+  final VoidCallback onTap;
+
+  Widget _icon() {
+    final icon = game.art.icon;
+    if (icon != null && icon.isNotEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: C.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(S.s),
+        ),
+        child: ArtImage(url: icon, fit: BoxFit.contain),
+      );
+    }
+    return Cover(game: game, radius: S.s, labelSize: 16);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      onTap: onTap,
+      focusRadius: S.s,
+      builder: (context, state) {
+        final bg = state.pressed
+            ? fade(C.onSurface, 0.12)
+            : state.hovered
+                ? fade(C.onSurface, 0.08)
+                : Colors.transparent;
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.linear,
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(S.s),
+          ),
+          child: Row(
+            children: [
+              SizedBox(width: 36, height: 36, child: _icon()),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  game.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: gs(15, weight: 500, color: C.onSurface),
+                ),
+              ),
+              if (game.store != 'Local') ...[
+                const SizedBox(width: 12),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 6,
+                  children: [
+                    for (final store in game.stores)
+                      StoreIcon(store, size: 20),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }

@@ -4,7 +4,23 @@ import '../game_library.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 
-const libraryFilters = ['All', 'Steam', 'Epic Games', 'Local', 'Favorites'];
+const libraryFilters = [
+  'All',
+  'Installed',
+  'Uninstalled',
+  'Steam',
+  'Epic Games',
+  'Local',
+  'Favorites',
+];
+
+const librarySorts = [
+  'Name (A–Z)',
+  'Name (Z–A)',
+  'Recently played',
+  'Playtime',
+  'Size on disk',
+];
 
 class LibraryView extends StatefulWidget {
   const LibraryView({
@@ -29,13 +45,87 @@ class LibraryView extends StatefulWidget {
 }
 
 class _LibraryViewState extends State<LibraryView> {
+  String _sort = librarySorts.first;
+
+  bool _matchesFilter(Game game) {
+    switch (widget.filter) {
+      case 'All':
+        return true;
+      case 'Installed':
+        return game.installed;
+      case 'Uninstalled':
+        return !game.installed;
+      case 'Favorites':
+        return game.favorite;
+      case 'Epic Games':
+        return game.stores.contains('Epic');
+      default:
+        return game.stores.contains(widget.filter);
+    }
+  }
+
   List<Game> get _shown {
-    if (widget.filter == 'All') return widget.games;
-    return widget.games.where((game) {
-      if (widget.filter == 'Favorites') return game.favorite;
-      if (widget.filter == 'Epic Games') return game.stores.contains('Epic');
-      return game.stores.contains(widget.filter);
-    }).toList();
+    final games = widget.games.where(_matchesFilter).toList();
+    games.sort((a, b) {
+      final result = _compareGames(a, b);
+      if (result != 0) return result;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return games;
+  }
+
+  int _compareGames(Game a, Game b) {
+    switch (_sort) {
+      case 'Name (Z–A)':
+        return b.name.toLowerCase().compareTo(a.name.toLowerCase());
+      case 'Recently played':
+        return _playedRank(a).compareTo(_playedRank(b));
+      case 'Playtime':
+        return _playtimeMinutes(b).compareTo(_playtimeMinutes(a));
+      case 'Size on disk':
+        return _sizeBytes(b).compareTo(_sizeBytes(a));
+      default:
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    }
+  }
+
+  double _playedRank(Game game) {
+    final text = game.lastPlayed?.trim().toLowerCase();
+    if (text == null || text.isEmpty) return double.infinity;
+    if (text == 'just now') return 0;
+    if (text == 'yesterday') return 24 * 60;
+    final match = RegExp(r'^(\d+)\s+([a-z]+)').firstMatch(text);
+    if (match == null) return double.infinity;
+    final value = double.tryParse(match.group(1)!) ?? double.infinity;
+    final unit = match.group(2)!;
+    if (unit.startsWith('minute')) return value;
+    if (unit.startsWith('hour')) return value * 60;
+    if (unit.startsWith('day')) return value * 24 * 60;
+    if (unit.startsWith('month')) return value * 30 * 24 * 60;
+    if (unit.startsWith('year')) return value * 365 * 24 * 60;
+    return double.infinity;
+  }
+
+  int _playtimeMinutes(Game game) {
+    final text = game.playtime ?? '';
+    final hours = RegExp(r'(\d+)\s*h').firstMatch(text);
+    final minutes = RegExp(r'(\d+)\s*m').firstMatch(text);
+    return (int.tryParse(hours?.group(1) ?? '') ?? 0) * 60 +
+        (int.tryParse(minutes?.group(1) ?? '') ?? 0);
+  }
+
+  double _sizeBytes(Game game) {
+    final match = RegExp(r'([\d.]+)\s*(KB|MB|GB|TB)', caseSensitive: false)
+        .firstMatch(game.size ?? '');
+    if (match == null) return 0;
+    final value = double.tryParse(match.group(1)!) ?? 0;
+    const factors = {
+      'KB': 1024.0,
+      'MB': 1024.0 * 1024,
+      'GB': 1024.0 * 1024 * 1024,
+      'TB': 1024.0 * 1024 * 1024 * 1024,
+    };
+    return value * (factors[match.group(2)!.toUpperCase()] ?? 1);
   }
 
   @override
@@ -60,16 +150,30 @@ class _LibraryViewState extends State<LibraryView> {
                     color: C.onSurface),
               ),
               const SizedBox(height: 20),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final name in libraryFilters)
-                    ChipButton(
-                      label: name,
-                      selected: widget.filter == name,
-                      onTap: () => widget.setFilter(name),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final name in libraryFilters)
+                          ChipButton(
+                            label: name,
+                            selected: widget.filter == name,
+                            onTap: () => widget.setFilter(name),
+                          ),
+                      ],
                     ),
+                  ),
+                  const SizedBox(width: 12),
+                  ChoiceButton(
+                    options: librarySorts,
+                    value: _sort,
+                    onChange: (value) => setState(() => _sort = value),
+                    width: 190,
+                  ),
                 ],
               ),
               const SizedBox(height: 20),

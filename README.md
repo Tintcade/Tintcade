@@ -122,7 +122,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 <details>
 <summary><b>4. Everyday comfort</b></summary>
  
-- [ ] Search, sort and filter
+- [x] Search, sort and filter
 - [x] Favorites and hidden games
 - [x] Recently played
 - [x] Settings screen
