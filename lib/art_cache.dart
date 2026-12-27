@@ -17,6 +17,20 @@ class ArtData {
   final int? height;
 }
 
+class ArtBounds {
+  const ArtBounds(this.left, this.top, this.right, this.bottom);
+
+  static const full = ArtBounds(0, 0, 1, 1);
+
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+
+  double get width => right - left;
+  double get height => bottom - top;
+}
+
 class DecodeSize {
   const DecodeSize(this.width, this.height);
 
@@ -69,6 +83,7 @@ class ArtCache {
   static const maxDiskBytes = 128 * 1024 * 1024;
   static final Map<String, ArtData> _memory = {};
   static final Map<String, Future<ArtData?>> _pending = {};
+  static final Map<String, Future<ArtBounds?>> _bounds = {};
   static bool _trimming = false;
 
   static ArtData? peek(String? url) {
@@ -93,6 +108,80 @@ class ArtCache {
         _pending.remove(url);
       }
     });
+  }
+
+  static Future<ArtBounds?> trimBounds(String url) {
+    if (url.isEmpty) return Future.value(null);
+    return _bounds.putIfAbsent(url, () async {
+      try {
+        final data = await load(url);
+        if (data == null) return null;
+        return await _alphaBounds(data);
+      } catch (_) {
+        return null;
+      }
+    });
+  }
+
+  static Future<ArtBounds?> _alphaBounds(ArtData data) async {
+    final sourceWidth = data.width;
+    final sourceHeight = data.height;
+    if (sourceWidth == null || sourceHeight == null) return null;
+    if (sourceWidth <= 0 || sourceHeight <= 0) return null;
+    const maxDim = 256;
+    int? targetWidth;
+    int? targetHeight;
+    if (sourceWidth >= sourceHeight && sourceWidth > maxDim) {
+      targetWidth = maxDim;
+    } else if (sourceHeight > sourceWidth && sourceHeight > maxDim) {
+      targetHeight = maxDim;
+    }
+    ui.Codec? codec;
+    ui.Image? image;
+    try {
+      codec = await ui.instantiateImageCodec(
+        data.bytes,
+        targetWidth: targetWidth,
+        targetHeight: targetHeight,
+      );
+      final frame = await codec.getNextFrame();
+      image = frame.image;
+      final byteData =
+          await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (byteData == null) return null;
+      final pixels = byteData.buffer.asUint8List(
+        byteData.offsetInBytes,
+        byteData.lengthInBytes,
+      );
+      final width = image.width;
+      final height = image.height;
+      var minX = width;
+      var minY = height;
+      var maxX = -1;
+      var maxY = -1;
+      for (var y = 0; y < height; y++) {
+        final row = y * width * 4;
+        for (var x = 0; x < width; x++) {
+          if (pixels[row + x * 4 + 3] <= 16) continue;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+      if (maxX < minX || maxY < minY) return null;
+      final left = minX / width;
+      final top = minY / height;
+      final right = (maxX + 1) / width;
+      final bottom = (maxY + 1) / height;
+      if (left <= 0.01 && top <= 0.01 && right >= 0.99 && bottom >= 0.99) {
+        return null;
+      }
+      return ArtBounds(left, top, right, bottom);
+    } finally {
+      image?.dispose();
+      codec?.dispose();
+    }
   }
 
   static Future<ArtData?> _fetch(String url) async {
@@ -259,12 +348,14 @@ class ArtImage extends StatefulWidget {
     this.fit = BoxFit.cover,
     this.alignment = Alignment.center,
     this.onFailed,
+    this.trimTransparent = false,
   });
 
   final String? url;
   final BoxFit fit;
   final Alignment alignment;
   final VoidCallback? onFailed;
+  final bool trimTransparent;
 
   @override
   State<ArtImage> createState() => _ArtImageState();
@@ -272,6 +363,7 @@ class ArtImage extends StatefulWidget {
 
 class _ArtImageState extends State<ArtImage> {
   ArtData? _data;
+  ArtBounds? _trimBounds;
   bool _failed = false;
   int _request = 0;
 
@@ -284,7 +376,8 @@ class _ArtImageState extends State<ArtImage> {
   @override
   void didUpdateWidget(covariant ArtImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) {
+    if (oldWidget.url != widget.url ||
+        oldWidget.trimTransparent != widget.trimTransparent) {
       _resolve();
     }
   }
@@ -293,28 +386,49 @@ class _ArtImageState extends State<ArtImage> {
     final url = widget.url;
     final request = ++_request;
     _failed = false;
+    _trimBounds = null;
     if (url == null || url.isEmpty) {
       _data = null;
       return;
     }
-    final cached = ArtCache.peek(url);
-    if (cached != null) {
-      _data = cached;
+    if (!widget.trimTransparent) {
+      final cached = ArtCache.peek(url);
+      if (cached != null) {
+        _data = cached;
+        return;
+      }
+      _data = null;
+      ArtCache.load(url).then((data) {
+        if (!mounted || request != _request) return;
+        if (data == null) {
+          setState(() {
+            _failed = true;
+          });
+          widget.onFailed?.call();
+        } else {
+          setState(() {
+            _data = data;
+          });
+        }
+      });
       return;
     }
     _data = null;
-    ArtCache.load(url).then((data) {
+    ArtCache.load(url).then((data) async {
       if (!mounted || request != _request) return;
       if (data == null) {
         setState(() {
           _failed = true;
         });
         widget.onFailed?.call();
-      } else {
-        setState(() {
-          _data = data;
-        });
+        return;
       }
+      final bounds = await ArtCache.trimBounds(url);
+      if (!mounted || request != _request) return;
+      setState(() {
+        _data = data;
+        _trimBounds = bounds;
+      });
     });
   }
 
@@ -322,6 +436,23 @@ class _ArtImageState extends State<ArtImage> {
   Widget build(BuildContext context) {
     final data = _failed ? null : _data;
     if (data == null) return const SizedBox.expand();
+    if (widget.trimTransparent) {
+      return TrimmedArt(
+        data: data,
+        bounds: _trimBounds,
+        alignment: widget.alignment,
+        errorBuilder: (context, error, stack) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            setState(() {
+              _failed = true;
+            });
+            widget.onFailed?.call();
+          });
+          return const SizedBox.expand();
+        },
+      );
+    }
     // Decode near the display size to keep memory low.
     final dpr = MediaQuery.devicePixelRatioOf(context);
     return LayoutBuilder(
@@ -359,6 +490,78 @@ class _ArtImageState extends State<ArtImage> {
           cacheHeight: target.height,
           filterQuality: FilterQuality.low,
           errorBuilder: onError,
+        );
+      },
+    );
+  }
+}
+
+class TrimmedArt extends StatelessWidget {
+  const TrimmedArt({
+    super.key,
+    required this.data,
+    required this.bounds,
+    this.alignment = Alignment.center,
+    this.errorBuilder,
+  });
+
+  final ArtData data;
+  final ArtBounds? bounds;
+  final Alignment alignment;
+  final ImageErrorWidgetBuilder? errorBuilder;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final rect = bounds ?? ArtBounds.full;
+        final sourceWidth = (data.width ?? 1) * rect.width;
+        final sourceHeight = (data.height ?? 1) * rect.height;
+        if (sourceWidth <= 0 || sourceHeight <= 0) {
+          return const SizedBox.expand();
+        }
+        final boxWidth =
+            constraints.hasBoundedWidth ? constraints.maxWidth : sourceWidth;
+        final boxHeight =
+            constraints.hasBoundedHeight ? constraints.maxHeight : sourceHeight;
+        final fitted = applyBoxFit(
+          BoxFit.contain,
+          Size(sourceWidth, sourceHeight),
+          Size(boxWidth, boxHeight),
+        ).destination;
+        final cropLeft = (boxWidth - fitted.width) * (alignment.x + 1) / 2;
+        final cropTop = (boxHeight - fitted.height) * (alignment.y + 1) / 2;
+        final scale = fitted.width / sourceWidth;
+        final fullWidth = (data.width ?? 1) * scale;
+        final fullHeight = (data.height ?? 1) * scale;
+        final fullLeft = cropLeft - rect.left * fullWidth;
+        final fullTop = cropTop - rect.top * fullHeight;
+        final dpr = MediaQuery.devicePixelRatioOf(context);
+        return SizedBox(
+          width: boxWidth,
+          height: boxHeight,
+          child: ClipRect(
+            child: Stack(
+              clipBehavior: Clip.hardEdge,
+              children: [
+                Positioned(
+                  left: fullLeft,
+                  top: fullTop,
+                  width: fullWidth,
+                  height: fullHeight,
+                  child: Image.memory(
+                    data.bytes,
+                    fit: BoxFit.fill,
+                    gaplessPlayback: true,
+                    cacheWidth: math.max(1, (fullWidth * dpr).round()),
+                    cacheHeight: math.max(1, (fullHeight * dpr).round()),
+                    filterQuality: FilterQuality.low,
+                    errorBuilder: errorBuilder,
+                  ),
+                ),
+              ],
+            ),
+          ),
         );
       },
     );

@@ -29,6 +29,7 @@ class AppearanceConfig {
     required this.accentSource,
     required this.customColor,
     required this.wallpaper,
+    this.logoOnRight = false,
   });
 
   final String gameBackgroundMode;
@@ -36,6 +37,7 @@ class AppearanceConfig {
   final String accentSource;
   final String customColor;
   final WallpaperConfig wallpaper;
+  final bool logoOnRight;
 
   AppearanceConfig copyWith({
     String? gameBackgroundMode,
@@ -43,6 +45,7 @@ class AppearanceConfig {
     String? accentSource,
     String? customColor,
     WallpaperConfig? wallpaper,
+    bool? logoOnRight,
   }) {
     return AppearanceConfig(
       gameBackgroundMode: gameBackgroundMode ?? this.gameBackgroundMode,
@@ -50,6 +53,7 @@ class AppearanceConfig {
       accentSource: accentSource ?? this.accentSource,
       customColor: customColor ?? this.customColor,
       wallpaper: wallpaper ?? this.wallpaper,
+      logoOnRight: logoOnRight ?? this.logoOnRight,
     );
   }
 
@@ -59,6 +63,7 @@ class AppearanceConfig {
         'accentSource': accentSource,
         'customColor': customColor,
         'wallpaper': wallpaper.toJson(),
+        'logoOnRight': logoOnRight,
       };
 }
 
@@ -217,6 +222,7 @@ class Config {
       accentSource: 'Wallpaper',
       customColor: '#a4dfcd',
       wallpaper: WallpaperConfig(name: 'Sample wallpaper', color: '#d3bcfd'),
+      logoOnRight: false,
     ),
     home: HomeConfig(
       tileSize: 'Medium',

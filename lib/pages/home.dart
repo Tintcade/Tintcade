@@ -300,6 +300,7 @@ class _HomeViewState extends State<HomeView> {
                             url: logoUrl,
                             fit: BoxFit.contain,
                             alignment: Alignment.centerRight,
+                            trimTransparent: true,
                             onFailed: () {
                               if (mounted) {
                                 setState(() => _failedHeroLogo = logo);

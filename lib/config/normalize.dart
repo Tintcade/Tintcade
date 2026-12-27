@@ -111,6 +111,7 @@ Config normalizeConfig(dynamic raw) {
             ? wallpaperColorRaw
             : d.appearance.wallpaper.color,
       ),
+      logoOnRight: _bool(appearance['logoOnRight'], d.appearance.logoOnRight),
     ),
     home: HomeConfig(
       tileSize: _oneOf(home['tileSize'], tileSizes, 'Medium'),

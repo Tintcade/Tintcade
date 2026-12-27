@@ -26,6 +26,7 @@ class GameDetail extends StatefulWidget {
     required this.save,
     required this.useGameBackground,
     this.steamGridDbKey = '',
+    this.logoOnRight = false,
   });
 
   final Game game;
@@ -34,6 +35,7 @@ class GameDetail extends StatefulWidget {
   final SaveGame save;
   final bool useGameBackground;
   final String steamGridDbKey;
+  final bool logoOnRight;
 
   @override
   State<GameDetail> createState() => _GameDetailState();
@@ -337,10 +339,17 @@ class _GameDetailState extends State<GameDetail> {
             if (infoChildren.isNotEmpty) infoChildren.add(const SizedBox(height: 12));
           }
 
+          final hasLogo = game.art.logo != null &&
+              game.art.logo!.isNotEmpty &&
+              !_logoFailed;
           addGap();
-          infoChildren.add(_buildHeading(game, hasBackdrop));
-          addGap();
-          infoChildren.add(_buildActions(game));
+          if (widget.logoOnRight && hasLogo) {
+            infoChildren.add(_buildRightHeader(game, hasBackdrop));
+          } else {
+            infoChildren.add(_buildHeading(game, hasBackdrop));
+            addGap();
+            infoChildren.add(_buildActions(game));
+          }
           if (stats.isNotEmpty) {
             addGap();
             infoChildren.add(
@@ -410,38 +419,33 @@ class _GameDetailState extends State<GameDetail> {
     final showLogo = game.art.logo != null &&
         game.art.logo!.isNotEmpty &&
         !_logoFailed;
-    final headingTitle = showLogo
-        ? ContainedArt(
-            url: game.art.logo,
-            maxWidth: 220,
-            maxHeight: 72,
-            onFailed: () {
-              if (mounted) setState(() => _logoFailed = true);
-            },
-          )
-        : Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (game.art.icon != null && game.art.icon!.isNotEmpty) ...[
-                SizedBox(
-                  width: 36,
-                  height: 36,
-                  child: ArtImage(url: game.art.icon, fit: BoxFit.contain),
-                ),
-                const SizedBox(width: 12),
-              ],
-              Flexible(
-                child: Text(
-                  game.name,
-                  style: gs(40,
-                      weight: 450,
-                      lineHeight: 1.15,
-                      letterSpacingEm: -0.035,
-                      color: C.onSurface),
-                ),
-              ),
-            ],
-          );
+    final fallbackTitle = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (game.art.icon != null && game.art.icon!.isNotEmpty) ...[
+          SizedBox(
+            width: 36,
+            height: 36,
+            child: ArtImage(url: game.art.icon, fit: BoxFit.contain),
+          ),
+          const SizedBox(width: 12),
+        ],
+        Flexible(
+          child: Text(
+            game.name,
+            style: gs(40,
+                weight: 450,
+                lineHeight: 1.15,
+                letterSpacingEm: -0.035,
+                color: C.onSurface),
+          ),
+        ),
+      ],
+    );
+    final meta = Text(
+      '${game.stores.map(storeLabel).join(' · ')} · ${game.installed ? 'Installed' : 'Not installed'}',
+      style: gs(16, color: C.onSurfaceVariant),
+    );
 
     final content = Padding(
       padding: hasBackdrop
@@ -451,14 +455,78 @@ class _GameDetailState extends State<GameDetail> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           showLogo
-              ? headingTitle
-              : Row(children: [Flexible(child: headingTitle)]),
+              ? ContainedArt(
+                  url: game.art.logo,
+                  maxWidth: 220,
+                  maxHeight: 86,
+                  onFailed: () {
+                    if (mounted) setState(() => _logoFailed = true);
+                  },
+                )
+              : Row(children: [Flexible(child: fallbackTitle)]),
           const SizedBox(height: 12),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Text(
-              '${game.stores.map(storeLabel).join(' · ')} · ${game.installed ? 'Installed' : 'Not installed'}',
-              style: gs(16, color: C.onSurfaceVariant),
+          meta,
+        ],
+      ),
+    );
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(S.l),
+      child: Stack(
+        children: [
+          if (hasBackdrop)
+            Positioned.fill(
+              child: Opacity(
+                opacity: 0.24,
+                child: ArtImage(
+                  url: game.art.background,
+                  fit: BoxFit.cover,
+                ),
+              ),
+            ),
+          content,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRightHeader(Game game, bool hasBackdrop) {
+    final meta = Text(
+      '${game.stores.map(storeLabel).join(' · ')} · ${game.installed ? 'Installed' : 'Not installed'}',
+      style: gs(16, color: C.onSurfaceVariant),
+    );
+    final content = Padding(
+      padding: hasBackdrop
+          ? const EdgeInsets.all(16)
+          : const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                meta,
+                const SizedBox(height: 12),
+                _buildActions(game),
+              ],
+            ),
+          ),
+          const SizedBox(width: 20),
+          Expanded(
+            flex: 2,
+            child: SizedBox(
+              height: 72,
+              child: ArtImage(
+                url: game.art.logo,
+                fit: BoxFit.contain,
+                alignment: Alignment.centerRight,
+                trimTransparent: true,
+                onFailed: () {
+                  if (mounted) setState(() => _logoFailed = true);
+                },
+              ),
             ),
           ),
         ],

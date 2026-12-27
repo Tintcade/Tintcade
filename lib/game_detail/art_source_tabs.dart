@@ -67,7 +67,11 @@ Widget _thumbBox(String key, String? url) {
         ),
         clipBehavior: Clip.antiAlias,
         child: hasUrl
-            ? ArtImage(url: url, fit: BoxFit.contain)
+            ? ArtImage(
+                url: url,
+                fit: BoxFit.contain,
+                trimTransparent: key == 'logo',
+              )
             : const Center(
                 child: SymbolIcon('image', size: 22, color: C.onSurface),
               ),
@@ -356,10 +360,18 @@ class SgdbArtList extends StatelessWidget {
               if (pad > 0)
                 Padding(
                   padding: EdgeInsets.all(pad),
-                  child: ArtImage(url: image.thumb, fit: fit),
+                  child: ArtImage(
+                    url: image.thumb,
+                    fit: fit,
+                    trimTransparent: slot == 'logo',
+                  ),
                 )
               else
-                ArtImage(url: image.thumb, fit: fit),
+                ArtImage(
+                  url: image.thumb,
+                  fit: fit,
+                  trimTransparent: slot == 'logo',
+                ),
               if (selected) ...[
                 IgnorePointer(
                   child: Container(

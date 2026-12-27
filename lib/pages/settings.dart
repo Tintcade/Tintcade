@@ -154,6 +154,20 @@ class _SettingsViewState extends State<SettingsView>
       rows.add(gap());
       rows.add(ToggleRow(
         settingsStyle: true,
+        label: 'Logo on the right',
+        title: 'Logo on the right',
+        detail:
+            'Move the game logo to the right side of the details header and fill its height.',
+        checked: config.appearance.logoOnRight,
+        onChanged: (value) {
+          change(config.copyWith(
+            appearance: config.appearance.copyWith(logoOnRight: value),
+          ));
+        },
+      ));
+      rows.add(gap());
+      rows.add(ToggleRow(
+        settingsStyle: true,
         label: 'Use Steam art for Epic games',
         title: 'Use Steam art for Epic games',
         detail: 'Use Steam covers, backgrounds, and game details when the game is on Steam.',
