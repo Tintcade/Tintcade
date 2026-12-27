@@ -1324,6 +1324,8 @@ class _StoresViewState extends State<StoresView> {
   EpicAccount? _epic;
   String _epicError = '';
   String _epicStatus = '';
+  List<SteamAccount> _steamAccounts = [];
+  List<EpicAccount> _epicAccounts = [];
 
   @override
   void initState() {
@@ -1342,6 +1344,19 @@ class _StoresViewState extends State<StoresView> {
     }).catchError((Object error) {
       if (mounted) setState(() => _epicError = errorText(error));
     });
+    _refreshSavedAccounts();
+  }
+
+  Future<void> _refreshSavedAccounts() async {
+    try {
+      final steam = await steamSavedAccounts();
+      final epic = await epicSavedAccounts();
+      if (!mounted) return;
+      setState(() {
+        _steamAccounts = steam;
+        _epicAccounts = epic;
+      });
+    } catch (_) {}
   }
 
   void _setStore(String id, bool connected) {
@@ -1357,7 +1372,7 @@ class _StoresViewState extends State<StoresView> {
   Future<void> _logIn() async {
     if (_busy != null) return;
     setState(() {
-      _busy = 'Steam';
+      _busy = 'Steam-login';
       _steamError = '';
     });
     try {
@@ -1365,6 +1380,8 @@ class _StoresViewState extends State<StoresView> {
       if (!mounted) return;
       setState(() => _steam = account);
       _setStore('Steam', true);
+      await _refreshSavedAccounts();
+      if (!mounted) return;
       widget.onLibraryChange();
       notifications.notify(
         title: 'Steam',
@@ -1387,7 +1404,7 @@ class _StoresViewState extends State<StoresView> {
   Future<void> _logOut() async {
     if (_busy != null) return;
     setState(() {
-      _busy = 'Steam';
+      _busy = 'Steam-logout';
       _steamError = '';
     });
     try {
@@ -1395,10 +1412,63 @@ class _StoresViewState extends State<StoresView> {
       if (!mounted) return;
       setState(() => _steam = null);
       _setStore('Steam', false);
+      await _refreshSavedAccounts();
+      if (!mounted) return;
       widget.onLibraryChange();
       notifications.notify(
         title: 'Steam',
         body: 'Signed out.',
+        icon: 'storefront',
+      );
+    } catch (error) {
+      if (mounted) setState(() => _steamError = errorText(error));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _switchSteamAccount() async {
+    if (_busy != null) return;
+    final accounts = await steamSavedAccounts();
+    if (!mounted) return;
+    final choice = await showDialog<String>(
+      context: context,
+      barrierColor: fade(C.scrim, 0.65),
+      builder: (context) => _AccountPickerDialog(
+        title: 'Switch Steam account',
+        store: 'Steam',
+        accounts: [
+          for (final account in accounts)
+            _AccountChoice(
+              id: account.id,
+              name: account.name,
+              avatar: account.avatar,
+            ),
+        ],
+        currentId: _steam?.id ?? '',
+      ),
+    );
+    if (choice == null || !mounted) return;
+    if (choice == _AccountPickerDialog.addAccount) {
+      await _logIn();
+      return;
+    }
+    if (choice == _steam?.id) return;
+    setState(() {
+      _busy = 'Steam-switch';
+      _steamError = '';
+    });
+    try {
+      final account = await switchSteamAccount(choice);
+      if (!mounted) return;
+      setState(() => _steam = account);
+      _setStore('Steam', true);
+      await _refreshSavedAccounts();
+      if (!mounted) return;
+      widget.onLibraryChange();
+      notifications.notify(
+        title: 'Steam',
+        body: 'Switched to ${account.name}.',
         icon: 'storefront',
       );
     } catch (error) {
@@ -1427,7 +1497,46 @@ class _StoresViewState extends State<StoresView> {
     } catch (error) {
       if (mounted) setState(() => _epicStatus = errorText(error));
     }
+    await _refreshSavedAccounts();
     if (mounted) widget.onLibraryChange();
+  }
+
+  Future<void> _switchEpicAccount() async {
+    if (_busy != null) return;
+    final accounts = await epicSavedAccounts();
+    if (!mounted) return;
+    final choice = await showDialog<String>(
+      context: context,
+      barrierColor: fade(C.scrim, 0.65),
+      builder: (context) => _AccountPickerDialog(
+        title: 'Switch Epic Games account',
+        store: 'Epic',
+        accounts: [
+          for (final account in accounts)
+            _AccountChoice(id: account.id, name: account.name),
+        ],
+        currentId: _epic?.id ?? '',
+      ),
+    );
+    if (choice == null || !mounted) return;
+    if (choice == _AccountPickerDialog.addAccount) {
+      await _logInEpic();
+      return;
+    }
+    if (choice == _epic?.id) return;
+    setState(() {
+      _busy = 'Epic-switch';
+      _epicError = '';
+      _epicStatus = '';
+    });
+    try {
+      final account = await switchEpicAccount(choice);
+      await _afterEpicLogin(account);
+    } catch (error) {
+      if (mounted) setState(() => _epicError = errorText(error));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
   }
 
   Future<void> _logInEpic() async {
@@ -1483,6 +1592,8 @@ class _StoresViewState extends State<StoresView> {
       if (!mounted) return;
       setState(() => _epic = null);
       _setStore('Epic', false);
+      await _refreshSavedAccounts();
+      if (!mounted) return;
       widget.onLibraryChange();
     } catch (error) {
       if (mounted) setState(() => _epicError = errorText(error));
@@ -1513,16 +1624,49 @@ class _StoresViewState extends State<StoresView> {
   @override
   Widget build(BuildContext context) {
     final steam = _steam;
-    final steamStatus = _busy == 'Steam'
-        ? (steam != null
+    final steamBusy = _busy == 'Steam-login' ||
+        _busy == 'Steam-logout' ||
+        _busy == 'Steam-switch';
+    final steamStatus = _busy == 'Steam-login'
+        ? 'Waiting for the Steam login window…'
+        : _busy == 'Steam-logout'
             ? 'Logging out…'
-            : 'Waiting for the Steam login window…')
-        : (steam != null
-            ? 'Logged in as ${steam.name}'
-            : 'Not connected');
-    final steamButtonLabel = _busy == 'Steam'
-        ? (steam != null ? 'Logging out…' : 'Opening Steam…')
-        : (steam != null ? 'Log out' : 'Log in');
+            : _busy == 'Steam-switch'
+                ? 'Switching account…'
+                : (steam != null
+                    ? 'Logged in as ${steam.name}'
+                    : 'Not connected');
+    final steamBusyLabel = _busy == 'Steam-login'
+        ? 'Opening Steam…'
+        : _busy == 'Steam-logout'
+            ? 'Logging out…'
+            : 'Switching…';
+    final steamActions = <Widget>[
+      if (steamBusy)
+        CssButton(
+          label: steamBusyLabel,
+          kind: CssButtonKind.tonal,
+          enabled: false,
+          onTap: null,
+        )
+      else ...[
+        if (steam != null || _steamAccounts.isNotEmpty) ...[
+          CssButton(
+            label: 'Switch account',
+            kind: CssButtonKind.tonal,
+            enabled: _busy == null,
+            onTap: _switchSteamAccount,
+          ),
+          const SizedBox(width: 8),
+        ],
+        CssButton(
+          label: steam != null ? 'Log out' : 'Log in',
+          kind: CssButtonKind.tonal,
+          enabled: _busy == null,
+          onTap: steam != null ? _logOut : _logIn,
+        ),
+      ],
+    ];
 
     final rows = <Widget>[];
     rows.add(_row(
@@ -1534,12 +1678,7 @@ class _StoresViewState extends State<StoresView> {
           : const StoreIcon('Steam', size: 26),
       title: 'Steam',
       status: steamStatus,
-      button: CssButton(
-        label: steamButtonLabel,
-        kind: CssButtonKind.tonal,
-        enabled: _busy != 'Steam',
-        onTap: steam != null ? _logOut : _logIn,
-      ),
+      button: Row(mainAxisSize: MainAxisSize.min, children: steamActions),
     ));
     if (_steamError.isNotEmpty) {
       rows.add(Padding(
@@ -1552,7 +1691,8 @@ class _StoresViewState extends State<StoresView> {
       final epicBusy = _busy == 'Epic-login' ||
           _busy == 'Epic-logout' ||
           _busy == 'Epic-refresh' ||
-          _busy == 'Epic-sync';
+          _busy == 'Epic-sync' ||
+          _busy == 'Epic-switch';
       final status = _busy == 'Epic-login'
           ? 'Waiting for the Epic login window…'
           : _busy == 'Epic-logout'
@@ -1561,11 +1701,15 @@ class _StoresViewState extends State<StoresView> {
                   ? 'Refreshing…'
                   : _busy == 'Epic-sync'
                       ? 'Syncing Epic library with Legendary…'
-                      : epic != null
+                      : _busy == 'Epic-switch'
                           ? (_epicStatus.isNotEmpty
                               ? _epicStatus
-                              : 'Logged in as ${epic.name}')
-                          : 'Not connected';
+                              : 'Switching Epic account…')
+                          : epic != null
+                              ? (_epicStatus.isNotEmpty
+                                  ? _epicStatus
+                                  : 'Logged in as ${epic.name}')
+                              : 'Not connected';
       final actions = <Widget>[
         if (epic != null && !epicBusy) ...[
           CssButton(
@@ -1573,6 +1717,13 @@ class _StoresViewState extends State<StoresView> {
             kind: CssButtonKind.tonal,
             enabled: _busy == null,
             onTap: _refreshEpic,
+          ),
+          const SizedBox(width: 8),
+          CssButton(
+            label: 'Switch account',
+            kind: CssButtonKind.tonal,
+            enabled: _busy == null,
+            onTap: _switchEpicAccount,
           ),
           const SizedBox(width: 8),
         ],
@@ -1584,13 +1735,24 @@ class _StoresViewState extends State<StoresView> {
                     ? 'Logging out…'
                     : _busy == 'Epic-refresh'
                         ? 'Refreshing…'
-                        : 'Syncing…',
+                        : _busy == 'Epic-switch'
+                            ? 'Switching…'
+                            : 'Syncing…',
             kind: CssButtonKind.tonal,
             enabled: false,
             onTap: null,
           )
         else ...[
           if (epic == null) ...[
+            if (_epicAccounts.isNotEmpty) ...[
+              CssButton(
+                label: 'Switch account',
+                kind: CssButtonKind.text,
+                enabled: _busy == null,
+                onTap: _switchEpicAccount,
+              ),
+              const SizedBox(width: 4),
+            ],
             CssButton(
               label: 'Use a code',
               kind: CssButtonKind.text,
@@ -1849,6 +2011,161 @@ class _EpicCodeDialogState extends State<_EpicCodeDialog> {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AccountChoice {
+  const _AccountChoice({required this.id, required this.name, this.avatar = ''});
+
+  final String id;
+  final String name;
+  final String avatar;
+}
+
+class _AccountPickerDialog extends StatelessWidget {
+  const _AccountPickerDialog({
+    required this.title,
+    required this.store,
+    required this.accounts,
+    required this.currentId,
+  });
+
+  static const addAccount = '__add_account__';
+  final String title;
+  final String store;
+  final List<_AccountChoice> accounts;
+  final String currentId;
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: C.surfaceContainer,
+      elevation: 0,
+      shadowColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(S.xl),
+      ),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                title,
+                style: gs(24, weight: 700, color: C.onSurface),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Pick a saved account or add another one.',
+                style: gs(14,
+                    lineHeight: 20 / 14, color: C.onSurfaceVariant),
+              ),
+              const SizedBox(height: 16),
+              if (accounts.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    'No saved accounts yet.',
+                    style: gs(14, color: C.onSurfaceVariant),
+                  ),
+                )
+              else
+                for (final account in accounts)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Pressable(
+                      onTap: () => Navigator.of(context).pop(account.id),
+                      focusRadius: S.l,
+                      semanticLabel: account.name,
+                      builder: (context, state) {
+                        final current = account.id == currentId;
+                        final bg = current
+                            ? C.secondaryContainer
+                            : state.pressed
+                                ? mix(C.onSurface, 0.12, C.surfaceContainerHigh)
+                                : state.hovered
+                                    ? mix(C.onSurface, 0.08, C.surfaceContainerHigh)
+                                    : C.surfaceContainerHigh;
+                        final fg = current
+                            ? C.onSecondaryContainer
+                            : C.onSurface;
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: bg,
+                            borderRadius: BorderRadius.circular(S.l),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 40,
+                                height: 40,
+                                clipBehavior: Clip.antiAlias,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: C.surfaceContainerHighest,
+                                  borderRadius: BorderRadius.circular(S.m),
+                                ),
+                                child: account.avatar.isNotEmpty
+                                    ? ArtImage(
+                                        url: account.avatar,
+                                        fit: BoxFit.cover,
+                                      )
+                                    : StoreIcon(store, size: 24),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  account.name,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: gs(16, weight: 600,
+                                      lineHeight: 22 / 16, color: fg),
+                                ),
+                              ),
+                              if (current) ...[
+                                const SizedBox(width: 8),
+                                SymbolIcon(
+                                  'check',
+                                  size: 20,
+                                  color: C.onSecondaryContainer,
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              const SizedBox(height: 4),
+              CssButton(
+                label: 'Add another account',
+                kind: CssButtonKind.tonal,
+                icon: 'add',
+                onTap: () =>
+                    Navigator.of(context).pop(_AccountPickerDialog.addAccount),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  CssButton(
+                    label: 'Cancel',
+                    kind: CssButtonKind.text,
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),

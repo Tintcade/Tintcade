@@ -1458,6 +1458,52 @@ Future<void> _writeSession(File path, _SteamSession session) async {
   }
 }
 
+Future<List<_SteamSession>> _readAccounts(File path) async {
+  try {
+    final raw = jsonDecode(await path.readAsString());
+    final list = _asList(_asMap(raw)['accounts']) ?? const [];
+    final accounts = <_SteamSession>[];
+    for (final item in list) {
+      final session = _SteamSession.fromJson(item);
+      if (session.id.isNotEmpty && session.accessToken.isNotEmpty) {
+        accounts.add(session);
+      }
+    }
+    return accounts;
+  } catch (_) {
+    return [];
+  }
+}
+
+Future<void> _writeAccounts(File path, List<_SteamSession> accounts) async {
+  try {
+    await path.parent.create(recursive: true);
+    final json = const JsonEncoder.withIndent('  ').convert({
+      'accounts': [for (final account in accounts) account.toJson()],
+    });
+    final temp = File('${path.path}.tmp');
+    await temp.writeAsString('$json\n');
+    await temp.rename(path.path);
+    if (!Platform.isWindows) {
+      try {
+        await Process.run('chmod', ['600', path.path]);
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+Future<void> _rememberAccount(_SteamSession session, {Directory? dir}) async {
+  if (session.id.isEmpty || session.accessToken.isEmpty) return;
+  final path = steamAccountsFile(dir);
+  final saved = await _readAccounts(path);
+  final next = [
+    for (final item in saved)
+      if (item.id != session.id) item,
+    session,
+  ];
+  await _writeAccounts(path, next);
+}
+
 Future<SteamAccount?> steamAccount() async {
   final path = steamSessionFile();
   var session = await _readSession(path);
@@ -1473,12 +1519,45 @@ Future<SteamAccount?> steamAccount() async {
       session.name = profile.$1;
       session.avatar = profile.$2;
       await _writeSession(path, session);
+      await _rememberAccount(session);
     }
   }
   if (session.id.isNotEmpty && session.accessToken.isNotEmpty) {
     return session.account();
   }
   return null;
+}
+
+Future<List<SteamAccount>> steamSavedAccounts({Directory? dir}) async {
+  final byId = <String, _SteamSession>{};
+  for (final session in await _readAccounts(steamAccountsFile(dir))) {
+    byId[session.id] = session;
+  }
+  try {
+    final active = await _readSession(steamSessionFile(dir));
+    if (active != null &&
+        active.id.isNotEmpty &&
+        active.accessToken.isNotEmpty) {
+      byId[active.id] = active;
+    }
+  } catch (_) {}
+  return [for (final session in byId.values) session.account()];
+}
+
+Future<SteamAccount> switchSteamAccount(String accountId, {Directory? dir}) async {
+  final saved = await _readAccounts(steamAccountsFile(dir));
+  _SteamSession? target;
+  for (final session in saved) {
+    if (session.id == accountId) {
+      target = session;
+      break;
+    }
+  }
+  if (target == null) {
+    throw PlatformExceptionText('That Steam account is no longer saved.');
+  }
+  await _writeSession(steamSessionFile(dir), target);
+  return target.account();
 }
 
 Future<SteamAccount> steamLogin() async {
@@ -1499,6 +1578,7 @@ Future<SteamAccount> steamLogin() async {
     webCookie: cookie,
   );
   await _writeSession(steamSessionFile(), session);
+  await _rememberAccount(session);
   return session.account();
 }
 
@@ -1576,15 +1656,28 @@ Future<SteamDetails> steamGameDetails(int appid) async {
   return details;
 }
 
-Future<void> steamLogout() async {
+Future<void> steamLogout({Directory? dir}) async {
+  _SteamSession? active;
   try {
-    await steamSessionFile().delete();
+    active = await _readSession(steamSessionFile(dir));
+  } catch (_) {}
+  try {
+    await steamSessionFile(dir).delete();
   } on FileSystemException catch (e) {
     if (e.osError?.errorCode != 2) {
       throw PlatformExceptionText('Could not log out of Steam: ${e.message}');
     }
   }
   try {
-    await steamCacheFile().delete();
+    await steamCacheFile(dir).delete();
   } catch (_) {}
+  if (active != null && active.id.isNotEmpty) {
+    final path = steamAccountsFile(dir);
+    final saved = await _readAccounts(path);
+    final next = [
+      for (final session in saved)
+        if (session.id != active.id) session,
+    ];
+    if (next.length != saved.length) await _writeAccounts(path, next);
+  }
 }

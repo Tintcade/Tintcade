@@ -19,8 +19,14 @@ Directory configDir() {
 File configFile() => File('${configDir().path}/config.json');
 File libraryFile() => File('${configDir().path}/library.json');
 File libraryLockFile() => File('${configDir().path}/library.lock');
-File steamSessionFile() => File('${configDir().path}/steam.json');
-File steamCacheFile() => File('${configDir().path}/steam-cache.json');
+File steamSessionFile([Directory? dir]) =>
+    File('${(dir ?? configDir()).path}/steam.json');
+File steamCacheFile([Directory? dir]) =>
+    File('${(dir ?? configDir()).path}/steam-cache.json');
+File steamAccountsFile([Directory? dir]) =>
+    File('${(dir ?? configDir()).path}/steam-accounts.json');
+File epicAccountsFile([Directory? dir]) =>
+    File('${(dir ?? configDir()).path}/epic-accounts.json');
 File steamSearchCacheFile() => File('${configDir().path}/steam-search-cache.json');
 File savedGamesFile() => File('${configDir().path}/saved-games.json');
 File steamInstalledFile() =>
