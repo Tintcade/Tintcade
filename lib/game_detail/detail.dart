@@ -284,10 +284,10 @@ class _GameDetailState extends State<GameDetail> {
         game.art.background != null &&
         game.art.background!.isNotEmpty;
 
-    final stats = <(String, String?)>[
-      ('Playtime', game.playtime),
-      ('Last played', game.lastPlayed),
-      ('Size on disk', game.size),
+    final stats = <(String, String?, String)>[
+      ('Playtime', game.playtime, 'schedule'),
+      ('Last played', game.lastPlayed, 'calendar_month'),
+      ('Size on disk', game.size, 'storage'),
     ].where((entry) => entry.$2 != null && entry.$2!.isNotEmpty).toList();
 
     return Focus(
@@ -348,7 +348,9 @@ class _GameDetailState extends State<GameDetail> {
                 children: [
                   for (var i = 0; i < stats.length; i++) ...[
                     if (i > 0) const SizedBox(width: 12),
-                    Expanded(child: _statCard(stats[i].$1, stats[i].$2!)),
+                    Expanded(
+                      child: _statCard(stats[i].$1, stats[i].$2!, stats[i].$3),
+                    ),
                   ],
                 ],
               ),
@@ -661,18 +663,32 @@ class _GameDetailState extends State<GameDetail> {
     );
   }
 
-  Widget _statCard(String label, String value) {
+  Widget _statCard(String label, String value, String icon) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       decoration: BoxDecoration(
         color: C.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(S.xl),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Text(label, style: gs(13.33, color: C.onSurfaceVariant)),
-          Text(value, style: gs(16, weight: 700, color: C.onSurface)),
+          SymbolIcon(icon, size: 28, color: C.onSurfaceVariant),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(label, style: gs(13.33, color: C.onSurfaceVariant)),
+                Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: gs(16, weight: 700, color: C.onSurface),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
