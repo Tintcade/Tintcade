@@ -107,20 +107,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 </details>
  
 <details>
-<summary><b>3. Social features</b></summary>
- 
-- [ ] Steam friends list
-- [ ] Steam chats
-- [ ] Epic friends list
-- [ ] Epic chats
-- [ ] Tintcade account
-- [ ] Friends and chat across Tintcade accounts
-- [ ] Other social features (parties, game invites, voice chat)
- 
-</details>
- 
-<details>
-<summary><b>4. Everyday comfort</b></summary>
+<summary><b>3. Everyday comfort</b></summary>
  
 - [x] Search, sort and filter
 - [x] Favorites and hidden games
@@ -130,6 +117,15 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
  
 </details>
  
+<details>
+<summary><b>4. Dynamic color</b></summary>
+ 
+- [ ] Colors from your wallpaper
+- [ ] Colors from the selected game's art
+- [ ] Custom accent color
+ 
+</details>
+
 <details>
 <summary><b>5. Big Picture mode</b></summary>
  
@@ -143,11 +139,15 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 </details>
  
 <details>
-<summary><b>6. Dynamic color</b></summary>
+<summary><b>6. Social features</b></summary>
  
-- [ ] Colors from your wallpaper
-- [ ] Colors from the selected game's art
-- [ ] Custom accent color
+- [ ] Steam friends list
+- [ ] Steam chats
+- [ ] Epic friends list
+- [ ] Epic chats
+- [ ] Tintcade account
+- [ ] Friends and chat across Tintcade accounts
+- [ ] Other social features (parties, game invites, voice chat)
  
 </details>
  
