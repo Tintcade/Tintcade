@@ -113,6 +113,17 @@ String? _image(dynamic value) {
       : null;
 }
 
+String? _resizeEpic(String? url, int width) {
+  if (url == null) return null;
+  final uri = Uri.tryParse(url);
+  if (uri == null || !uri.host.endsWith('epicgames.com')) return url;
+  final query = Map<String, String>.from(uri.queryParameters);
+  query['w'] = '$width';
+  query['resize'] = '1';
+  query.remove('h');
+  return uri.replace(queryParameters: query).toString();
+}
+
 Future<({int code, String out, String err})> _runLegendary(
   List<String> args, {
   Duration timeout = const Duration(minutes: 2),
@@ -203,16 +214,22 @@ Future<List<EpicEntry>> legendaryLibrary(
         launcher: launcher,
         executable: _text(install is Map ? install['executable'] : null),
         installPath: _text(install is Map ? install['install_path'] : null),
-        cover: images['DieselGameBoxTall'] ??
-            images['OfferImageTall'] ??
-            images['Thumbnail'] ??
-            wide,
-        wide: wide,
-        background: featuredMedia ?? wide,
-        logo: images['DieselGameBoxLogo'] ??
-            images['ProductLogo'] ??
-            images['DieselGameLogo'] ??
-            images['Logo'],
+        cover: _resizeEpic(
+          images['DieselGameBoxTall'] ??
+              images['OfferImageTall'] ??
+              images['Thumbnail'] ??
+              wide,
+          600,
+        ),
+        wide: _resizeEpic(wide, 960),
+        background: _resizeEpic(featuredMedia ?? wide, 1920),
+        logo: _resizeEpic(
+          images['DieselGameBoxLogo'] ??
+              images['ProductLogo'] ??
+              images['DieselGameLogo'] ??
+              images['Logo'],
+          600,
+        ),
       ),
     );
   }

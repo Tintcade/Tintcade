@@ -66,8 +66,10 @@ DecodeSize decodeSize({
 }
 
 class ArtCache {
+  static const maxDiskBytes = 128 * 1024 * 1024;
   static final Map<String, ArtData> _memory = {};
   static final Map<String, Future<ArtData?>> _pending = {};
+  static bool _trimming = false;
 
   static ArtData? peek(String? url) {
     if (url == null || url.isEmpty) return null;
@@ -152,7 +154,11 @@ class ArtCache {
     try {
       final file = File('${artCacheDir().path}/${_hash(url)}');
       if (!await file.exists()) return null;
-      return await file.readAsBytes();
+      final bytes = await file.readAsBytes();
+      try {
+        await file.setLastModified(DateTime.now());
+      } catch (_) {}
+      return bytes;
     } catch (_) {
       return null;
     }
@@ -163,7 +169,47 @@ class ArtCache {
       final dir = artCacheDir();
       await dir.create(recursive: true);
       await File('${dir.path}/${_hash(url)}').writeAsBytes(bytes, flush: false);
+      unawaited(_trimDisk());
     } catch (_) {}
+  }
+
+  static String _fileName(File file) => file.uri.pathSegments.last;
+
+  static Set<String> _pendingNames() =>
+      {for (final url in _pending.keys) _hash(url)};
+
+  static Future<void> _trimDisk() async {
+    if (_trimming) return;
+    _trimming = true;
+    try {
+      final dir = artCacheDir();
+      if (!await dir.exists()) return;
+      final pending = _pendingNames();
+      final files = <({File file, DateTime used, int size})>[];
+      var total = 0;
+      await for (final entity in dir.list()) {
+        if (entity is! File) continue;
+        try {
+          final stat = await entity.stat();
+          total += stat.size;
+          files.add((file: entity, used: stat.modified, size: stat.size));
+        } catch (_) {}
+      }
+      if (total <= maxDiskBytes) return;
+      files.sort((a, b) => a.used.compareTo(b.used));
+      final target = (maxDiskBytes * 0.9).round();
+      for (final entry in files) {
+        if (total <= target) break;
+        if (pending.contains(_fileName(entry.file))) continue;
+        try {
+          await entry.file.delete();
+          total -= entry.size;
+        } catch (_) {}
+      }
+    } catch (_) {
+    } finally {
+      _trimming = false;
+    }
   }
 
   static Future<void> preloadAll(Iterable<String?> urls) async {
@@ -202,6 +248,7 @@ class ArtCache {
     next();
     await done.future;
     timer.cancel();
+    unawaited(_trimDisk());
   }
 }
 

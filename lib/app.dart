@@ -83,16 +83,13 @@ BrandPose brandPoseFor(Size size) {
   );
 }
 
-List<String> _artUrls(List<Game> games) {
+List<String> _collectArt(
+  List<Game> games,
+  List<String?> Function(GameArt art) pick,
+) {
   final urls = <String>[];
   for (final game in games) {
-    for (final url in [
-      game.art.wide,
-      game.art.cover,
-      game.art.logo,
-      game.art.background,
-      game.art.icon,
-    ]) {
+    for (final url in pick(game.art)) {
       if (url != null && url.isNotEmpty && !url.startsWith('data:')) {
         urls.add(url);
       }
@@ -100,6 +97,12 @@ List<String> _artUrls(List<Game> games) {
   }
   return urls;
 }
+
+List<String> _artUrls(List<Game> games) => _collectArt(
+      games,
+      (art) => [art.wide, art.cover, art.icon],
+    );
+
 
 List<Game> _mergeFresh(List<Game> old, List<Game> fresh) {
   final byId = {for (final game in old) game.id: game};
