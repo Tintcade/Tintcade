@@ -114,6 +114,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [x] Recently played
 - [x] Settings screen
 - [x] Merge duplicates across stores
+- [ ] Optimize the app if possible
  
 </details>
  
