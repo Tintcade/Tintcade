@@ -83,6 +83,42 @@ Future<String> epicLoginResult() async {
   }
 }
 
+Future<bool> openExternalUrl(String url) async {
+  final uri = Uri.tryParse(url);
+  if (uri == null ||
+      !(uri.scheme == 'http' || uri.scheme == 'https') ||
+      uri.host.isEmpty) {
+    return false;
+  }
+  try {
+    if (Platform.isLinux) {
+      await Process.start(
+        'xdg-open',
+        [uri.toString()],
+        mode: ProcessStartMode.detached,
+      );
+      return true;
+    }
+    if (Platform.isWindows) {
+      await Process.start(
+        'rundll32.exe',
+        ['url.dll,FileProtocolHandler', uri.toString()],
+        mode: ProcessStartMode.detached,
+      );
+      return true;
+    }
+    if (Platform.isMacOS) {
+      await Process.start(
+        'open',
+        [uri.toString()],
+        mode: ProcessStartMode.detached,
+      );
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
 Future<void> revealInFolder(String path) async {
   final isDir = Directory(path).existsSync();
   if (Platform.isLinux) {

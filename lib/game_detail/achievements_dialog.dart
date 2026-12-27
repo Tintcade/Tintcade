@@ -361,7 +361,7 @@ class _AchievementRow extends StatelessWidget {
                 if (item.description.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
-                    child: Text(
+                    child: LinkText(
                       item.description,
                       style: gs(13.33,
                           lineHeight: 1.35, color: C.onSurfaceVariant),

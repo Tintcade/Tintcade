@@ -348,6 +348,7 @@ class _PagesSectionState extends State<PagesSection> {
                     save: _saveGame,
                     useGameBackground:
                         widget.config.appearance.gameBackgroundMode != 'Card',
+                    steamGridDbKey: widget.config.library.steamGridDbKey,
                   )
                 : Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -6,18 +5,33 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../art_cache.dart';
 import '../game_library.dart';
 import '../notifications.dart';
+import '../platform.dart' show errorText;
+import '../steamgriddb.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'achievement_sets.dart';
+import 'art_source_tabs.dart';
+
+const _artTabs = [
+  ('steam', 'Steam'),
+  ('epic', 'Epic Games'),
+  ('sgdb', 'SteamGridDB'),
+  ('custom', 'Custom'),
+];
 
 class ArtEditorDialog extends StatefulWidget {
-  const ArtEditorDialog({super.key, required this.game, required this.save});
+  const ArtEditorDialog({
+    super.key,
+    required this.game,
+    required this.save,
+    this.steamGridDbKey = '',
+  });
 
   final Game game;
   final SaveGame save;
+  final String steamGridDbKey;
 
   @override
   State<ArtEditorDialog> createState() => ArtEditorDialogState();
@@ -29,6 +43,24 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
   late final GameArt _art = widget.game.art.copy();
   int _reading = 0;
   bool _saving = false;
+  String _tab = 'custom';
+  bool _sgdbLoading = false;
+  bool _sgdbLoaded = false;
+  bool _sgdbFailed = false;
+  bool _sgdbKeyWarned = false;
+  Map<String, List<SgdbImage>> _sgdbImages = const {};
+  final Set<String> _sgdbCollapsed = {};
+
+  @override
+  void initState() {
+    super.initState();
+    final game = widget.game;
+    if (game.store == 'Steam') {
+      _tab = 'steam';
+    } else if (game.store == 'Epic' || game.epic != null) {
+      _tab = 'epic';
+    }
+  }
 
   @override
   void dispose() {
@@ -83,6 +115,84 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
     if (request < 0) return;
   }
 
+  void _useArt(String slot, String? url) {
+    if (_saving) return;
+    setState(() {
+      _art.set(slot, url);
+    });
+  }
+
+  void _selectTab(String tab) {
+    if (tab == _tab || _saving) return;
+    setState(() => _tab = tab);
+    if (tab != 'sgdb') return;
+    if (widget.steamGridDbKey.trim().isEmpty) {
+      if (!_sgdbKeyWarned) {
+        _sgdbKeyWarned = true;
+        notifications.notify(
+          title: 'SteamGridDB',
+          body: 'Add your SteamGridDB API key in Settings > Library.',
+          icon: 'error',
+        );
+      }
+      return;
+    }
+    _loadSgdb();
+  }
+
+  Future<void> _loadSgdb() async {
+    if (_sgdbLoading || _sgdbLoaded || _sgdbFailed) return;
+    final apiKey = widget.steamGridDbKey.trim();
+    if (apiKey.isEmpty) return;
+    setState(() => _sgdbLoading = true);
+    try {
+      final slots = [for (final slot in artSlots) slot.$1];
+      final results = await Future.wait([
+        for (final slot in slots)
+          sgdbArt(
+            apiKey: apiKey,
+            slot: slot,
+            name: widget.game.name,
+            steamAppId: widget.game.steamId,
+          ),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _sgdbImages = {
+          for (var i = 0; i < slots.length; i++) slots[i]: results[i],
+        };
+        _sgdbLoading = false;
+        _sgdbLoaded = true;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _sgdbLoading = false;
+        _sgdbFailed = true;
+      });
+      notifications.notify(
+        title: 'SteamGridDB',
+        body: errorText(error),
+        icon: 'error',
+      );
+    }
+  }
+
+  void _retrySgdb() {
+    if (_sgdbLoading) return;
+    setState(() {
+      _sgdbFailed = false;
+      _sgdbLoaded = false;
+    });
+    _loadSgdb();
+  }
+
+  void _toggleSgdbSection(String slot) {
+    setState(() {
+      if (!_sgdbCollapsed.remove(slot)) _sgdbCollapsed.add(slot);
+    });
+  }
+
   Future<void> _submit() async {
     if (_saving || _reading > 0 || _name.text.trim().isEmpty) return;
     setState(() => _saving = true);
@@ -103,11 +213,98 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
     }
   }
 
+  Widget _empty(String message) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+      child: Center(
+        child: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: gs(16, color: C.onSurfaceVariant),
+        ),
+      ),
+    );
+  }
+
+  Widget _sgdbContent() {
+    final apiKey = widget.steamGridDbKey.trim();
+    if (apiKey.isEmpty) {
+      return _empty(
+        'Add your SteamGridDB API key in Settings > Library to load covers and backgrounds.',
+      );
+    }
+    if (_sgdbFailed) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 40),
+        child: Center(
+          child: CssButton(
+            label: 'Try again',
+            kind: CssButtonKind.tonal,
+            onTap: _retrySgdb,
+          ),
+        ),
+      );
+    }
+    if (!_sgdbLoaded) {
+      if (!_sgdbLoading) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _tab == 'sgdb') _loadSgdb();
+        });
+      }
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 48),
+        child: Center(
+          child: SizedBox(
+            width: 28,
+            height: 28,
+            child: CircularProgressIndicator(color: C.primary, strokeWidth: 3),
+          ),
+        ),
+      );
+    }
+    if (_sgdbImages.values.every((list) => list.isEmpty)) {
+      return _empty('No artwork found on SteamGridDB.');
+    }
+    return SgdbArtList(
+      images: _sgdbImages,
+      collapsed: _sgdbCollapsed,
+      onToggle: _toggleSgdbSection,
+      art: _art,
+      onUse: _useArt,
+    );
+  }
+
+  Widget _content() {
+    final busy = _saving || _reading > 0;
+    switch (_tab) {
+      case 'steam':
+        final source = steamArtSource(widget.game);
+        if (source.isEmpty) {
+          return _empty('This game is not linked to Steam.');
+        }
+        return ArtSourceList(source: source, art: _art, onUse: _useArt);
+      case 'epic':
+        final source = epicArtSource(widget.game);
+        if (source.isEmpty) {
+          return _empty('This game is not linked to Epic Games.');
+        }
+        return ArtSourceList(source: source, art: _art, onUse: _useArt);
+      case 'sgdb':
+        return _sgdbContent();
+      default:
+        return CustomArtList(
+          art: _art,
+          busy: busy,
+          onChange: _pickImage,
+          onReset: (slot) => _useArt(slot, null),
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final nameValid = _name.text.trim().isNotEmpty;
     final canSave = nameValid && !_saving && _reading == 0;
-    final busyPicking = _saving || _reading > 0;
 
     return Dialog(
       backgroundColor: C.surfaceContainer,
@@ -119,7 +316,11 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
       ),
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 660, maxHeight: 640),
+        constraints: const BoxConstraints(
+          maxWidth: 660,
+          minHeight: 640,
+          maxHeight: 640,
+        ),
         child: Shortcuts(
           shortcuts: const <ShortcutActivator, Intent>{
             SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
@@ -136,76 +337,75 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
             child: Focus(
               autofocus: true,
               child: Column(
-                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 24, vertical: 18),
+                    padding: const EdgeInsets.fromLTRB(24, 18, 24, 12),
                     child: Text(
                       'Manage Art',
                       style: gs(24, weight: 700, color: C.onSurface),
                     ),
                   ),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Game name',
-                                  style: gs(16, color: C.onSurface)),
-                              const SizedBox(height: 6),
-                              TextField(
-                                controller: _name,
-                                enabled: !_saving,
-                                maxLength: 100,
-                                style: gs(16, color: C.onSurface),
-                                decoration: InputDecoration(
-                                  counterText: '',
-                                  filled: true,
-                                  fillColor: C.surfaceContainerLow,
-                                  isDense: true,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 10),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(S.s),
-                                    borderSide: const BorderSide(
-                                        color: C.outline, width: 1),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(S.s),
-                                    borderSide: const BorderSide(
-                                        color: C.primary, width: 2),
-                                  ),
-                                  disabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(S.s),
-                                    borderSide: const BorderSide(
-                                        color: C.outlineVariant, width: 1),
-                                  ),
-                                ),
-                                onChanged: (_) => setState(() {}),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          for (final slot in artSlots)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: _artRow(
-                                key: slot.$1,
-                                label: slot.$2,
-                                size: slot.$3,
-                                busyPicking: busyPicking,
-                              ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Game name',
+                            style: gs(16, color: C.onSurface)),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: _name,
+                          enabled: !_saving,
+                          maxLength: 100,
+                          style: gs(16, color: C.onSurface),
+                          decoration: InputDecoration(
+                            counterText: '',
+                            filled: true,
+                            fillColor: C.surfaceContainerLow,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(S.s),
+                              borderSide: const BorderSide(
+                                  color: C.outline, width: 1),
                             ),
-                        ],
-                      ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(S.s),
+                              borderSide: const BorderSide(
+                                  color: C.primary, width: 2),
+                            ),
+                            disabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(S.s),
+                              borderSide: const BorderSide(
+                                  color: C.outlineVariant, width: 1),
+                            ),
+                          ),
+                          onChanged: (_) => setState(() {}),
+                        ),
+                      ],
                     ),
                   ),
+                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final tab in _artTabs)
+                          ChipButton(
+                            label: tab.$2,
+                            selected: _tab == tab.$1,
+                            enabled: !_saving,
+                            onTap: () => _selectTab(tab.$1),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Expanded(child: _content()),
                   Padding(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 24, vertical: 18),
@@ -239,97 +439,6 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  (double, double) _thumbSize(String key) {
-    switch (key) {
-      case 'cover':
-        return (40, 60);
-      case 'background':
-        return (86, 28);
-      case 'icon':
-        return (40, 40);
-      default:
-        return (86, 40);
-    }
-  }
-
-  Widget _artRow({
-    required String key,
-    required String label,
-    required String size,
-    required bool busyPicking,
-  }) {
-    final (thumbW, thumbH) = _thumbSize(key);
-    final value = _art[key];
-    final hasArt = value != null && value.isNotEmpty;
-    final resetEnabled = hasArt && !busyPicking;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: C.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(S.m),
-      ),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 90,
-            child: Center(
-              child: Container(
-                width: thumbW,
-                height: thumbH,
-                decoration: BoxDecoration(
-                  color: C.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(S.s),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: hasArt
-                    ? ArtImage(url: value, fit: BoxFit.contain)
-                    : const Center(
-                        child: SymbolIcon('image',
-                            size: 22, color: C.onSurface),
-                      ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(label,
-                    style: gs(16, weight: 700, color: C.onSurface)),
-                Text(size,
-                    style: gs(13.33, color: C.onSurfaceVariant)),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          CssButton(
-            label: 'Change',
-            kind: CssButtonKind.tonal,
-            onTap: busyPicking ? null : () => _pickImage(key),
-            focusable: true,
-          ),
-          const SizedBox(width: 12),
-          Opacity(
-            opacity: resetEnabled ? 1 : 0.45,
-            child: CssButton(
-              label: 'Reset',
-              kind: CssButtonKind.text,
-              onTap: resetEnabled
-                  ? () {
-                      setState(() {
-                        _art.set(key, null);
-                      });
-                    }
-                  : null,
-            ),
-          ),
-        ],
       ),
     );
   }

@@ -108,18 +108,21 @@ class LibraryConfig {
     required this.hideTools,
     this.steamArtForEpic = true,
     this.ignoreTintcadeSystem = false,
+    this.steamGridDbKey = '',
   });
 
   final bool hideUninstalled;
   final bool hideTools;
   final bool steamArtForEpic;
   final bool ignoreTintcadeSystem;
+  final String steamGridDbKey;
 
   LibraryConfig copyWith({
     bool? hideUninstalled,
     bool? hideTools,
     bool? steamArtForEpic,
     bool? ignoreTintcadeSystem,
+    String? steamGridDbKey,
   }) {
     return LibraryConfig(
       hideUninstalled: hideUninstalled ?? this.hideUninstalled,
@@ -127,6 +130,7 @@ class LibraryConfig {
       steamArtForEpic: steamArtForEpic ?? this.steamArtForEpic,
       ignoreTintcadeSystem:
           ignoreTintcadeSystem ?? this.ignoreTintcadeSystem,
+      steamGridDbKey: steamGridDbKey ?? this.steamGridDbKey,
     );
   }
 
@@ -135,6 +139,7 @@ class LibraryConfig {
         'hideTools': hideTools,
         'steamArtForEpic': steamArtForEpic,
         'ignoreTintcadeSystem': ignoreTintcadeSystem,
+        'steamGridDbKey': steamGridDbKey,
       };
 }
 
@@ -204,6 +209,7 @@ class Config {
       hideTools: false,
       steamArtForEpic: true,
       ignoreTintcadeSystem: false,
+      steamGridDbKey: '',
     ),
     appearance: AppearanceConfig(
       gameBackgroundMode: 'Card',

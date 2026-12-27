@@ -83,7 +83,7 @@ class EpicCodeDialogState extends State<EpicCodeDialog> {
                 Row(
                   children: [
                     Expanded(
-                      child: SelectableText(
+                      child: LinkText(
                         epicLoginPageUrl,
                         style: gs(13, color: C.primary),
                       ),

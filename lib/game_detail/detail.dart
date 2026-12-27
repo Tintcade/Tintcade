@@ -25,6 +25,7 @@ class GameDetail extends StatefulWidget {
     required this.onBack,
     required this.save,
     required this.useGameBackground,
+    this.steamGridDbKey = '',
   });
 
   final Game game;
@@ -32,6 +33,7 @@ class GameDetail extends StatefulWidget {
   final VoidCallback onBack;
   final SaveGame save;
   final bool useGameBackground;
+  final String steamGridDbKey;
 
   @override
   State<GameDetail> createState() => _GameDetailState();
@@ -136,6 +138,7 @@ class _GameDetailState extends State<GameDetail> {
       builder: (context) => ArtEditorDialog(
         game: widget.game,
         save: widget.save,
+        steamGridDbKey: widget.steamGridDbKey,
       ),
     );
     if (mounted) setState(() => _editing = false);
@@ -691,7 +694,7 @@ class _GameDetailState extends State<GameDetail> {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Text(
+            child: LinkText(
               game.description,
               style: gs(16, color: C.onSurfaceVariant),
             ),

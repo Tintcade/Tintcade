@@ -90,6 +90,11 @@ Config normalizeConfig(dynamic raw) {
         library['ignoreTintcadeSystem'],
         d.library.ignoreTintcadeSystem,
       ),
+      steamGridDbKey: _text(
+        library['steamGridDbKey'],
+        d.library.steamGridDbKey,
+        128,
+      ),
     ),
     appearance: AppearanceConfig(
       gameBackgroundMode: backgroundModeRaw == true

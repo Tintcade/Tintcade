@@ -244,6 +244,15 @@ class _SettingsViewState extends State<SettingsView>
           ],
         ),
       ));
+      rows.add(gap());
+      rows.add(_SteamGridDbRow(
+        apiKey: config.library.steamGridDbKey,
+        onSave: (key) {
+          change(config.copyWith(
+            library: config.library.copyWith(steamGridDbKey: key),
+          ));
+        },
+      ));
     } else if (_tab == 'sound') {
       rows.add(ToggleRow(
         settingsStyle: true,
@@ -347,6 +356,101 @@ class _SettingsViewState extends State<SettingsView>
           ),
         ),
       ],
+    );
+  }
+}
+
+class _SteamGridDbRow extends StatefulWidget {
+  const _SteamGridDbRow({required this.apiKey, required this.onSave});
+
+  final String apiKey;
+  final ValueChanged<String> onSave;
+
+  @override
+  State<_SteamGridDbRow> createState() => _SteamGridDbRowState();
+}
+
+class _SteamGridDbRowState extends State<_SteamGridDbRow> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.apiKey);
+
+  @override
+  void didUpdateWidget(covariant _SteamGridDbRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.apiKey != widget.apiKey &&
+        _controller.text.trim() != widget.apiKey) {
+      _controller.text = widget.apiKey;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final key = _controller.text.trim();
+    if (key == widget.apiKey) return;
+    widget.onSave(key);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dirty = _controller.text.trim() != widget.apiKey;
+    return SettingRow(
+      padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('SteamGridDB artwork',
+              style: gs(16, weight: 500, lineHeight: 22 / 16)),
+          const SizedBox(height: 2),
+          LinkText(
+            'Paste your SteamGridDB API key to pick covers and backgrounds from SteamGridDB. Get a key at steamgriddb.com/profile/preferences.',
+            style: gs(14, lineHeight: 20 / 14, color: C.onSurfaceVariant),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _controller,
+                  style: gs(15, color: C.onSurface),
+                  cursorColor: C.primary,
+                  decoration: InputDecoration(
+                    hintText: 'SteamGridDB API key',
+                    hintStyle: gs(15, color: C.onSurfaceVariant),
+                    filled: true,
+                    fillColor: C.surfaceContainerLow,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(S.s),
+                      borderSide: const BorderSide(color: C.outline, width: 1),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(S.s),
+                      borderSide: const BorderSide(color: C.primary, width: 2),
+                    ),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) => _save(),
+                ),
+              ),
+              const SizedBox(width: 12),
+              CssButton(
+                label: 'Save',
+                kind: CssButtonKind.tonal,
+                enabled: dirty,
+                onTap: _save,
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
