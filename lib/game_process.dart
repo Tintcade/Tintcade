@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'game_mode.dart';
+
 /// A running game, independent of the page that launched it.
 class GameProcess {
   GameProcess(this.exited, this.signal);
@@ -75,6 +77,7 @@ Future<GameProcess> followGameImage(
           }
         }
 
+        unawaited(GameMode.register(pid));
         return GameProcess(
           watch(),
           (force) async =>

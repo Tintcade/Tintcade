@@ -9,6 +9,7 @@ import '../art_cache.dart';
 import '../config.dart';
 import '../epic.dart';
 import '../game_library.dart';
+import '../game_mode.dart';
 import '../notifications.dart';
 import '../pages.dart';
 import '../platform.dart' show errorText;
@@ -46,6 +47,7 @@ class _AppScreenState extends State<AppScreen> {
   Config? _config;
   List<Game> _games = [];
   bool _gamesLoaded = false;
+  bool _installingGameMode = false;
   String _loadError = '';
   int _libraryVersion = 0;
   int _loadToken = 0;
@@ -68,6 +70,7 @@ class _AppScreenState extends State<AppScreen> {
   late final AppLifecycleListener _lifecycle;
   bool _steamDialogOpen = false;
   bool _steamPromptOpen = false;
+  bool _profileOpen = false;
   String? _lastSteamClientError;
   Future<void> _saving = Future.value();
 
@@ -170,6 +173,20 @@ class _AppScreenState extends State<AppScreen> {
     notifications.enabled = loaded.soundNotifications;
     if (!mounted) return;
     setState(() => _config = loaded);
+    final ready = await GameMode.setup(() {
+      _installingGameMode = true;
+      _pinProgress();
+    });
+    if (!mounted) return;
+    _installingGameMode = false;
+    _pinProgress();
+    if (!ready) {
+      notifications.notify(
+        title: 'GameMode unavailable',
+        body: 'Games can still run. Install gamemode to enable it.',
+        icon: 'error',
+      );
+    }
     _syncSteam(loaded);
     _loadLibrary();
     _checkLoadingDone();
@@ -185,7 +202,9 @@ class _AppScreenState extends State<AppScreen> {
   void _pinProgress() {
     final client = steamClient.value;
     final status = integratedSteam.value;
-    final message = client.message ?? status.message;
+    final message = _installingGameMode
+        ? 'Installing GameMode…'
+        : client.message ?? status.message;
     final progress = client.message != null ? client.progress : status.progress;
     final settingUp = _phase == Phase.loading ||
         _phase == Phase.loadingFade ||
@@ -727,6 +746,10 @@ class _AppScreenState extends State<AppScreen> {
               loadError: _loadError,
               libraryVersion: _libraryVersion,
               onReloadLibrary: _reloadLibrary,
+              onProfileOpenChanged: (open) {
+                if (!mounted || _profileOpen == open) return;
+                setState(() => _profileOpen = open);
+              },
             ),
           ));
         }
@@ -738,7 +761,7 @@ class _AppScreenState extends State<AppScreen> {
             _phase == Phase.restoring ||
             _phase == Phase.shrinking ||
             _phase == Phase.branding;
-        if (!hideSound) {
+        if (!hideSound && !_profileOpen) {
           children.add(Positioned(
             key: const ValueKey('sound'),
             right: 24,

@@ -200,8 +200,8 @@ Future<GameProcess> _launchLocalGame(int id) async {
   final dir = File(exe).parent.path;
   try {
     final child = runtime == _Runtime.native
-        ? await Process.start(exe, [], workingDirectory: dir)
-        : await Process.start('wine', [exe], workingDirectory: dir);
+        ? await GameMode.start(exe, [], workingDirectory: dir)
+        : await GameMode.start('wine', [exe], workingDirectory: dir);
     return GameProcess.child(child);
   } on ProcessException catch (e) {
     if (runtime == _Runtime.wine && e.errorCode == 2) {

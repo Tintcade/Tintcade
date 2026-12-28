@@ -1,6 +1,9 @@
 #include <gdk/gdkx.h>
 #include <glib-unix.h>
 #include <gtk/gtk.h>
+#ifdef HAVE_LAYER_SHELL
+#include <gtk-layer-shell.h>
+#endif
 #include <json-glib/json-glib.h>
 #include "overlay_ui.h"
 #include "steam_events.h"
@@ -36,6 +39,8 @@ struct ProfileWatch {
 struct Overlay {
   GtkWindow* popup = nullptr;
   OverlayUi* ui = nullptr;
+  GdkDisplay* x11 = nullptr;
+  bool layer = false;
   Display* display = nullptr;
   Window root = None;
   Window overlay_xid = None;
@@ -314,14 +319,14 @@ static guint32 event_time(Overlay* o) {
   o->last_event_time = CurrentTime;
   if (time != CurrentTime) return time;
   GdkWindow* window = gtk_widget_get_window(GTK_WIDGET(o->popup));
-  if (window != nullptr) return gdk_x11_get_server_time(window);
+  if (window != nullptr && !o->layer) return gdk_x11_get_server_time(window);
   return CurrentTime;
 }
 
 static void focus_window(Overlay* o, Window window) {
   if (window == None) return;
   GdkWindow* target = gdk_x11_window_foreign_new_for_display(
-      gdk_display_get_default(), window);
+      o->x11, window);
   if (!target) return;
   const guint32 time = event_time(o);
   gdk_window_raise(target);
@@ -331,8 +336,8 @@ static void focus_window(Overlay* o, Window window) {
 }
 
 static void position_popup(Overlay* o) {
-  if (o->game == None) return;
-  GdkDisplay* display = gdk_display_get_default();
+  if (o->layer || o->game == None) return;
+  GdkDisplay* display = o->x11;
   GdkWindow* game =
       gdk_x11_window_foreign_new_for_display(display, o->game);
   if (!game) return;
@@ -373,7 +378,7 @@ static bool modifiers_match(unsigned int state, unsigned int wanted) {
 }
 
 static bool grab_root(Overlay* o) {
-  GdkDisplay* gdk = gdk_display_get_default();
+  GdkDisplay* gdk = o->x11;
   gdk_x11_display_error_trap_push(gdk);
   for (unsigned int locks : {0u, static_cast<unsigned int>(LockMask),
                              static_cast<unsigned int>(Mod2Mask),
@@ -392,7 +397,7 @@ static bool grab_root(Overlay* o) {
 }
 
 static bool grab_window(Overlay* o, Window window) {
-  GdkDisplay* gdk = gdk_display_get_default();
+  GdkDisplay* gdk = o->x11;
   gdk_x11_display_error_trap_push(gdk);
   for (unsigned int locks : {0u, static_cast<unsigned int>(LockMask),
                              static_cast<unsigned int>(Mod2Mask),
@@ -459,6 +464,7 @@ static void send_visibility(Overlay* o, bool visible) {
 }
 
 static void focus_popup(Overlay* o) {
+  if (o->layer) return;
   GdkWindow* popup = gtk_widget_get_window(GTK_WIDGET(o->popup));
   if (popup == nullptr) return;
   const guint32 time = event_time(o);
@@ -481,7 +487,12 @@ static void show_overlay(Overlay* o) {
 static void hide_overlay(Overlay* o, bool refocus) {
   if (!overlay_visible(o)) return;
   gtk_widget_hide(GTK_WIDGET(o->popup));
-  if (refocus) focus_window(o, o->game);
+  if (o->layer) {
+    o->held = false;
+    o->raw_modifiers = 0;
+  } else if (refocus) {
+    focus_window(o, o->game);
+  }
   o->focus_grace_until = g_get_monotonic_time() + 900 * G_USEC_PER_SEC / 1000;
   send_visibility(o, false);
 }
@@ -613,15 +624,15 @@ static void need_steam_browser(Overlay* o, int seconds) {
 static void follow_steam_requests(Overlay* o);
 
 static void refresh(Overlay* o) {
-  GdkDisplay* gdk = gdk_display_get_default();
+  GdkDisplay* gdk = o->x11;
   gdk_x11_display_error_trap_push(gdk);
   const gint64 now = g_get_monotonic_time();
 
   Window focused_game = None;
   Window focused_steam = None;
   FocusKind kind = classify_focus(o, &focused_game, &focused_steam);
-  if (kind == FocusKind::none && overlay_visible(o) &&
-      gtk_window_is_active(o->popup)) {
+  if (overlay_visible(o) && (o->layer ||
+      (kind == FocusKind::none && gtk_window_is_active(o->popup)))) {
     kind = FocusKind::overlay;
   }
 
@@ -683,6 +694,7 @@ static gboolean refresh_tick(gpointer data) {
 
 static gboolean on_shortcut_event(Overlay* o, XEvent* e, bool* handled) {
   *handled = false;
+  if (o->layer && overlay_visible(o)) return false;
   if (e->type == GenericEvent && o->xi_opcode != 0 &&
       e->xgeneric.extension == o->xi_opcode) {
     // Games that grab the keyboard starve our passive grab, but raw events
@@ -745,6 +757,7 @@ static gboolean on_popup_key(GtkWidget*, GdkEventKey* event, gpointer data) {
   auto* o = static_cast<Overlay*>(data);
   if (event->hardware_keycode == o->keycode &&
       modifiers_match(event->state, o->modifiers)) {
+    if (o->layer) hide_overlay(o, true);
     return TRUE;  // The shortcut itself must not move keyboard focus.
   }
   if (event->keyval != GDK_KEY_Escape) return FALSE;
@@ -1035,7 +1048,7 @@ static void enable_raw_events(Overlay* o) {
   event_mask.deviceid = XIAllMasterDevices;
   event_mask.mask_len = sizeof(mask);
   event_mask.mask = mask;
-  GdkDisplay* gdk = gdk_display_get_default();
+  GdkDisplay* gdk = o->x11;
   gdk_x11_display_error_trap_push(gdk);
   XISelectEvents(o->display, o->root, &event_mask, 1);
   XSync(o->display, False);
@@ -1067,17 +1080,30 @@ int main(int argc, char** argv) {
   if (argc == 3 && std::strcmp(argv[1], "--steam-events") == 0) {
     return steam_events_run(argv[2]);
   }
+#ifdef HAVE_LAYER_SHELL
+  g_setenv("GDK_BACKEND", g_getenv("WAYLAND_DISPLAY") ? "wayland,x11" : "x11", TRUE);
+#else
+  g_setenv("GDK_BACKEND", "x11", TRUE);
+#endif
   if (argc < 3 || argc > 5 || !gtk_init_check(&argc, &argv)) {
     return 1;
   }
-  GdkDisplay* display = gdk_display_get_default();
-  if (!GDK_IS_X11_DISPLAY(display)) {
-    overlay_log("only X11/XWayland is available for the in-game overlay");
+  Overlay o;
+  o.x11 = gdk_display_get_default();
+#ifdef HAVE_LAYER_SHELL
+  if (!GDK_IS_X11_DISPLAY(o.x11)) {
+    o.layer = gtk_layer_is_supported();
+    o.x11 = gdk_display_open(g_getenv("DISPLAY"));
+    if (!o.layer && o.x11 != nullptr) {
+      gdk_display_manager_set_default_display(gdk_display_manager_get(), o.x11);
+    }
+  }
+#endif
+  if (!GDK_IS_X11_DISPLAY(o.x11)) {
+    overlay_log("X11 or XWayland is required for game shortcuts");
     return 1;
   }
-
-  Overlay o;
-  o.display = GDK_DISPLAY_XDISPLAY(display);
+  o.display = GDK_DISPLAY_XDISPLAY(o.x11);
   o.root = DefaultRootWindow(o.display);
   o.appid = g_ascii_strtoull(argv[1], nullptr, 10);
   guint key = 0;
@@ -1104,6 +1130,19 @@ int main(int argc, char** argv) {
 
   o.popup = GTK_WINDOW(gtk_window_new(GTK_WINDOW_TOPLEVEL));
   GtkWidget* popup_widget = GTK_WIDGET(o.popup);
+#ifdef HAVE_LAYER_SHELL
+  if (o.layer) {
+    gtk_layer_init_for_window(o.popup);
+    gtk_layer_set_namespace(o.popup, "tintcade-game-overlay");
+    gtk_layer_set_layer(o.popup, GTK_LAYER_SHELL_LAYER_OVERLAY);
+    gtk_layer_set_exclusive_zone(o.popup, -1);
+    for (int i = 0; i < GTK_LAYER_SHELL_EDGE_ENTRY_NUMBER; ++i) {
+      gtk_layer_set_anchor(o.popup, static_cast<GtkLayerShellEdge>(i), TRUE);
+    }
+    gtk_layer_set_keyboard_mode(o.popup, GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
+    overlay_log("using Wayland overlay layer");
+  }
+#endif
   gtk_window_set_title(o.popup, "Tintcade game overlay");
   gtk_window_set_decorated(o.popup, FALSE);
   gtk_window_set_resizable(o.popup, TRUE);
@@ -1116,8 +1155,10 @@ int main(int argc, char** argv) {
   if (!setup_ui(&o)) {
     return 1;
   }
-  gtk_widget_realize(popup_widget);
-  o.overlay_xid = GDK_WINDOW_XID(gtk_widget_get_window(popup_widget));
+  if (!o.layer) {
+    gtk_widget_realize(popup_widget);
+    o.overlay_xid = GDK_WINDOW_XID(gtk_widget_get_window(popup_widget));
+  }
 
   Bool supported = False;
   XkbSetDetectableAutoRepeat(o.display, True, &supported);

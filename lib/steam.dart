@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 
 import 'achievements.dart';
 import 'config.dart';
+import 'game_mode.dart';
 import 'game_process.dart';
 import 'paths.dart';
 import 'platform.dart' show PlatformExceptionText, errorText, openExternalUrl;

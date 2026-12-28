@@ -58,6 +58,7 @@ class PagesSection extends StatefulWidget {
     required this.loadError,
     required this.libraryVersion,
     required this.onReloadLibrary,
+    this.libraryFilter,
   });
 
   final int? detailId;
@@ -76,6 +77,7 @@ class PagesSection extends StatefulWidget {
   final String loadError;
   final int libraryVersion;
   final VoidCallback onReloadLibrary;
+  final ValueNotifier<String>? libraryFilter;
 
   @override
   State<PagesSection> createState() => _PagesSectionState();
@@ -105,6 +107,12 @@ class _PagesSectionState extends State<PagesSection> {
   int? _currentId;
   String _filter = 'All';
   final Set<String> _requestedDetails = {};
+
+  void _syncFilter() {
+    final value = widget.libraryFilter?.value;
+    if (value == null || value == _filter) return;
+    setState(() => _filter = value);
+  }
   final Set<String> _requestedEpic = {};
   final Set<String> _visited = {};
   final List<SmoothScrollController> _controllers =
@@ -136,6 +144,8 @@ class _PagesSectionState extends State<PagesSection> {
   @override
   void initState() {
     super.initState();
+    _filter = widget.libraryFilter?.value ?? _filter;
+    widget.libraryFilter?.addListener(_syncFilter);
     _visitPage();
     _maybeRequestDetails();
     // Pre-build hidden pages so tab switches stay instant.
@@ -157,6 +167,11 @@ class _PagesSectionState extends State<PagesSection> {
   @override
   void didUpdateWidget(covariant PagesSection oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.libraryFilter != widget.libraryFilter) {
+      oldWidget.libraryFilter?.removeListener(_syncFilter);
+      widget.libraryFilter?.addListener(_syncFilter);
+      _syncFilter();
+    }
     if (oldWidget.libraryVersion != widget.libraryVersion) {
       _requestedDetails.clear();
       _requestedEpic.clear();
@@ -284,6 +299,7 @@ class _PagesSectionState extends State<PagesSection> {
               game,
               ...old.where((item) => item.id != game.id),
             ]);
+        widget.libraryFilter?.value = 'All';
         setState(() {
           _added = game;
           _currentId = game.id;
@@ -324,6 +340,7 @@ class _PagesSectionState extends State<PagesSection> {
 
   @override
   void dispose() {
+    widget.libraryFilter?.removeListener(_syncFilter);
     _downloads.dispose();
     for (final timer in _premountTimers) {
       timer.cancel();
@@ -361,7 +378,10 @@ class _PagesSectionState extends State<PagesSection> {
                 games: widget.games,
                 loaded: widget.loaded,
                 filter: _filter,
-                setFilter: (value) => setState(() => _filter = value),
+                setFilter: (value) {
+                  setState(() => _filter = value);
+                  widget.libraryFilter?.value = value;
+                },
                 onOpen: widget.onOpenGame,
                 scrollController: _controllers[index],
                 showProton: _showProton,

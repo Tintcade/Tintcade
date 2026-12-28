@@ -724,7 +724,7 @@ class SteamOverlaySession {
       shortcut: resolvedShortcut,
     );
     try {
-      final process = await Process.start(
+      final process = await GameMode.start(
         executable,
         [
           '$appid',
@@ -733,7 +733,6 @@ class SteamOverlaySession {
           root,
         ],
         environment: {
-          'GDK_BACKEND': 'x11',
           if (webHelperOff) 'TINTCADE_STEAM_BROWSER': 'off',
         },
       );

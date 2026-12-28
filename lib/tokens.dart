@@ -18,6 +18,7 @@ class C {
   static const onTertiary = Color(0xFF4A2538);
   static const tertiaryContainer = Color(0xFF633A51);
   static const onTertiaryContainer = Color(0xFFFFD8E8);
+  static const online = Color(0xFFC4EED0);
   static const error = Color(0xFFFFB4AB);
   static const onError = Color(0xFF690005);
   static const errorContainer = Color(0xFF93000A);

@@ -154,13 +154,16 @@ Future<GameProcess> followSteamGame(
     );
   }
   final started = DateTime.now();
-  while (!_steamGameProcessRunning(appid: appid)) {
+  var processes = _steamGamePids(appid);
+  while (processes.isEmpty) {
     await log?.check(appid);
     if (DateTime.now().difference(started) >= startTimeout) {
       throw PlatformExceptionText('The game did not start in Steam.');
     }
     await Future<void>.delayed(const Duration(milliseconds: 500));
+    processes = _steamGamePids(appid);
   }
+  unawaited(GameMode.register(processes.first));
   final exited = Completer<void>();
   unawaited(() async {
     var gone = 0;

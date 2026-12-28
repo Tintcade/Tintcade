@@ -6,6 +6,7 @@ import '../game_library.dart';
 import '../logo.dart';
 import '../notifications.dart';
 import '../pages.dart';
+import '../profile_sidebar.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 
@@ -29,6 +30,7 @@ class Shell extends StatefulWidget {
     required this.loadError,
     required this.libraryVersion,
     required this.onReloadLibrary,
+    this.onProfileOpenChanged,
   });
 
   final Config config;
@@ -48,6 +50,7 @@ class Shell extends StatefulWidget {
   final String loadError;
   final int libraryVersion;
   final VoidCallback onReloadLibrary;
+  final ValueChanged<bool>? onProfileOpenChanged;
 
   @override
   State<Shell> createState() => _ShellState();
@@ -58,6 +61,9 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
     vsync: this,
     duration: const Duration(milliseconds: 400),
   );
+  final FocusNode _profileButtonFocus = FocusNode();
+  final ValueNotifier<String> _libraryFilter = ValueNotifier('All');
+  bool _profileOpen = false;
 
   @override
   void initState() {
@@ -68,7 +74,35 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   @override
   void dispose() {
     _enter.dispose();
+    _profileButtonFocus.dispose();
+    _libraryFilter.dispose();
     super.dispose();
+  }
+
+  void _openProfile() {
+    if (_profileOpen) return;
+    setState(() => _profileOpen = true);
+    widget.onProfileOpenChanged?.call(true);
+  }
+
+  void _closeProfile() {
+    if (!_profileOpen) return;
+    setState(() => _profileOpen = false);
+    widget.onProfileOpenChanged?.call(false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _profileButtonFocus.requestFocus();
+    });
+  }
+
+  void _openFavorites() {
+    _libraryFilter.value = 'Favorites';
+    _closeProfile();
+    widget.onNavigate('Library');
+  }
+
+  void _openSettings() {
+    _closeProfile();
+    widget.onNavigate('Settings');
   }
 
   @override
@@ -109,77 +143,102 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
               ),
             ),
           ),
-        Column(
-          children: [
-            const SizedBox(height: 32),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: L.margin),
-              child: SizedBox(
-                height: 56,
-                child: _Header(
-                  showBell: widget.config.soundNotifications,
-                  games: widget.games,
-                  onOpenGame: widget.onOpenGame,
-                ),
-              ),
-            ),
-            Expanded(
-              child: AnimatedBuilder(
-                animation: _enter,
-                builder: (context, child) {
-                  final t = pageCurve.value;
-                  return Opacity(
-                    opacity: t,
-                    child: Transform.translate(
-                      offset: Offset(0, 8 * (1 - t)),
-                      child: child,
+        IgnorePointer(
+          ignoring: _profileOpen,
+          child: ExcludeFocus(
+            excluding: _profileOpen,
+            child: Column(
+              children: [
+                const SizedBox(height: 32),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: L.margin),
+                  child: SizedBox(
+                    height: 56,
+                    child: _Header(
+                      showBell: widget.config.soundNotifications,
+                      games: widget.games,
+                      onOpenGame: widget.onOpenGame,
+                      onProfile: _openProfile,
+                      profileFocus: _profileButtonFocus,
                     ),
-                  );
-                },
-                child: PagesSection(
-                  detailId: widget.detailId,
-                  detailOrigin: widget.detailOrigin,
-                  detailTrigger: widget.detailTrigger,
-                  onOpenGame: widget.onOpenGame,
-                  onBack: widget.onBack,
-                  activeIndex: widget.activeIndex,
-                  previousPage: widget.previousPage,
-                  config: widget.config,
-                  onChange: widget.onChange,
-                  onNavigate: widget.onNavigate,
-                  games: widget.games,
-                  updateGames: widget.updateGames,
-                  loaded: widget.loaded,
-                  loadError: widget.loadError,
-                  libraryVersion: widget.libraryVersion,
-                  onReloadLibrary: widget.onReloadLibrary,
-                ),
-              ),
-            ),
-          ],
-        ),
-        Align(
-          alignment: Alignment.bottomCenter,
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: AnimatedBuilder(
-              animation: _enter,
-              builder: (context, child) {
-                final t = dockCurve.value;
-                return Opacity(
-                  opacity: t,
-                  child: Transform.translate(
-                    offset: Offset(0, 12 * (1 - t)),
-                    child: child,
                   ),
-                );
-              },
-              child: _Dock(
-                activeIndex: widget.activeIndex,
-                onSelect: widget.onSelectDock,
+                ),
+                Expanded(
+                  child: AnimatedBuilder(
+                    animation: _enter,
+                    builder: (context, child) {
+                      final t = pageCurve.value;
+                      return Opacity(
+                        opacity: t,
+                        child: Transform.translate(
+                          offset: Offset(0, 8 * (1 - t)),
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: PagesSection(
+                      detailId: widget.detailId,
+                      detailOrigin: widget.detailOrigin,
+                      detailTrigger: widget.detailTrigger,
+                      onOpenGame: widget.onOpenGame,
+                      onBack: widget.onBack,
+                      activeIndex: widget.activeIndex,
+                      previousPage: widget.previousPage,
+                      config: widget.config,
+                      onChange: widget.onChange,
+                      onNavigate: widget.onNavigate,
+                      games: widget.games,
+                      updateGames: widget.updateGames,
+                      loaded: widget.loaded,
+                      loadError: widget.loadError,
+                      libraryVersion: widget.libraryVersion,
+                      onReloadLibrary: widget.onReloadLibrary,
+                      libraryFilter: _libraryFilter,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        IgnorePointer(
+          ignoring: _profileOpen,
+          child: ExcludeFocus(
+            excluding: _profileOpen,
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: AnimatedBuilder(
+                  animation: _enter,
+                  builder: (context, child) {
+                    final t = dockCurve.value;
+                    return Opacity(
+                      opacity: t,
+                      child: Transform.translate(
+                        offset: Offset(0, 12 * (1 - t)),
+                        child: child,
+                      ),
+                    );
+                  },
+                  child: _Dock(
+                    activeIndex: widget.activeIndex,
+                    onSelect: widget.onSelectDock,
+                  ),
+                ),
               ),
             ),
           ),
+        ),
+        ProfileSidebar(
+          open: _profileOpen,
+          onClose: _closeProfile,
+          config: widget.config,
+          games: widget.games,
+          onChange: widget.onChange,
+          onReloadLibrary: widget.onReloadLibrary,
+          onFavorites: _openFavorites,
+          onSettings: _openSettings,
         ),
       ],
     );
@@ -191,11 +250,15 @@ class _Header extends StatelessWidget {
     required this.showBell,
     required this.games,
     required this.onOpenGame,
+    required this.onProfile,
+    required this.profileFocus,
   });
 
   final bool showBell;
   final List<Game> games;
   final void Function(int id, String trigger) onOpenGame;
+  final VoidCallback onProfile;
+  final FocusNode profileFocus;
 
   @override
   Widget build(BuildContext context) {
@@ -232,20 +295,31 @@ class _Header extends StatelessWidget {
                   NotificationBell(),
                   SizedBox(width: 12),
                 ],
-                Semantics(
-                  label: 'Profile',
-                  image: true,
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    alignment: Alignment.center,
-                    decoration: const BoxDecoration(
-                      color: C.primaryContainer,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const SymbolIcon('person',
-                        size: 22, color: C.onPrimaryContainer),
-                  ),
+                Pressable(
+                  onTap: onProfile,
+                  focusNode: profileFocus,
+                  focusRadius: S.full,
+                  semanticLabel: 'Open profile',
+                  builder: (context, state) {
+                    final bg = state.pressed
+                        ? mix(C.onPrimaryContainer, 0.14, C.primaryContainer)
+                        : state.hovered
+                            ? mix(C.onPrimaryContainer, 0.08, C.primaryContainer)
+                            : C.primaryContainer;
+                    return AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      curve: M.emphasized,
+                      width: 40,
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: bg,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const SymbolIcon('person',
+                          size: 22, color: C.onPrimaryContainer),
+                    );
+                  },
                 ),
               ],
             ),

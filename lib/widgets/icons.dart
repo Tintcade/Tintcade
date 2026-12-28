@@ -3,11 +3,13 @@ import 'package:material_ui/material_ui.dart';
 import '../tokens.dart';
 
 const _symbolIcons = <String, IconData>{
+  'account_circle': Icons.account_circle_rounded,
   'add': Icons.add_rounded,
   'arrow_back': Icons.arrow_back_rounded,
   'arrow_forward': Icons.arrow_forward_rounded,
   'calendar_month': Icons.calendar_month_rounded,
   'check': Icons.check_rounded,
+  'check_circle': Icons.check_circle_rounded,
   'close': Icons.close_rounded,
   'delete': Icons.delete_rounded,
   'download': Icons.download_rounded,
@@ -20,6 +22,7 @@ const _symbolIcons = <String, IconData>{
   'keyboard_arrow_down': Icons.keyboard_arrow_down_rounded,
   'widgets': Icons.widgets_rounded,
   'lock': Icons.lock_rounded,
+  'logout': Icons.logout_rounded,
   'more_horiz': Icons.more_horiz_rounded,
   'notifications': Icons.notifications_rounded,
   'person': Icons.person_rounded,
@@ -31,6 +34,7 @@ const _symbolIcons = <String, IconData>{
   'schedule': Icons.schedule_rounded,
   'search': Icons.search_rounded,
   'settings': Icons.settings_rounded,
+  'sports_esports': Icons.sports_esports_rounded,
   'storage': Icons.storage_rounded,
   'storefront': Icons.storefront_rounded,
   'upload': Icons.upload_rounded,
