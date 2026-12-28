@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'achievements.dart';
 import 'paths.dart';
-import 'platform.dart' show PlatformExceptionText, epicLoginResult;
+import 'platform.dart' show PlatformExceptionText;
 
 part 'epic/library.dart';
 part 'epic/accounts.dart';

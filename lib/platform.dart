@@ -45,44 +45,6 @@ Future<String?> pickFile({required String title, List<String>? extensions}) asyn
 Future<String?> pickImageFile() =>
     pickFile(title: 'Choose image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']);
 
-Future<String> steamLoginCookie() async {
-  if (!Platform.isLinux) {
-    throw PlatformExceptionText(
-      'Steam login is not available on this platform yet.',
-    );
-  }
-  try {
-    final cookie = await _channel.invokeMethod<String>('steamLogin');
-    if (cookie == null || cookie.isEmpty) {
-      throw PlatformExceptionText('Steam login was cancelled.');
-    }
-    return cookie;
-  } on MissingPluginException {
-    throw PlatformExceptionText('Steam login is not available in this window.');
-  } on PlatformException catch (e) {
-    throw PlatformExceptionText(e.message ?? e.code);
-  }
-}
-
-Future<String> epicLoginResult() async {
-  if (!Platform.isLinux) {
-    throw PlatformExceptionText(
-      'Epic login is not available on this platform yet.',
-    );
-  }
-  try {
-    final result = await _channel.invokeMethod<String>('epicLogin');
-    if (result == null || result.isEmpty) {
-      throw PlatformExceptionText('Epic login was cancelled.');
-    }
-    return result;
-  } on MissingPluginException {
-    throw PlatformExceptionText('Epic login is not available in this window.');
-  } on PlatformException catch (e) {
-    throw PlatformExceptionText(e.message ?? e.code);
-  }
-}
-
 Future<bool> openExternalUrl(String url) async {
   final uri = Uri.tryParse(url);
   if (uri == null ||

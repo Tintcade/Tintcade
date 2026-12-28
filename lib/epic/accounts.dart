@@ -191,25 +191,6 @@ Future<EpicAccount> _completeEpicAuth(List<String> args) async {
   throw PlatformExceptionText('Epic sign-in failed. Try again.');
 }
 
-Future<EpicAccount> epicLogin() async {
-  final response = await epicLoginResult();
-  final mark = response.indexOf(':');
-  if (mark <= 0) {
-    throw PlatformExceptionText('Epic did not return a login code. Try again.');
-  }
-  final kind = response.substring(0, mark);
-  final value = response.substring(mark + 1).trim();
-  if (value.isEmpty) {
-    throw PlatformExceptionText('Epic did not return a login code. Try again.');
-  }
-  final args = kind == 'sid'
-      ? ['auth', '--sid', value]
-      : kind == 'code'
-          ? ['auth', '--code', value]
-          : ['auth', '--token', value];
-  return _completeEpicAuth(args);
-}
-
 const epicLoginPageUrl = 'https://legendary.gl/epiclogin';
 
 Future<bool> openEpicLoginPage() async {

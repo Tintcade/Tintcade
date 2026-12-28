@@ -70,7 +70,7 @@ class EpicCodeDialogState extends State<EpicCodeDialog> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Alternative Epic login',
+                  'Log in to Epic Games',
                   style: gs(24, weight: 700, color: C.onSurface),
                 ),
                 const SizedBox(height: 8),
