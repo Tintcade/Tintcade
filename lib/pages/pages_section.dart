@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../achievements.dart';
 import '../config.dart';
+import '../download_queue.dart';
 import '../epic.dart';
 import '../game_detail.dart';
 import '../game_library.dart';
@@ -13,6 +14,7 @@ import '../platform.dart' show errorText;
 import '../smooth_scroll.dart';
 import '../tokens.dart';
 import 'add_game.dart';
+import 'downloads.dart';
 import 'home.dart';
 import 'library.dart';
 import 'settings.dart';
@@ -23,16 +25,16 @@ typedef UpdateGames = void Function(List<Game> Function(List<Game> old) update);
 const pageLabels = [
   'Home',
   'Library',
-  'Downloads',
   'Stores',
+  'Downloads',
   'Settings',
   'Add game',
 ];
 const pageIcons = [
   'home',
   'widgets',
-  'download',
   'storefront',
+  'download',
   'settings',
   'add',
 ];
@@ -82,6 +84,24 @@ class PagesSection extends StatefulWidget {
 class _PagesSectionState extends State<PagesSection> {
   bool _picking = false;
   Game? _added;
+  late final _downloads = DownloadQueue(onInstalled: (installed) {
+    widget.updateGames((games) => [
+      for (final game in games)
+        if (game.id == installed.id)
+          game.copyWith(
+            installed: true,
+            installPath: installed.installPath,
+            epic: installed.epic,
+          )
+        else
+          game,
+    ]);
+    notifications.notify(
+      title: installed.name,
+      body: 'Installation complete.',
+      icon: 'download',
+    );
+  });
   int? _currentId;
   String _filter = 'All';
   final Set<String> _requestedDetails = {};
@@ -107,15 +127,20 @@ class _PagesSectionState extends State<PagesSection> {
     return widget.games.isEmpty ? null : widget.games.first;
   }
 
+  void _visitPage() {
+    final label = pageLabels[widget.activeIndex];
+    _visited.add(label);
+    if (label == 'Downloads') unawaited(_downloads.refreshSpace());
+  }
+
   @override
   void initState() {
     super.initState();
-    _visited.add(pageLabels[widget.activeIndex]);
+    _visitPage();
     _maybeRequestDetails();
     // Pre-build hidden pages so tab switches stay instant.
     const preMountOrder = [
       'Library',
-      'Downloads',
       'Stores',
       'Settings',
       'Add game',
@@ -139,7 +164,7 @@ class _PagesSectionState extends State<PagesSection> {
     _maybeRequestDetails();
     if (oldWidget.activeIndex != widget.activeIndex ||
         oldWidget.detailId != widget.detailId) {
-      _visited.add(pageLabels[widget.activeIndex]);
+      _visitPage();
       final controller = _controllers[widget.activeIndex];
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (controller.hasClients) controller.jumpTo(0);
@@ -281,6 +306,17 @@ class _PagesSectionState extends State<PagesSection> {
     }
   }
 
+  Future<void> _install(Game game) async {
+    if (_downloads.contains(game)) {
+      widget.onNavigate('Downloads');
+      return;
+    }
+    final store = await chooseInstallStore(context, game);
+    if (!mounted || store == null) return;
+    _downloads.install(game, store);
+    widget.onNavigate('Downloads');
+  }
+
   void _openFromHome(int id, String trigger) {
     setState(() => _currentId = id);
     widget.onOpenGame(id, trigger);
@@ -288,6 +324,7 @@ class _PagesSectionState extends State<PagesSection> {
 
   @override
   void dispose() {
+    _downloads.dispose();
     for (final timer in _premountTimers) {
       timer.cancel();
     }
@@ -339,6 +376,7 @@ class _PagesSectionState extends State<PagesSection> {
               current: _current,
               games: widget.games,
               onOpen: _openFromHome,
+              onInstall: _install,
               onNavigate: widget.onNavigate,
             );
           } else if (label == 'Library') {
@@ -348,6 +386,7 @@ class _PagesSectionState extends State<PagesSection> {
                     game: detailSelected,
                     origin: widget.detailOrigin ?? 'Library',
                     onBack: widget.onBack,
+                    onInstall: _install,
                     save: _saveGame,
                     useGameBackground:
                         widget.config.appearance.gameBackgroundMode != 'Card',
@@ -364,7 +403,7 @@ class _PagesSectionState extends State<PagesSection> {
                     child: Text('Loading game…', style: gs(16)),
                   );
           } else if (label == 'Downloads') {
-            pageBody = const DownloadsView();
+            pageBody = DownloadsView(queue: _downloads);
           } else if (label == 'Stores') {
             pageBody = StoresView(
               config: widget.config,
@@ -406,7 +445,9 @@ class _PagesSectionState extends State<PagesSection> {
             child: SingleChildScrollView(
               controller: _controllers[index],
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(L.margin, 24, L.margin, 96),
+                padding: label == 'Downloads'
+                    ? const EdgeInsets.fromLTRB(L.margin, 10, L.margin, 74)
+                    : const EdgeInsets.fromLTRB(L.margin, 24, L.margin, 96),
                 child: content,
               ),
             ),
@@ -436,7 +477,10 @@ class _PagesSectionState extends State<PagesSection> {
                       offset: Offset(x, 0),
                       child: child,
                     ),
-                    child: RepaintBoundary(child: pageWidget),
+                    child: ExcludeFocus(
+                      excluding: !active,
+                      child: RepaintBoundary(child: pageWidget),
+                    ),
                   ),
                 ),
               ),

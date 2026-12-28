@@ -104,62 +104,43 @@ class ProtonBadge extends StatelessWidget {
       );
 }
 
-class ProtonCard extends StatelessWidget {
-  const ProtonCard({super.key, required this.appid});
+class ProtonChip extends StatelessWidget {
+  const ProtonChip({super.key, required this.appid});
 
   final int appid;
 
   @override
   Widget build(BuildContext context) => ProtonRatingBuilder(
         appid: appid,
-        builder: (context, rating) => Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: Pressable(
-            onTap: () => openExternalUrl(protonDbUrl(appid)),
-            focusRadius: S.xl,
-            semanticLabel:
-                'ProtonDB: ${rating.label}. ${rating.meaning}. Open ProtonDB',
-            builder: (context, state) => Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-              decoration: BoxDecoration(
-                color: state.hovered
-                    ? mix(C.onSurface, 0.06, C.surfaceContainerHigh)
-                    : C.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(S.xl),
-              ),
-              child: Row(
-                children: [
-                  SymbolIcon(rating.tier == 'borked' ? 'error' : 'verified',
-                      size: 28,
-                      color: _tierColors[rating.tier] ?? C.onSurfaceVariant),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text('ProtonDB',
-                            style: gs(13.33, color: C.onSurfaceVariant)),
-                        Text(
-                          '${rating.label} · ${rating.meaning}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: gs(16, weight: 700, color: C.onSurface),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    rating.reports == 1
-                        ? '1 report'
-                        : '${rating.reports} reports',
-                    style: gs(13.33, color: C.onSurfaceVariant),
-                  ),
-                ],
+        builder: (context, rating) {
+          final color = _tierColors[rating.tier] ?? C.onSurface;
+          final reports = rating.reports == 1 ? '1 report' : '${rating.reports} reports';
+          final description = 'ProtonDB · ${rating.meaning} · $reports';
+          return Tooltip(
+            message: description,
+            child: Pressable(
+              onTap: () => openExternalUrl(protonDbUrl(appid)),
+              semanticLabel: '${rating.label}. $description. Open ProtonDB',
+              focusRadius: S.full,
+              builder: (context, state) => Container(
+                height: 32,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: mix(color, state.pressed ? .24 : state.hovered ? .18 : .10,
+                      C.surfaceContainerHigh),
+                  borderRadius: BorderRadius.circular(S.full),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: [
+                  SymbolIcon(switch (rating.tier) {
+                    'borked' => 'close',
+                    'bronze' => 'error',
+                    _ => 'check',
+                  }, size: 16, color: color),
+                  Text(rating.label, style: gs(14, weight: 600, color: color)),
+                ]),
               ),
             ),
-          ),
-        ),
+          );
+        },
       );
 }

@@ -293,36 +293,3 @@ class _LibraryItem extends StatelessWidget {
     );
   }
 }
-
-class DownloadsView extends StatelessWidget {
-  const DownloadsView({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Downloads',
-          style: gs(32,
-              weight: 500,
-              lineHeight: 1.2,
-              letterSpacingEm: -0.035,
-              color: C.onSurface),
-        ),
-        const SizedBox(height: 20),
-        Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: C.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(S.xl),
-          ),
-          child: Text(
-            'Nothing here yet.',
-            style: gs(15, lineHeight: 22 / 15, color: C.onSurfaceVariant),
-          ),
-        ),
-      ],
-    );
-  }
-}

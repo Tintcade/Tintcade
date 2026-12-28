@@ -44,7 +44,7 @@ Future<({int code, String out, String err})> _runLegendary(
 }) async {
   final configRoot = root ?? legendaryRoot();
   final process = await Process.start(
-    _legendaryExecutable,
+    legendaryExecutable,
     args,
     environment: {...Platform.environment, 'LEGENDARY_CONFIG_PATH': configRoot},
   );

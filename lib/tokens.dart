@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'easings.dart';
 
 class C {
+  static const downloadCard = Color(0xFF4F378B);
+  static const downloadButton = Color(0xFF4A4458);
+  static const artTitle = Color(0xFFFFFFFF);
   static const primary = Color(0xFFD3BCFD);
   static const onPrimary = Color(0xFF2B2150);
   static const primaryContainer = Color(0xFF4D3D7D);
@@ -49,6 +52,8 @@ class L {
 }
 
 class S {
+  static const downloadRow = 20.0;
+  static const thumbnail = 10.0;
   static const xs = 4.0;
   static const s = 8.0;
   static const m = 12.0;

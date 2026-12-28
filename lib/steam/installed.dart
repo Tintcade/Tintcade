@@ -189,6 +189,23 @@ Future<List<InstalledSteamGame>> importInstalledSteamGames({
   return games;
 }
 
+Future<InstalledSteamGame> recordSteamInstall(int appid, Directory library) async {
+  final roots = {library.path, ...steamLibraryRoots()};
+  final entry = scanInstalledSteamGames(libraryRoots: roots.toList())
+      .where((game) => game.appid == appid)
+      .firstOrNull;
+  if (entry == null) {
+    throw PlatformExceptionText('Steam did not register the installation.');
+  }
+  final cached = await installedSteamGames();
+  await _writeInstalledSteam([
+    for (final game in cached)
+      if (game.appid != appid) game,
+    entry,
+  ]);
+  return entry;
+}
+
 String steamGameUrl(int appid) => 'steam://rungameid/$appid';
 
 Future<GameProcess> launchSteamGame(
@@ -201,18 +218,23 @@ Future<GameProcess> launchSteamGame(
     );
   }
   final config = await loadConfig();
-  // Steam may need its own windows to start a game.
-  await setSteamWebHelperRunning(true);
-  if (!await steamClient.launchGame(
-    appid,
-    source: config.startup.steamSource,
-  )) {
-    throw PlatformExceptionText('Steam is not ready. Try again.');
-  }
   final root = config.startup.steamSource == steamSourceExisting
       ? findExistingSteamRoot()
       : steamClient.home.path;
-  final gameFuture = followSteamGame(appid);
+  final log = root == null ? null : SteamLaunchLog(File('$root/logs/console_log.txt'));
+  // Steam may need its own windows to start a game.
+  await setSteamWebHelperRunning(true);
+  try {
+    if (!await steamClient.launchGame(appid, source: config.startup.steamSource)) {
+      throw PlatformExceptionText('Steam is not ready. Try again.');
+    }
+  } catch (_) {
+    if (config.startup.steamWebHelperOff) {
+      unawaited(setSteamWebHelperRunning(false));
+    }
+    rethrow;
+  }
+  final gameFuture = followSteamGame(appid, log: log);
   // It may fail while the overlay is still starting; it is awaited below.
   gameFuture.ignore();
   SteamOverlaySession? overlay;

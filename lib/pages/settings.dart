@@ -319,7 +319,7 @@ class _SettingsViewState extends State<SettingsView>
                       style: gs(16, weight: 500, lineHeight: 22 / 16)),
                   const SizedBox(height: 2),
                   Text(
-                    'Downloads will use this folder. Installed Steam games keep using their Steam folder.',
+                    'Epic Games downloads use this folder. Steam games use your Steam library.',
                     style: gs(14,
                         lineHeight: 20 / 14, color: C.onSurfaceVariant),
                   ),

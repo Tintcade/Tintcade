@@ -35,7 +35,7 @@ Future<String> _runAurelia(
   Duration timeout = const Duration(seconds: 90),
 }) async {
   final binary = await integratedSteam.ensureBinary();
-  final dir = configDir ?? aureliaAccountDir(await _activeSteamAccountId());
+  final dir = configDir ?? await activeAureliaDirectory();
   final result = await Process.run(
     binary,
     [...args, '--json'],
@@ -56,6 +56,16 @@ Future<String> _runAurelia(
     );
   }
   return stdoutText;
+}
+
+Future<Directory> activeAureliaDirectory() async =>
+    aureliaAccountDir(await _activeSteamAccountId());
+
+Future<Directory> aureliaLibrary(Directory account) async {
+  final output = await _runAurelia(['config', 'show'], configDir: account);
+  final path = _aureliaText(jsonDecode(output)['steam_library_path']);
+  if (path == null) throw PlatformExceptionText('No Steam library configured.');
+  return Directory(path);
 }
 
 Future<String> _activeSteamAccountId() async {

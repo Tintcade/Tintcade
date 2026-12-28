@@ -5,7 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'game_library.dart';
 import 'game_process.dart';
 import 'notifications.dart';
+import 'pages/dialogs/picker_dialog.dart';
 import 'platform.dart';
+import 'steam.dart' show SteamRestartRequired;
+import 'tokens.dart';
 import 'widgets.dart';
 
 enum _Phase { starting, running, stopping }
@@ -41,17 +44,45 @@ class GameAction extends StatelessWidget {
     super.key,
     required this.game,
     this.launch = startGame,
+    this.onInstall,
+    this.compact = false,
   });
   final Game game;
+  final VoidCallback? onInstall;
+  final bool compact;
   final Future<GameProcess> Function(Game) launch;
   int get _key => _sessionKey(game);
 
-  Future<void> _start() async {
+  Future<void> _start(BuildContext context) async {
     if (_sessions.value.containsKey(_key)) return;
     final session = _Session();
     _sessions.value = {..._sessions.value, _key: session};
     try {
-      final process = await launch(game);
+      GameProcess process;
+      try {
+        process = await launch(game);
+      } on SteamRestartRequired catch (request) {
+        if (!context.mounted) return;
+        final confirmed = await showDialog<bool>(
+          context: context,
+          barrierColor: fade(C.scrim, 0.65),
+          builder: (context) => PickerDialog(
+            title: 'Restart Steam?',
+            description: 'Steam needs to reload its library to play ${game.name}. '
+                'Restarting closes Steam windows and may interrupt downloads.',
+            children: [
+              CssButton(
+                label: 'Restart and play',
+                kind: CssButtonKind.filled,
+                onTap: () => Navigator.pop(context, true),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true) return;
+        await request.closeSteam();
+        process = await launch(game);
+      }
       session.process = process;
       session.phase.value = _Phase.running;
       await process.exited;
@@ -129,11 +160,14 @@ class GameAction extends StatelessWidget {
     builder: (context, sessions, _) {
       final session = sessions[_key];
       if (session == null) {
+        if (compact && game.installed) {
+          return DownloadButton('Play', 'play_arrow', () => _start(context), title: game.name);
+        }
         return CssButton(
           label: game.installed ? 'Play' : 'Install',
           icon: game.installed ? 'play_arrow' : 'download',
           kind: CssButtonKind.filled,
-          onTap: _start,
+          onTap: game.installed ? () => _start(context) : onInstall,
         );
       }
       return ValueListenableBuilder(

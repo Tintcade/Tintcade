@@ -12,7 +12,7 @@ Future<GameProcess> startGame(Game game) async {
   final steamId = game.steamId;
   if (game.store == 'Steam' &&
       steamId != null &&
-      (game.installed ||
+      ((game.installed && game.epic?.installPath == null) ||
           (game.installPath != null && game.installPath!.isNotEmpty))) {
     return launchSteamGame(steamId, gameInfo: steamOverlayGameInfo(game));
   }
@@ -25,9 +25,7 @@ Future<GameProcess> startGame(Game game) async {
     await epic.launch();
     throw PlatformExceptionText('Opened the launcher. Use it to stop this game.');
   }
-  throw PlatformExceptionText(game.store == 'Epic'
-      ? 'Install ${game.name} in your Epic launcher.'
-      : 'Installing this game from Tintcade is not built yet.');
+  throw PlatformExceptionText('Install ${game.name} before playing.');
 }
 
 Future<String> showGameFolder(Game game) async {

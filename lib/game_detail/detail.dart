@@ -23,6 +23,7 @@ class GameDetail extends StatefulWidget {
     required this.game,
     required this.origin,
     required this.onBack,
+    required this.onInstall,
     required this.save,
     required this.useGameBackground,
     this.steamGridDbKey = '',
@@ -34,6 +35,7 @@ class GameDetail extends StatefulWidget {
   final Game game;
   final String origin;
   final VoidCallback onBack;
+  final ValueChanged<Game> onInstall;
   final SaveGame save;
   final bool useGameBackground;
   final String steamGridDbKey;
@@ -427,9 +429,6 @@ class _GameDetailState extends State<GameDetail> {
               ),
             );
           }
-          if (widget.showProton && game.steamId != null) {
-            infoChildren.add(ProtonCard(appid: game.steamId!));
-          }
           final about = game.description.isNotEmpty;
           final achieve = hasAchievements(game);
           if (about || achieve) {
@@ -742,7 +741,7 @@ class _GameDetailState extends State<GameDetail> {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        GameAction(game: game),
+        GameAction(game: game, onInstall: () => widget.onInstall(game)),
         Pressable(
           onTap: _busy ? null : _toggleFavorite,
           enabled: !_busy,
@@ -806,6 +805,8 @@ class _GameDetailState extends State<GameDetail> {
             },
           ),
         moreMenu(),
+        if (widget.showProton && game.steamId != null)
+          ProtonChip(appid: game.steamId!),
       ],
     );
   }

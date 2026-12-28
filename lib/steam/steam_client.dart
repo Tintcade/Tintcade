@@ -101,9 +101,52 @@ bool _signalSteamGame(int appid, bool force) {
   return killed;
 }
 
+class SteamLaunchLog {
+  SteamLaunchLog(this.file) {
+    try {
+      _offset = file.lengthSync();
+    } on FileSystemException {
+    }
+  }
+
+  final File file;
+  int _offset = 0;
+
+  Future<void> check(int appid) async {
+    try {
+      final end = await file.length();
+      if (end < _offset) _offset = 0;
+      if (end == _offset) return;
+      final data = await file.openRead(_offset, end).expand((bytes) => bytes).toList();
+      final last = data.lastIndexOf(10);
+      if (last < 0) return;
+      _offset += last + 1;
+      final text = utf8.decode(data.sublist(0, last + 1), allowMalformed: true);
+      for (final line in const LineSplitter().convert(text)) {
+        if (!line.contains('GameAction [AppID $appid,')) continue;
+        final code = RegExp(r'LaunchApp failed with (\w+)').firstMatch(line)?[1];
+        if (code != null) {
+          throw PlatformExceptionText(
+            'Steam could not start the game ($code). Check the game in Steam.',
+          );
+        }
+      }
+    } on FileSystemException {
+    }
+  }
+}
+
+class SteamRestartRequired extends PlatformExceptionText {
+  SteamRestartRequired(this.closeSteam)
+      : super('Restart Steam to load the newly installed game.');
+
+  final Future<void> Function() closeSteam;
+}
+
 Future<GameProcess> followSteamGame(
   int appid, {
   Duration startTimeout = const Duration(seconds: 90),
+  SteamLaunchLog? log,
 }) async {
   if (!Platform.isLinux) {
     throw PlatformExceptionText(
@@ -112,6 +155,7 @@ Future<GameProcess> followSteamGame(
   }
   final started = DateTime.now();
   while (!_steamGameProcessRunning(appid: appid)) {
+    await log?.check(appid);
     if (DateTime.now().difference(started) >= startTimeout) {
       throw PlatformExceptionText('The game did not start in Steam.');
     }
@@ -335,6 +379,50 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
     return true;
   }
 
+  bool _needsLibraryRefresh(String root, int appid) {
+    final index = File('$root/steamapps/libraryfolders.vdf');
+    try {
+      final folders = parseSteamVdf(index.readAsStringSync())['libraryfolders'];
+      if (folders is! Map) return false;
+      var missing = false;
+      for (final folder in folders.values.whereType<Map>()) {
+        final apps = folder['apps'];
+        final path = folder['path'];
+        if (apps is! Map || path is! String || path.isEmpty) continue;
+        if (apps.containsKey('$appid')) return false;
+        final manifest = File('$path/steamapps/appmanifest_$appid.acf');
+        if (!manifest.existsSync()) continue;
+        final data = parseSteamManifest(manifest.readAsStringSync());
+        if (data['appid'] == '$appid' && data['StateFlags'] == '4') {
+          missing = true;
+        }
+      }
+      return missing;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  Future<void> _closeForRefresh(File script) async {
+    if (!_processRunning()) return;
+    if (_steamGameProcessRunning()) {
+      throw PlatformExceptionText('Close your running Steam game first.');
+    }
+    await Process.start(
+      script.path,
+      ['-shutdown'],
+      workingDirectory: script.parent.path,
+      mode: ProcessStartMode.detached,
+    );
+    final timer = Stopwatch()..start();
+    while (_processRunning()) {
+      if (timer.elapsed >= const Duration(seconds: 30)) {
+        throw PlatformExceptionText('Steam is still open. Exit Steam and try again.');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+  }
+
   /// Hands a steam:// address to Steam, starting it in the background when
   /// needed.
   /// Steam is never closed or restarted from here: it outlives the game and
@@ -345,6 +433,9 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
       throw PlatformExceptionText('Steam is not ready. Try again.');
     }
     final running = _processRunning();
+    if (running && url == steamGameUrl(appid) && _needsLibraryRefresh(root, appid)) {
+      throw SteamRestartRequired(() => _closeForRefresh(script));
+    }
     if (!running) {
       await _restoreSessionSettings();
       // Steam only reads this while starting, and it may stay open for other

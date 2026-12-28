@@ -1,4 +1,5 @@
 export 'pages/add_game.dart';
+export 'pages/downloads.dart';
 export 'pages/home.dart';
 export 'pages/library.dart';
 export 'pages/pages_section.dart';

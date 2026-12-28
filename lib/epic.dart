@@ -11,7 +11,7 @@ part 'epic/accounts.dart';
 part 'epic/achievements.dart';
 
 
-String get _legendaryExecutable => Platform.isLinux
+String get legendaryExecutable => Platform.isLinux
     ? '${File(Platform.resolvedExecutable).parent.path}/libexec/legendary'
     : 'legendary';
 
@@ -79,7 +79,7 @@ class EpicEntry {
   Future<void> launch() async {
     if (launcher == 'legendary') {
       await Process.start(
-        _legendaryExecutable,
+        legendaryExecutable,
         ['launch', app],
         environment: {'LEGENDARY_CONFIG_PATH': legendaryRoot()},
         mode: ProcessStartMode.detached,

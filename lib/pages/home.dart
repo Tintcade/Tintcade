@@ -15,6 +15,7 @@ class HomeView extends StatefulWidget {
     required this.current,
     required this.games,
     required this.onOpen,
+    required this.onInstall,
     required this.onNavigate,
   });
 
@@ -23,6 +24,7 @@ class HomeView extends StatefulWidget {
   final List<Game> games;
   final void Function(int id, String trigger) onOpen;
   final ValueChanged<String> onNavigate;
+  final ValueChanged<Game> onInstall;
 
   @override
   State<HomeView> createState() => _HomeViewState();
@@ -57,7 +59,7 @@ class _HomeViewState extends State<HomeView> {
                 ? ' · Last played ${current.lastPlayed}'
                 : ''),
         actions: [
-          GameAction(game: current),
+          GameAction(game: current, onInstall: () => widget.onInstall(current)),
           CssButton(
             label: 'Details',
             kind: CssButtonKind.outlineLight,

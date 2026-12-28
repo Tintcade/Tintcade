@@ -327,3 +327,49 @@ class ChipButton extends StatelessWidget {
   }
 }
 
+class DownloadButton extends StatelessWidget {
+  const DownloadButton(this.label, this.icon, this.onTap,
+      {super.key, this.title});
+  final String label;
+  final String icon;
+  final VoidCallback? onTap;
+  final String? title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: Pressable(
+        semanticLabel: title == null ? label : '$label $title',
+        focusRadius: L.dockItemRadius,
+        enabled: onTap != null,
+        onTap: onTap,
+        builder: (context, state) => Container(
+          width: 44,
+          height: 44,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: mix(
+              C.onSecondaryContainer,
+              state.pressed
+                  ? .16
+                  : state.hovered
+                  ? .10
+                  : 0,
+              C.downloadButton,
+            ),
+            borderRadius: BorderRadius.circular(L.dockItemRadius),
+          ),
+          child: SymbolIcon(
+            icon,
+            size: 24,
+            color: onTap == null
+                ? fade(C.onSecondaryContainer, .4)
+                : C.onSecondaryContainer,
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -6,8 +6,56 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tintcade/game_action.dart';
 import 'package:tintcade/game_library.dart';
 import 'package:tintcade/game_process.dart';
+import 'package:tintcade/steam.dart';
 
 void main() {
+  testWidgets('Steam restart requires confirmation and retries once', (tester) async {
+    final game = Game(
+      id: -945360,
+      name: 'Test game',
+      store: 'Steam',
+      installed: true,
+      favorite: false,
+      art: GameArt(),
+      description: '',
+      genres: [],
+    );
+    var launches = 0;
+    var restarts = 0;
+    final exit = Completer<void>();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: GameAction(
+        game: game,
+        compact: true,
+        launch: (_) async {
+          launches++;
+          if (restarts == 0) {
+            throw SteamRestartRequired(() async { restarts++; });
+          }
+          return GameProcess(exit.future, (_) async => true);
+        },
+      )),
+    ));
+    final play = find.bySemanticsLabel('Play Test game');
+    await tester.tap(play);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(restarts, 0);
+    expect(isGameActive(game), isFalse);
+    await tester.tap(play);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Restart and play'));
+    await tester.pumpAndSettle();
+    expect(restarts, 1);
+    expect(launches, 3);
+    expect(find.text('Stop'), findsOneWidget);
+    exit.complete();
+    await tester.pumpAndSettle();
+    expect(play, findsOneWidget);
+  });
+
+
   testWidgets('stop, cancel kill, confirm kill, then play again', (
     tester,
   ) async {
