@@ -17,6 +17,7 @@ part 'game_library/local.dart';
 part 'game_library/combine.dart';
 part 'game_library/library.dart';
 part 'game_library/actions.dart';
+part 'game_library/uninstall.dart';
 
 
 const artSlots = [

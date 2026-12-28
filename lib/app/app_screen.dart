@@ -57,7 +57,8 @@ class _AppScreenState extends State<AppScreen> {
   Timer? _fadeTimer;
   Timer? _pageTimer;
 
-  final AudioPlayer _player = AudioPlayer();
+  // Loads a whole media framework, so only once there is music to play.
+  AudioPlayer? _player;
   StreamSubscription<PlayerState>? _playerSub;
   Future<void>? _sourceReady;
   bool _audioOk = true;
@@ -73,7 +74,7 @@ class _AppScreenState extends State<AppScreen> {
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onExitRequested: () async {
+    _lifecycle = AppLifecycleListener(onHide: ArtCache.releaseMemory, onExitRequested: () async {
       await Future.wait([
         _saving,
         integratedSteam.configure(enabled: false, start: false),
@@ -84,32 +85,40 @@ class _AppScreenState extends State<AppScreen> {
     integratedSteam.addListener(_checkSteam);
     steamClient.addListener(_checkSteamClient);
     _pinProgress();
-    _initAudio();
     _loadConfig();
   }
 
-  void _initAudio() {
+  AudioPlayer _audio() {
+    final existing = _player;
+    if (existing != null) return existing;
+    final player = _player = AudioPlayer();
     _sourceReady = () async {
       try {
-        await _player.setReleaseMode(ReleaseMode.loop);
-        await _player.setSource(AssetSource('music/home.mp3'));
+        await player.setReleaseMode(ReleaseMode.loop);
+        await player.setSource(AssetSource('music/home.mp3'));
       } catch (_) {
         _audioOk = false;
       }
     }();
-    _playerSub = _player.onPlayerStateChanged.listen((state) {
+    _playerSub = player.onPlayerStateChanged.listen((state) {
       if (!mounted) return;
       final playing = state == PlayerState.playing;
       if (playing != _playing) setState(() => _playing = playing);
     });
+    return player;
   }
+
+  double get _volume =>
+      ((_config?.volume ?? 100) / 100).clamp(0.0, 1.0).toDouble();
 
   Future<void> _startMusic() async {
     if (!_audioOk) return;
     try {
+      final player = _audio();
       await _sourceReady;
       if (!_audioOk || _userPaused) return;
-      await _player.resume();
+      await player.setVolume(_volume);
+      await player.resume();
     } catch (_) {
       if (mounted) setState(() => _playing = false);
     }
@@ -120,16 +129,15 @@ class _AppScreenState extends State<AppScreen> {
     if (config == null || _musicSyncing) return;
     _musicSyncing = true;
     try {
-      final vol = (config.volume / 100).clamp(0.0, 1.0);
       try {
-        await _player.setVolume(vol);
+        await _player?.setVolume(_volume);
       } catch (_) {
         _audioOk = false;
       }
       if (!config.home.backgroundMusic) {
         _userPaused = false;
         try {
-          await _player.pause();
+          await _player?.pause();
         } catch (_) {}
         return;
       }
@@ -145,7 +153,7 @@ class _AppScreenState extends State<AppScreen> {
   void _toggleMusic() {
     if (_playing) {
       _userPaused = true;
-      _player.pause().catchError((_) {});
+      _player?.pause().catchError((_) {});
     } else {
       _userPaused = false;
       _startMusic();
@@ -597,7 +605,7 @@ class _AppScreenState extends State<AppScreen> {
     _fadeTimer?.cancel();
     _pageTimer?.cancel();
     _playerSub?.cancel();
-    _player.dispose();
+    _player?.dispose();
     super.dispose();
   }
 

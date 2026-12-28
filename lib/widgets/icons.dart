@@ -9,6 +9,7 @@ const _symbolIcons = <String, IconData>{
   'calendar_month': Icons.calendar_month_rounded,
   'check': Icons.check_rounded,
   'close': Icons.close_rounded,
+  'delete': Icons.delete_rounded,
   'download': Icons.download_rounded,
   'emoji_events': Icons.emoji_events_rounded,
   'error': Icons.error_rounded,
@@ -30,6 +31,7 @@ const _symbolIcons = <String, IconData>{
   'storage': Icons.storage_rounded,
   'storefront': Icons.storefront_rounded,
   'upload': Icons.upload_rounded,
+  'verified': Icons.verified_rounded,
   'volume_off': Icons.volume_off_rounded,
   'volume_up': Icons.volume_up_rounded,
 };

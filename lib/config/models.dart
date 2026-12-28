@@ -113,6 +113,7 @@ class LibraryConfig {
     required this.hideUninstalled,
     required this.hideTools,
     this.steamArtForEpic = true,
+    this.protonDb = true,
     this.ignoreTintcadeSystem = false,
     this.steamGridDbKey = '',
   });
@@ -120,6 +121,7 @@ class LibraryConfig {
   final bool hideUninstalled;
   final bool hideTools;
   final bool steamArtForEpic;
+  final bool protonDb;
   final bool ignoreTintcadeSystem;
   final String steamGridDbKey;
 
@@ -127,6 +129,7 @@ class LibraryConfig {
     bool? hideUninstalled,
     bool? hideTools,
     bool? steamArtForEpic,
+    bool? protonDb,
     bool? ignoreTintcadeSystem,
     String? steamGridDbKey,
   }) {
@@ -134,6 +137,7 @@ class LibraryConfig {
       hideUninstalled: hideUninstalled ?? this.hideUninstalled,
       hideTools: hideTools ?? this.hideTools,
       steamArtForEpic: steamArtForEpic ?? this.steamArtForEpic,
+      protonDb: protonDb ?? this.protonDb,
       ignoreTintcadeSystem:
           ignoreTintcadeSystem ?? this.ignoreTintcadeSystem,
       steamGridDbKey: steamGridDbKey ?? this.steamGridDbKey,
@@ -144,6 +148,7 @@ class LibraryConfig {
         'hideUninstalled': hideUninstalled,
         'hideTools': hideTools,
         'steamArtForEpic': steamArtForEpic,
+        'protonDb': protonDb,
         'ignoreTintcadeSystem': ignoreTintcadeSystem,
         'steamGridDbKey': steamGridDbKey,
       };
@@ -154,6 +159,7 @@ class StartupConfig {
     this.integratedSteam = true,
     this.steamSource = 'integrated',
     this.steamPromptDone = false,
+    this.steamWebHelperOff = false,
     required this.openAtLogin,
     required this.minimizeToTray,
     required this.whenGameLaunches,
@@ -162,6 +168,7 @@ class StartupConfig {
   final bool integratedSteam;
   final String steamSource;
   final bool steamPromptDone;
+  final bool steamWebHelperOff;
   final bool openAtLogin;
   final bool minimizeToTray;
   final String whenGameLaunches;
@@ -170,6 +177,7 @@ class StartupConfig {
     bool? integratedSteam,
     String? steamSource,
     bool? steamPromptDone,
+    bool? steamWebHelperOff,
     bool? openAtLogin,
     bool? minimizeToTray,
     String? whenGameLaunches,
@@ -178,6 +186,7 @@ class StartupConfig {
       integratedSteam: integratedSteam ?? this.integratedSteam,
       steamSource: steamSource ?? this.steamSource,
       steamPromptDone: steamPromptDone ?? this.steamPromptDone,
+      steamWebHelperOff: steamWebHelperOff ?? this.steamWebHelperOff,
       openAtLogin: openAtLogin ?? this.openAtLogin,
       minimizeToTray: minimizeToTray ?? this.minimizeToTray,
       whenGameLaunches: whenGameLaunches ?? this.whenGameLaunches,
@@ -188,6 +197,7 @@ class StartupConfig {
         'integratedSteam': integratedSteam,
         'steamSource': steamSource,
         'steamPromptDone': steamPromptDone,
+        'steamWebHelperOff': steamWebHelperOff,
         'openAtLogin': openAtLogin,
         'minimizeToTray': minimizeToTray,
         'whenGameLaunches': whenGameLaunches,

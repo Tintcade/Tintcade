@@ -81,26 +81,45 @@ DecodeSize decodeSize({
 
 class ArtCache {
   static const maxDiskBytes = 128 * 1024 * 1024;
+  /// Enough for hundreds of covers. More are read from disk again.
+  static const maxMemoryBytes = 64 * 1024 * 1024;
   static final Map<String, ArtData> _memory = {};
+  static int _memoryBytes = 0;
   static final Map<String, Future<ArtData?>> _pending = {};
   static final Map<String, Future<ArtBounds?>> _bounds = {};
   static bool _trimming = false;
 
   static ArtData? peek(String? url) {
     if (url == null || url.isEmpty) return null;
-    if (url.startsWith('data:')) {
-      return _memory[url];
+    // Moves it to the end, the least recently used is dropped first.
+    final data = _memory.remove(url);
+    if (data != null) _memory[url] = data;
+    return data;
+  }
+
+  static void _remember(String url, ArtData data) {
+    _memoryBytes -= _memory.remove(url)?.bytes.length ?? 0;
+    _memory[url] = data;
+    _memoryBytes += data.bytes.length;
+    while (_memoryBytes > maxMemoryBytes && _memory.length > 1) {
+      _memoryBytes -= _memory.remove(_memory.keys.first)!.bytes.length;
     }
-    return _memory[url];
+  }
+
+  /// Pictures on screen keep their own data, so nothing changes visibly.
+  static void releaseMemory() {
+    _memory.clear();
+    _memoryBytes = 0;
+    PaintingBinding.instance.imageCache.clear();
   }
 
   static Future<ArtData?> load(String url) {
-    final cached = _memory[url];
+    final cached = peek(url);
     if (cached != null) return Future.value(cached);
     return _pending.putIfAbsent(url, () async {
       try {
         final data = await _fetch(url);
-        if (data != null) _memory[url] = data;
+        if (data != null) _remember(url, data);
         return data;
       } catch (_) {
         return null;

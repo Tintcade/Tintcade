@@ -31,6 +31,7 @@ class LibraryView extends StatefulWidget {
     required this.setFilter,
     required this.onOpen,
     required this.scrollController,
+    this.showProton = false,
   });
 
   final List<Game> games;
@@ -39,6 +40,7 @@ class LibraryView extends StatefulWidget {
   final ValueChanged<String> setFilter;
   final void Function(int id, String trigger) onOpen;
   final ScrollController scrollController;
+  final bool showProton;
 
   @override
   State<LibraryView> createState() => _LibraryViewState();
@@ -215,6 +217,7 @@ class _LibraryViewState extends State<LibraryView> {
                         child: _LibraryItem(
                           game: game,
                           labelSize: labelSize,
+                          showProton: widget.showProton,
                           onTap: () =>
                               widget.onOpen(game.id, 'library-${game.id}'),
                         ),
@@ -235,11 +238,13 @@ class _LibraryItem extends StatelessWidget {
   const _LibraryItem({
     required this.game,
     required this.labelSize,
+    required this.showProton,
     required this.onTap,
   });
 
   final Game game;
   final double labelSize;
+  final bool showProton;
   final VoidCallback onTap;
 
   @override
@@ -266,6 +271,12 @@ class _LibraryItem extends StatelessWidget {
                       for (final store in game.stores) StoreIcon(store, size: 20),
                     ]),
                   )),
+                if (showProton && game.steamId != null)
+                  Positioned(
+                    left: 6,
+                    bottom: 6,
+                    child: ProtonBadge(appid: game.steamId!),
+                  ),
               ]),
             ),
             const SizedBox(height: 8),

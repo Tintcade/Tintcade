@@ -485,7 +485,7 @@ Future<SteamGameLaunchSettings> readSteamGameLaunchSettings(
 }
 
 Future<void> setSteamOverlayEnabled(
-  int appid,
+  Iterable<int> appids,
   bool enabled, {
   String? root,
 }) async {
@@ -493,15 +493,13 @@ Future<void> setSteamOverlayEnabled(
   final local = findSteamLocalConfig(base);
   if (local == null) return;
   final text = await local.readAsString();
-  final path = [
-    'UserLocalConfigStore',
-    'apps',
-    '$appid',
-    'OverlayAppEnable',
-  ];
   final wanted = enabled ? '1' : '0';
-  if (readVdfValueText(text, path) == wanted) return;
-  final next = setVdfValueText(text, path, wanted);
+  var next = text;
+  for (final appid in appids) {
+    final path = ['UserLocalConfigStore', 'apps', '$appid', 'OverlayAppEnable'];
+    if (readVdfValueText(next, path) == wanted) continue;
+    next = setVdfValueText(next, path, wanted);
+  }
   if (next != text) await _writeSteamText(local, next);
 }
 
@@ -521,49 +519,6 @@ List<String> _steamToastPath(String key) => [
       'UserRoamingConfigStore',
       key,
     ];
-
-List<File> _steamSharedConfigFiles(String root) {
-  final out = <File>[];
-  final userdata = Directory('$root/userdata');
-  if (!userdata.existsSync()) return out;
-  try {
-    for (final entry in userdata.listSync(followLinks: false)) {
-      if (entry is! Directory) continue;
-      if (int.tryParse(_baseName(entry.path)) == null) continue;
-      final file = File('${entry.path}/7/remote/sharedconfig.vdf');
-      if (file.existsSync()) out.add(file);
-    }
-  } catch (_) {}
-  return out;
-}
-
-Future<void> disableSteamToastsTemporarily(String root, File backupFile) async {
-  final files = _steamSharedConfigFiles(root);
-  if (files.isEmpty) return;
-  final backup = <String, Map<String, String?>>{};
-  for (final file in files) {
-    try {
-      final text = await file.readAsString();
-      backup[file.path] = {
-        for (final key in _steamToastValues.keys)
-          key: readVdfValueText(text, _steamToastPath(key)),
-      };
-      var next = text;
-      for (final entry in _steamToastValues.entries) {
-        next = setVdfValueText(next, _steamToastPath(entry.key), entry.value);
-      }
-      if (next != text) await _writeSteamText(file, next);
-    } catch (_) {}
-  }
-  if (backup.isEmpty) return;
-  try {
-    await backupFile.parent.create(recursive: true);
-    await _writeSteamText(
-      backupFile,
-      const JsonEncoder.withIndent('  ').convert({'toasts': backup}),
-    );
-  } catch (_) {}
-}
 
 Future<void> restoreSteamToastsTemporarily(File backupFile) async {
   if (!await backupFile.exists()) return;
@@ -601,12 +556,6 @@ Future<void> restoreSteamToastsTemporarily(File backupFile) async {
   } catch (_) {}
 }
 
-const _steamWebHelperValues = {
-  'LibraryLowPerfMode': '1',
-  'LibraryLowBandwidthMode': '1',
-  'LibraryDisableCommunityContent': '1',
-};
-
 Map<String, List<String>> _steamWebHelperPaths() => {
   'LibraryLowPerfMode': ['UserLocalConfigStore', 'LibraryLowPerfMode'],
   'LibraryLowBandwidthMode': ['UserLocalConfigStore', 'LibraryLowBandwidthMode'],
@@ -615,36 +564,6 @@ Map<String, List<String>> _steamWebHelperPaths() => {
     'LibraryDisableCommunityContent',
   ],
 };
-
-Future<void> disableSteamWebHelperSettingsTemporarily(
-  String root,
-  File backupFile,
-) async {
-  final file = findSteamLocalConfig(root);
-  if (file == null) return;
-  try {
-    final text = await file.readAsString();
-    final paths = _steamWebHelperPaths();
-    final backup = <String, String?>{};
-    for (final entry in paths.entries) {
-      backup[entry.key] = readVdfValueText(text, entry.value);
-    }
-    await backupFile.parent.create(recursive: true);
-    await _writeSteamText(
-      backupFile,
-      jsonEncode({'file': file.path, 'values': backup}),
-    );
-    var next = text;
-    for (final entry in paths.entries) {
-      next = setVdfValueText(
-        next,
-        entry.value,
-        _steamWebHelperValues[entry.key] ?? '1',
-      );
-    }
-    if (next != text) await _writeSteamText(file, next);
-  } catch (_) {}
-}
 
 Future<void> restoreSteamWebHelperSettingsTemporarily(File backupFile) async {
   if (!await backupFile.exists()) return;

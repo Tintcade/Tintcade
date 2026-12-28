@@ -189,98 +189,96 @@ Future<List<InstalledSteamGame>> importInstalledSteamGames({
   return games;
 }
 
-List<String> steamLaunchArgs(int appid) => ['-applaunch', '$appid'];
+String steamGameUrl(int appid) => 'steam://rungameid/$appid';
 
-Future<GameProcess> launchSteamGame(int appid) async {
+Future<GameProcess> launchSteamGame(
+  int appid, {
+  SteamOverlayGameInfo? gameInfo,
+}) async {
   if (!Platform.isLinux) {
     throw PlatformExceptionText(
       'Steam game launching is not available on this platform yet.',
     );
   }
   final config = await loadConfig();
+  // Steam may need its own windows to start a game.
+  await setSteamWebHelperRunning(true);
   if (!await steamClient.launchGame(
     appid,
     source: config.startup.steamSource,
   )) {
     throw PlatformExceptionText('Steam is not ready. Try again.');
   }
-  final game = await followSteamGame(appid);
   final root = config.startup.steamSource == steamSourceExisting
       ? findExistingSteamRoot()
       : steamClient.home.path;
-  if (root != null) unawaited(_attachSteamOverlay(appid, game, root));
+  final gameFuture = followSteamGame(appid);
+  // It may fail while the overlay is still starting; it is awaited below.
+  gameFuture.ignore();
+  SteamOverlaySession? overlay;
+  if (root != null) {
+    try {
+      overlay = await SteamOverlaySession.start(
+        appid: appid,
+        root: root,
+        gameInfo: gameInfo,
+        webHelperOff: config.startup.steamWebHelperOff,
+      );
+    } catch (error) {
+      logOverlay('could not attach overlay: $error');
+    }
+  }
+  GameProcess game;
+  try {
+    game = await gameFuture;
+  } catch (error) {
+    await overlay?.close();
+    rethrow;
+  }
+  if (overlay != null) unawaited(overlay.run(game.exited));
   return game;
 }
 
-Future<void> _attachSteamOverlay(
+/// Lets Steam uninstall the game, which includes asking for confirmation, and
+/// waits for it. Returns false when that has not happened after [timeout].
+Future<bool> uninstallSteamGame(
   int appid,
-  GameProcess game,
-  String root,
-) async {
-  final display = Platform.environment['DISPLAY'];
-  if (display == null || display.isEmpty) return;
-  final bundle = File(Platform.resolvedExecutable).parent.path;
+  String installPath, {
+  Future<bool> Function(int appid)? open,
+  Future<void> Function() rescan = importInstalledSteamGames,
+  Duration timeout = const Duration(minutes: 10),
+}) async {
+  if (_steamGameProcessRunning()) {
+    throw PlatformExceptionText('Close your game before uninstalling one.');
+  }
+  // <library>/steamapps/common/<game>
+  final steamapps = Directory(installPath).parent.parent;
+  final manifest = File('${steamapps.path}/appmanifest_$appid.acf');
+  if (!await manifest.exists()) {
+    throw PlatformExceptionText('Steam has no record of this game.');
+  }
+  final removed = Completer<bool>();
+  final watch = steamapps.watch(events: FileSystemEvent.delete).listen((event) {
+    if (event.path.endsWith('/appmanifest_$appid.acf') && !removed.isCompleted) {
+      removed.complete(true);
+    }
+  });
+  final config = await loadConfig();
+  final source = config.startup.steamSource;
   try {
-    var shortcut = '<Shift>Tab';
-    final config = findSteamLocalConfig(root);
-    if (config != null) {
-      final shared = File(
-        '${config.parent.parent.path}/7/remote/sharedconfig.vdf',
-      );
-      final shortcutPattern = RegExp(
-        r'"InGameOverlayShortcutKey"\s*"([^"]+)"',
-        caseSensitive: false,
-      );
-      final match = shortcutPattern.firstMatch(await config.readAsString()) ??
-          (await shared.exists()
-              ? shortcutPattern.firstMatch(await shared.readAsString())
-              : null);
-      if (match != null) {
-        final keys = match[1]!
-            .toLowerCase()
-            .split('+')
-            .map((s) => s.trim())
-            .toList();
-        final key = keys.removeLast();
-        if (key.isEmpty) return;
-        const modifiers = {
-          'ctrl': 'Control',
-          'control': 'Control',
-          'shift': 'Shift',
-          'alt': 'Alt',
-        };
-        if (keys.any((part) => !modifiers.containsKey(part))) return;
-        shortcut =
-            keys.map((part) => '<${modifiers[part]}>').join() +
-            (key.length == 1 ? key : key[0].toUpperCase() + key.substring(1));
-      }
+    // The confirmation is one of Steam's own windows.
+    await setSteamWebHelperRunning(true);
+    final opened = open != null
+        ? await open(appid)
+        : await steamClient.openUninstall(appid, source: source);
+    if (!opened) throw PlatformExceptionText('Steam is not ready. Try again.');
+    final done = await removed.future.timeout(timeout, onTimeout: () => false);
+    if (done) await rescan();
+    return done;
+  } finally {
+    await watch.cancel();
+    if (config.startup.steamWebHelperOff) {
+      unawaited(setSteamWebHelperRunning(false));
     }
-    final overlay = await Process.start(
-      '$bundle/libexec/tintcade-game-overlay',
-      [
-        '$appid',
-        '$bundle/data/flutter_assets/assets/logo.svg',
-        shortcut,
-        if (appid == 730 && steamClient._ownedRoot == root)
-          '$root/config/htmlcache/Default/History',
-      ],
-      environment: {'GDK_BACKEND': 'x11'},
-    );
-    unawaited(overlay.stdout.drain<void>());
-    unawaited(overlay.stderr.drain<void>());
-    final requests = steamClient.overlayRequests.listen((_) {
-      overlay.stdin.add(const [1]);
-    });
-    try {
-      await Future.any<void>([
-        game.exited,
-        overlay.exitCode.then<void>((_) {}),
-        overlay.stdin.done,
-      ]);
-    } finally {
-      await requests.cancel();
-      await overlay.stdin.close();
-    }
-  } on IOException {
   }
 }

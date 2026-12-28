@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'achievements.dart';
 import 'paths.dart';
-import 'platform.dart' show PlatformExceptionText, epicLoginResult;
+import 'platform.dart' show PlatformExceptionText;
 
 part 'epic/library.dart';
 part 'epic/accounts.dart';
@@ -64,6 +64,16 @@ class EpicEntry {
       hash = (hash * 33 + byte) & 0x000fffffffffffff;
     }
     return 0x100000000 + hash;
+  }
+
+  Future<void> uninstall() async {
+    final result = await _runLegendary(
+      ['-y', 'uninstall', app],
+      timeout: const Duration(minutes: 15),
+    );
+    if (result.code != 0) {
+      throw PlatformExceptionText('Legendary could not uninstall $title.');
+    }
   }
 
   Future<void> launch() async {

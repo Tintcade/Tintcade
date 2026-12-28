@@ -86,6 +86,7 @@ Config normalizeConfig(dynamic raw) {
       hideTools: _bool(library['hideTools'], d.library.hideTools),
       steamArtForEpic:
           _bool(library['steamArtForEpic'], d.library.steamArtForEpic),
+      protonDb: _bool(library['protonDb'], d.library.protonDb),
       ignoreTintcadeSystem: _bool(
         library['ignoreTintcadeSystem'],
         d.library.ignoreTintcadeSystem,
@@ -139,6 +140,10 @@ Config normalizeConfig(dynamic raw) {
       steamPromptDone: _bool(
         startup['steamPromptDone'],
         d.startup.steamPromptDone,
+      ),
+      steamWebHelperOff: _bool(
+        startup['steamWebHelperOff'],
+        d.startup.steamWebHelperOff,
       ),
       openAtLogin: _bool(startup['openAtLogin'], d.startup.openAtLogin),
       minimizeToTray: _bool(startup['minimizeToTray'], d.startup.minimizeToTray),

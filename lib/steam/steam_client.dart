@@ -3,12 +3,6 @@ part of '../steam.dart';
 const steamSourceIntegrated = 'integrated';
 const steamSourceExisting = 'existing';
 
-final _overlayRequest = RegExp(
-  r':trace:steamclient:winISteamFriends_SteamFriends[0-9]+_'
-  r'ActivateGameOverlay(?:ToUser|ToWebPage|ToStore|InviteDialog|'
-  r'InviteDialogConnectString|RemotePlayTogetherInviteDialog)?(?:\s|$)',
-);
-
 const steamSilentFlags = [
   '-silent',
   '-nofriendsui',
@@ -137,20 +131,6 @@ Future<GameProcess> followSteamGame(
   });
 }
 
-String? _findExecutableOnPath(String name) {
-  final path = Platform.environment['PATH'];
-  if (path == null) return null;
-  for (final dir in path.split(':')) {
-    if (dir.isEmpty) continue;
-    final file = File('$dir/$name');
-    if (!file.existsSync()) continue;
-    try {
-      if (file.statSync().mode & 0x49 != 0) return file.path;
-    } catch (_) {}
-  }
-  return null;
-}
-
 class SteamClientStatus {
   const SteamClientStatus({this.message, this.progress, this.error});
 
@@ -183,12 +163,7 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
       bool Function() cancelled,
     )? installer,
     bool Function()? processRunning,
-    bool Function({int? appid})? gameProcessRunning,
     Directory? stateDir,
-    this.launchGrace = const Duration(milliseconds: 1200),
-    this.watchGames = true,
-    this.gameStartTimeout = const Duration(minutes: 5),
-    this.gameExitDelay = const Duration(seconds: 3),
   })  : home = home ??
             Directory('${tintcadeAppsDir().absolute.path}/Steam'),
         _existingRoot = existingRoot ?? (() => findExistingSteamRoot()),
@@ -200,7 +175,6 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
                   cancelled: cancelled,
                 )),
         _processRunning = processRunning ?? _steamProcessRunning,
-        _gameProcessRunning = gameProcessRunning ?? _steamGameProcessRunning,
         stateDir = stateDir ?? configDir(),
         super(const SteamClientStatus());
 
@@ -214,11 +188,6 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
     bool Function() cancelled,
   ) _installer;
   final bool Function() _processRunning;
-  final bool Function({int? appid}) _gameProcessRunning;
-  final Duration launchGrace;
-  final bool watchGames;
-  final Duration gameStartTimeout;
-  final Duration gameExitDelay;
 
   bool _enabled = false;
   String _source = 'integrated';
@@ -226,44 +195,26 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
   HttpClient? _download;
   Future<void>? _installing;
   Future<void> _pending = Future.value();
-  String? _ownedRoot;
-  int _launchToken = 0;
-  final _overlayRequests = StreamController<void>.broadcast();
-
-  Stream<void> get overlayRequests => _overlayRequests.stream;
-
-  @override
-  void dispose() {
-    unawaited(_overlayRequests.close());
-    super.dispose();
-  }
-
   File get _toastBackupFile =>
       File('${stateDir.path}/steam-session-toasts.json');
   File get _webBackupFile =>
       File('${stateDir.path}/steam-session-web.json');
 
-  Future<void> _restoreToastSettings() async {
+  /// Puts back settings that earlier versions changed for a single session.
+  /// Steam writes its own copy when it exits, so it must not be running.
+  Future<void> _restoreSessionSettings() async {
+    if (_processRunning()) return;
     try {
       await restoreSteamToastsTemporarily(_toastBackupFile);
     } catch (_) {}
-  }
-
-  Future<void> _restoreWebHelperSettings() async {
     try {
       await restoreSteamWebHelperSettingsTemporarily(_webBackupFile);
     } catch (_) {}
   }
 
-  Future<void> _restoreSessionSettings() async {
-    await _restoreToastSettings();
-    await _restoreWebHelperSettings();
-  }
-
   Future<void> configure({required bool enabled, required String source}) {
     enabled = enabled && Platform.isLinux;
     if (_enabled == enabled && _source == source) return _pending;
-    final sourceChanged = _source != source;
     _enabled = enabled;
     _source = source;
     _load += 1;
@@ -273,7 +224,7 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
       _installing = null;
     }
     _pending = _pending.then((_) async {
-      if (!enabled || sourceChanged) await _shutdownOwned();
+      await _restoreSessionSettings();
       try {
         await _sync();
       } catch (error) {
@@ -294,98 +245,6 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
       }
     });
     return _pending;
-  }
-
-  Future<void> _runShutdown(String root) async {
-    final script = File('$root/steam.sh');
-    if (!await script.exists()) return;
-    try {
-      final process = await Process.start(
-        script.path,
-        ['-shutdown'],
-        workingDirectory: root,
-      );
-      unawaited(process.stdout.drain<void>().catchError((_) {}));
-      unawaited(process.stderr.drain<void>().catchError((_) {}));
-      await process.exitCode.timeout(
-        const Duration(seconds: 4),
-        onTimeout: () {
-          process.kill();
-          return -1;
-        },
-      );
-    } catch (_) {}
-  }
-
-  Future<void> _waitStopped(Duration timeout) async {
-    final deadline = DateTime.now().add(timeout);
-    while (_processRunning() && DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-    }
-  }
-
-  Future<void> _shutdownOwned() async {
-    final root = _ownedRoot;
-    _launchToken += 1;
-    if (root == null) {
-      await _restoreSessionSettings();
-      return;
-    }
-    _ownedRoot = null;
-    if (!_processRunning()) {
-      await _restoreSessionSettings();
-      return;
-    }
-    await _runShutdown(root);
-    await _waitStopped(const Duration(seconds: 4));
-    await _restoreSessionSettings();
-  }
-
-  Future<void> _stopUnmanagedSteam(String root) async {
-    if (_ownedRoot != null) return;
-    if (!_processRunning()) return;
-    if (_gameProcessRunning()) return;
-    await _runShutdown(root);
-    await _waitStopped(const Duration(seconds: 8));
-  }
-
-  void _watchGame(String root, int appid) {
-    if (!watchGames) return;
-    final token = ++_launchToken;
-    unawaited(_monitorGame(root, appid, token));
-  }
-
-  Future<void> _monitorGame(String root, int appid, int token) async {
-    final started = DateTime.now();
-    var appeared = false;
-    while (_ownedRoot == root && _launchToken == token) {
-      if (_gameProcessRunning(appid: appid)) {
-        appeared = true;
-        break;
-      }
-      if (DateTime.now().difference(started) >= gameStartTimeout) break;
-      await Future<void>.delayed(const Duration(seconds: 1));
-    }
-    if (_ownedRoot != root || _launchToken != token) return;
-    if (!appeared) {
-      await Future<void>.delayed(gameExitDelay);
-      if (_ownedRoot == root &&
-          _launchToken == token &&
-          !_gameProcessRunning()) {
-        await _shutdownOwned();
-      }
-      return;
-    }
-    while (_ownedRoot == root && _launchToken == token) {
-      if (!_gameProcessRunning()) {
-        await Future<void>.delayed(gameExitDelay);
-        if (!_gameProcessRunning()) break;
-      }
-      await Future<void>.delayed(const Duration(seconds: 2));
-    }
-    if (_ownedRoot == root && _launchToken == token) {
-      await _shutdownOwned();
-    }
   }
 
   Future<void> _sync() async {
@@ -453,7 +312,14 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
     }
   }
 
-  Future<bool> launchGame(int appid, {String? source}) async {
+  Future<bool> launchGame(int appid, {String? source}) =>
+      _openIn(source, steamGameUrl(appid), appid);
+
+  /// Opens Steam's own dialog for removing a game.
+  Future<bool> openUninstall(int appid, {String? source}) =>
+      _openIn(source, 'steam://uninstall/$appid', appid);
+
+  Future<bool> _openIn(String? source, String url, int appid) async {
     if (!Platform.isLinux) return false;
     final selected = source ?? _source;
     if (selected == 'existing') {
@@ -461,115 +327,48 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
       if (root == null) {
         throw PlatformExceptionText('Installed Steam was not found.');
       }
-      await _launch(root, appid);
+      await _open(root, url, appid);
       return true;
     }
     await ensureInstalled();
-    await _launch(home.path, appid);
+    await _open(home.path, url, appid);
     return true;
   }
 
-  Future<void> _launch(String root, int appid) async {
+  /// Hands a steam:// address to Steam, starting it in the background when
+  /// needed.
+  /// Steam is never closed or restarted from here: it outlives the game and
+  /// Tintcade.
+  Future<void> _open(String root, String url, int appid) async {
     final script = File('$root/steam.sh');
     if (!await script.exists()) {
       throw PlatformExceptionText('Steam is not ready. Try again.');
     }
-    await _stopUnmanagedSteam(root);
-    final wasRunning = _processRunning() || _ownedRoot != null;
-    if (!wasRunning) {
+    final running = _processRunning();
+    if (!running) {
       await _restoreSessionSettings();
+      // Steam only reads this while starting, and it may stay open for other
+      // games later.
+      final games = scanInstalledSteamGames(
+        libraryRoots: steamLibraryRoots(installRoots: [root]),
+      );
       try {
-        await setSteamOverlayEnabled(appid, false, root: root);
-      } catch (_) {}
-      try {
-        await disableSteamToastsTemporarily(root, _toastBackupFile);
-      } catch (_) {}
-      try {
-        await disableSteamWebHelperSettingsTemporarily(root, _webBackupFile);
+        await setSteamOverlayEnabled(
+          {appid, for (final game in games) game.appid},
+          false,
+          root: root,
+        );
       } catch (_) {}
     }
-    final args = [
-      if (!wasRunning) ...steamSilentFlags,
-      ...steamLaunchArgs(appid),
-    ];
-    var privateRunner =
-        !wasRunning ? _findExecutableOnPath('dbus-run-session') : null;
-    if (privateRunner == null && !wasRunning) {
-      for (final path in [
-        '/usr/bin/dbus-run-session',
-        '/bin/dbus-run-session',
-      ]) {
-        if (File(path).existsSync()) {
-          privateRunner = path;
-          break;
-        }
-      }
-    }
-    final executable = privateRunner ?? script.path;
-    final launchArgs =
-        privateRunner == null ? args : ['--', script.path, ...args];
-    final protonLog = Platform.environment['PROTON_LOG'] ?? '';
-    final traceOverlay = !wasRunning &&
-        (Platform.environment['DISPLAY'] ?? '').isNotEmpty &&
-        (protonLog.isEmpty || protonLog == '0');
-    final wineDebug = Platform.environment['WINEDEBUG'] ?? '-all';
-    final process = await Process.start(
-      executable,
-      launchArgs,
+    await Process.start(
+      script.path,
+      [if (!running) ...steamSilentFlags, url],
       workingDirectory: root,
       environment: {
         'MILLENNIUM_RUNTIME_PATH_X64': '/nonexistent/tintcade-millennium',
-        if (traceOverlay) ...{
-          'STEAM_RUNTIME_LOGGER': '0',
-          'WINEDEBUG': '$wineDebug,trace+steamclient',
-        },
       },
+      mode: ProcessStartMode.detached,
     );
-    final errors = <String>[];
-    Future<void> readOutput(Stream<List<int>> output, {bool stderr = false}) {
-      return output
-          .transform(const Utf8Decoder(allowMalformed: true))
-          .transform(const LineSplitter())
-          .listen((line) {
-            if (traceOverlay && line.contains(':trace:steamclient:')) {
-              if (!_overlayRequests.isClosed && _overlayRequest.hasMatch(line)) {
-                _overlayRequests.add(null);
-              }
-            } else if (stderr) {
-              errors.add(line);
-              if (errors.length > 40) errors.removeAt(0);
-            }
-          })
-          .asFuture<void>()
-          .catchError((_) {});
-    }
-
-    final outDone = readOutput(process.stdout);
-    final errDone = readOutput(process.stderr, stderr: true);
-    var exited = false;
-    int? code;
-    final waitExit = process.exitCode.then((value) {
-      exited = true;
-      code = value;
-    });
-    await Future.any([waitExit, Future<void>.delayed(launchGrace)]);
-    if (exited && code != 0) {
-      await Future.wait([outDone, errDone]);
-      final text = errors.join('\n').trim();
-      throw PlatformExceptionText(
-        text.isNotEmpty ? text : 'Could not launch the game with Steam.',
-      );
-    }
-    if (!wasRunning) {
-      _ownedRoot = root;
-      final ownedRoot = root;
-      unawaited(waitExit.then((_) {
-        if (_ownedRoot == ownedRoot) _ownedRoot = null;
-      }));
-      _watchGame(root, appid);
-    }
-    unawaited(outDone);
-    unawaited(errDone);
   }
 }
 

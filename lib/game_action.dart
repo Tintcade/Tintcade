@@ -31,6 +31,11 @@ class _Session {
 
 final _sessions = ValueNotifier(<int, _Session>{});
 
+int _sessionKey(Game game) =>
+    game.epic?.installPath != null ? game.epic!.id : game.id;
+
+bool isGameActive(Game game) => _sessions.value.containsKey(_sessionKey(game));
+
 class GameAction extends StatelessWidget {
   const GameAction({
     super.key,
@@ -39,7 +44,7 @@ class GameAction extends StatelessWidget {
   });
   final Game game;
   final Future<GameProcess> Function(Game) launch;
-  int get _key => game.epic?.installPath != null ? game.epic!.id : game.id;
+  int get _key => _sessionKey(game);
 
   Future<void> _start() async {
     if (_sessions.value.containsKey(_key)) return;

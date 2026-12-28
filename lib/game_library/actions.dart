@@ -14,7 +14,7 @@ Future<GameProcess> startGame(Game game) async {
       steamId != null &&
       (game.installed ||
           (game.installPath != null && game.installPath!.isNotEmpty))) {
-    return launchSteamGame(steamId);
+    return launchSteamGame(steamId, gameInfo: steamOverlayGameInfo(game));
   }
   final epic = game.epic;
   if (epic != null && epic.installPath != null) {
@@ -78,3 +78,39 @@ Future<String?> pickImagePath() => pickFile(
       title: 'Choose image',
       extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'],
     );
+
+SteamOverlayGameInfo steamOverlayGameInfo(Game game) {
+  final set = game.achievementSets['Steam'];
+  final items = set?.items ?? const <GameAchievement>[];
+  var unlocked = set?.unlockedCount;
+  var total = set?.totalCount ?? game.achievementTotal ?? 0;
+  if (unlocked == null &&
+      game.achievements != null &&
+      game.achievements!.length >= 2) {
+    unlocked = game.achievements![0];
+    total = game.achievements![1];
+  }
+  if (unlocked == null && items.isNotEmpty) {
+    unlocked = items.where((item) => item.unlocked).length;
+  }
+  if (items.isEmpty && total > 0 && unlocked != null) {
+    // The overlay shows a progress summary even before individual items load.
+    unlocked = unlocked.clamp(0, total);
+  }
+  return SteamOverlayGameInfo(
+    appid: game.steamId ?? (game.id < 0 ? -game.id : 0),
+    name: game.name,
+    playtime: game.playtime ?? '',
+    achievementsUnlocked: unlocked ?? (total > 0 ? 0 : -1),
+    achievementsTotal: total,
+    achievements: [
+      for (final item in items)
+        SteamOverlayAchievement(
+          title: item.title,
+          description: item.description,
+          unlocked: item.unlocked,
+          icon: item.icon ?? '',
+        ),
+    ],
+  );
+}

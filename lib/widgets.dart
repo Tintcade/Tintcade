@@ -4,6 +4,7 @@ export 'widgets/cover.dart';
 export 'widgets/icons.dart';
 export 'widgets/links.dart';
 export 'widgets/pressable.dart';
+export 'widgets/proton.dart';
 export 'widgets/rows.dart';
 export 'widgets/search_field.dart';
 export 'widgets/switch.dart';

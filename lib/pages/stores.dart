@@ -285,26 +285,6 @@ class _StoresViewState extends State<StoresView> {
 
   Future<void> _logInEpic() async {
     if (_busy != null) return;
-    setState(() {
-      _busy = 'Epic-login';
-      _epicStatus = '';
-    });
-    try {
-      final account = await epicLogin();
-      await _afterEpicLogin(account);
-    } catch (error) {
-      notifications.notify(
-        title: 'Epic sign in failed',
-        body: errorText(error),
-        icon: 'error',
-      );
-    } finally {
-      if (mounted) setState(() => _busy = null);
-    }
-  }
-
-  Future<void> _logInEpicWithCode() async {
-    if (_busy != null) return;
     await openEpicLoginPage();
     if (!mounted) return;
     final account = await showDialog<EpicAccount>(
@@ -433,14 +413,11 @@ class _StoresViewState extends State<StoresView> {
     ));
     {
       final epic = _epic;
-      final epicBusy = _busy == 'Epic-login' ||
-          _busy == 'Epic-logout' ||
+      final epicBusy = _busy == 'Epic-logout' ||
           _busy == 'Epic-refresh' ||
           _busy == 'Epic-sync' ||
           _busy == 'Epic-switch';
-      final status = _busy == 'Epic-login'
-          ? 'Waiting for the Epic login window…'
-          : _busy == 'Epic-logout'
+      final status = _busy == 'Epic-logout'
               ? 'Logging out…'
               : _busy == 'Epic-refresh'
                   ? 'Refreshing…'
@@ -474,9 +451,7 @@ class _StoresViewState extends State<StoresView> {
         ],
         if (epicBusy)
           CssButton(
-            label: _busy == 'Epic-login'
-                ? 'Opening Epic…'
-                : _busy == 'Epic-logout'
+            label: _busy == 'Epic-logout'
                     ? 'Logging out…'
                     : _busy == 'Epic-refresh'
                         ? 'Refreshing…'
@@ -498,13 +473,6 @@ class _StoresViewState extends State<StoresView> {
               ),
               const SizedBox(width: 4),
             ],
-            CssButton(
-              label: 'Use a code',
-              kind: CssButtonKind.text,
-              enabled: _busy == null,
-              onTap: _logInEpicWithCode,
-            ),
-            const SizedBox(width: 4),
           ],
           CssButton(
             label: epic != null ? 'Log out' : 'Log in',

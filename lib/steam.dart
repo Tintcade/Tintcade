@@ -9,7 +9,7 @@ import 'achievements.dart';
 import 'config.dart';
 import 'game_process.dart';
 import 'paths.dart';
-import 'platform.dart' show PlatformExceptionText, errorText;
+import 'platform.dart' show PlatformExceptionText, errorText, openExternalUrl;
 import 'steam/installer.dart';
 
 part 'steam/text.dart';
@@ -28,6 +28,7 @@ part 'steam/details.dart';
 part 'steam/achievements.dart';
 part 'steam/cache.dart';
 part 'steam/accounts.dart';
+part 'steam/overlay.dart';
 
 const steamAchievementIcons =
     'https://shared.akamai.steamstatic.com/community_assets/images/apps';
