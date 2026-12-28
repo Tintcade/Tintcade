@@ -119,7 +119,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 </details>
 
 <details>
-<summary><b>4. Store Supportr</b></summary>
+<summary><b>4. Store Support</b></summary>
  
 - [ ] Steam/Epic game discover page
 - [ ] See your currency
