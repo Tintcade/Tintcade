@@ -1,68 +1,5 @@
 part of '../steam.dart';
 
-/// A request made by a game through the Steamworks overlay API.
-enum SteamOverlayRequestKind {
-  overlay,
-  user,
-  webPage,
-  store,
-  invite,
-  remotePlay,
-}
-
-class SteamOverlayRequest {
-  const SteamOverlayRequest({required this.kind, this.dialog, this.target});
-
-  final SteamOverlayRequestKind kind;
-  final String? dialog;
-  final String? target;
-
-  bool get isProfileLike =>
-      kind == SteamOverlayRequestKind.user ||
-      kind == SteamOverlayRequestKind.overlay ||
-      (target != null && target!.isNotEmpty);
-
-  Map<String, dynamic> toJson() => {
-    'kind': kind.name,
-    if (dialog != null) 'dialog': dialog,
-    if (target != null) 'target': target,
-  };
-}
-
-final _overlayTracePattern = RegExp(
-  r':trace:steamclient:winISteamFriends_SteamFriends[0-9]+_'
-  r'ActivateGameOverlay(ToUser|ToWebPage|ToStore|InviteDialog|'
-  r'InviteDialogConnectString|RemotePlayTogetherInviteDialog)?(?:\s|$)',
-);
-
-/// Parses one line of Steam's steamclient trace output.
-///
-/// Proton's trace output only names the Steamworks call. The dialog name and
-/// Steam ID are recovered from Steam's webhelper history after the call.
-SteamOverlayRequest? parseSteamOverlayRequest(String line) {
-  if (!line.contains(':trace:steamclient:')) return null;
-  final match = _overlayTracePattern.firstMatch(line);
-  if (match == null) return null;
-  switch (match.group(1)) {
-    case 'ToUser':
-      return const SteamOverlayRequest(kind: SteamOverlayRequestKind.user);
-    case 'ToWebPage':
-      return const SteamOverlayRequest(kind: SteamOverlayRequestKind.webPage);
-    case 'ToStore':
-      return const SteamOverlayRequest(kind: SteamOverlayRequestKind.store);
-    case 'InviteDialog':
-    case 'InviteDialogConnectString':
-      return const SteamOverlayRequest(kind: SteamOverlayRequestKind.invite);
-    case 'RemotePlayTogetherInviteDialog':
-      return const SteamOverlayRequest(
-        kind: SteamOverlayRequestKind.remotePlay,
-      );
-    case null:
-      return const SteamOverlayRequest(kind: SteamOverlayRequestKind.overlay);
-  }
-  return null;
-}
-
 class SteamOverlayFriend {
   const SteamOverlayFriend({
     required this.id,
@@ -732,13 +669,31 @@ void logOverlay(String message) {
   } catch (_) {}
 }
 
+String? _overlayExecutable() {
+  final bundle = File(Platform.resolvedExecutable).parent.path;
+  final path = '$bundle/libexec/tintcade-game-overlay';
+  return File(path).existsSync() ? path : null;
+}
+
+/// Removes steamwebhelper from a running Steam, or lets Steam start it again.
+/// Does nothing when Steam is closed or it already is that way.
+Future<void> setSteamWebHelperRunning(bool running) async {
+  final executable = Platform.isLinux ? _overlayExecutable() : null;
+  if (executable == null) return;
+  try {
+    await Process.run(executable, ['--steam-browser', running ? 'on' : 'off']);
+  } catch (error) {
+    logOverlay('could not switch Steam Web Helper: $error');
+  }
+}
+
 /// Owns the `tintcade-game-overlay` helper while a Steam game is running.
 class SteamOverlaySession {
-  SteamOverlaySession._(this._process, this._snapshot);
+  SteamOverlaySession._(this._executable, this._process, this._snapshot);
 
+  final String _executable;
   final Process _process;
   final SteamOverlaySnapshot _snapshot;
-  StreamSubscription<SteamOverlayRequest>? _requests;
   StreamSubscription<String>? _stdout;
   StreamSubscription<String>? _stderr;
   final Set<String> _pendingProfileRequests = {};
@@ -753,13 +708,13 @@ class SteamOverlaySession {
     required String root,
     String? shortcut,
     SteamOverlayGameInfo? gameInfo,
+    bool webHelperOff = false,
   }) async {
     if (!Platform.isLinux) return null;
     final display = Platform.environment['DISPLAY'];
     if (display == null || display.isEmpty) return null;
-    final bundle = File(Platform.resolvedExecutable).parent.path;
-    final executable = '$bundle/libexec/tintcade-game-overlay';
-    if (!File(executable).existsSync()) return null;
+    final executable = _overlayExecutable();
+    if (executable == null) return null;
     final social = readSteamLocalSocial(root);
     final resolvedShortcut = shortcut ?? resolveSteamOverlayShortcut(root);
     final snapshot = await buildSteamOverlaySnapshot(
@@ -774,11 +729,15 @@ class SteamOverlaySession {
         [
           '$appid',
           resolvedShortcut,
-          if (social.historyPath.isNotEmpty) social.historyPath,
+          social.historyPath,
+          root,
         ],
-        environment: const {'GDK_BACKEND': 'x11'},
+        environment: {
+          'GDK_BACKEND': 'x11',
+          if (webHelperOff) 'TINTCADE_STEAM_BROWSER': 'off',
+        },
       );
-      final session = SteamOverlaySession._(process, snapshot);
+      final session = SteamOverlaySession._(executable, process, snapshot);
       session._listen();
       session._send({'type': 'init', 'snapshot': snapshot.toJson()});
       return session;
@@ -801,7 +760,22 @@ class SteamOverlaySession {
         .listen((line) {
           if (line.trim().isNotEmpty) logOverlay('overlay: $line');
         }, onError: (_) {});
-    unawaited(_process.exitCode.then((_) => _markClosed()));
+    unawaited(
+      _process.exitCode.then((code) {
+        _markClosed();
+        // It pauses Steam's browser while playing. If it crashed it could not
+        // wake it up again.
+        if (code != 0) unawaited(_resumeSteam());
+      }),
+    );
+  }
+
+  Future<void> _resumeSteam() async {
+    try {
+      await Process.run(_executable, const ['--resume-steam']);
+    } catch (error) {
+      logOverlay('could not resume Steam: $error');
+    }
   }
 
   void _markClosed() {
@@ -908,38 +882,9 @@ class SteamOverlaySession {
     }
   }
 
-  String _viewFor(SteamOverlayRequest request) {
-    switch (request.kind) {
-      case SteamOverlayRequestKind.user:
-        return 'friends';
-      case SteamOverlayRequestKind.overlay:
-        return 'home';
-      case SteamOverlayRequestKind.webPage:
-      case SteamOverlayRequestKind.store:
-      case SteamOverlayRequestKind.invite:
-      case SteamOverlayRequestKind.remotePlay:
-        return 'home';
-    }
-  }
-
-  void _dispatch(SteamOverlayRequest request) {
-    _send({
-      'type': 'command',
-      'command': 'open',
-      'view': _viewFor(request),
-      'request': request.kind.name,
-      if (request.dialog != null) 'dialog': request.dialog,
-      if (request.target != null) 'target': request.target,
-    });
-  }
-
-  /// Starts forwarding overlay requests and stops when the game exits.
+  /// Stops when the game exits.
   Future<void> run(Future<void> gameExited) async {
     if (_closing) return;
-    for (final request in steamClient.takePendingOverlayRequests()) {
-      _dispatch(request);
-    }
-    _requests = steamClient.overlayEvents.listen(_dispatch);
     await Future.any<void>([
       gameExited,
       _closed.future,
@@ -952,8 +897,6 @@ class SteamOverlaySession {
     if (_closing) return;
     _send({'type': 'quit'});
     _closing = true;
-    await _requests?.cancel();
-    _requests = null;
     try {
       await _process.stdin.close();
     } catch (_) {}

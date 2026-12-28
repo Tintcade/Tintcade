@@ -189,7 +189,7 @@ Future<List<InstalledSteamGame>> importInstalledSteamGames({
   return games;
 }
 
-List<String> steamLaunchArgs(int appid) => ['-applaunch', '$appid'];
+String steamGameUrl(int appid) => 'steam://rungameid/$appid';
 
 Future<GameProcess> launchSteamGame(
   int appid, {
@@ -201,7 +201,8 @@ Future<GameProcess> launchSteamGame(
     );
   }
   final config = await loadConfig();
-  steamClient.clearPendingOverlayRequests();
+  // Steam may need its own windows to start a game.
+  await setSteamWebHelperRunning(true);
   if (!await steamClient.launchGame(
     appid,
     source: config.startup.steamSource,
@@ -221,6 +222,7 @@ Future<GameProcess> launchSteamGame(
         appid: appid,
         root: root,
         gameInfo: gameInfo,
+        webHelperOff: config.startup.steamWebHelperOff,
       );
     } catch (error) {
       logOverlay('could not attach overlay: $error');
@@ -235,4 +237,48 @@ Future<GameProcess> launchSteamGame(
   }
   if (overlay != null) unawaited(overlay.run(game.exited));
   return game;
+}
+
+/// Lets Steam uninstall the game, which includes asking for confirmation, and
+/// waits for it. Returns false when that has not happened after [timeout].
+Future<bool> uninstallSteamGame(
+  int appid,
+  String installPath, {
+  Future<bool> Function(int appid)? open,
+  Future<void> Function() rescan = importInstalledSteamGames,
+  Duration timeout = const Duration(minutes: 10),
+}) async {
+  if (_steamGameProcessRunning()) {
+    throw PlatformExceptionText('Close your game before uninstalling one.');
+  }
+  // <library>/steamapps/common/<game>
+  final steamapps = Directory(installPath).parent.parent;
+  final manifest = File('${steamapps.path}/appmanifest_$appid.acf');
+  if (!await manifest.exists()) {
+    throw PlatformExceptionText('Steam has no record of this game.');
+  }
+  final removed = Completer<bool>();
+  final watch = steamapps.watch(events: FileSystemEvent.delete).listen((event) {
+    if (event.path.endsWith('/appmanifest_$appid.acf') && !removed.isCompleted) {
+      removed.complete(true);
+    }
+  });
+  final config = await loadConfig();
+  final source = config.startup.steamSource;
+  try {
+    // The confirmation is one of Steam's own windows.
+    await setSteamWebHelperRunning(true);
+    final opened = open != null
+        ? await open(appid)
+        : await steamClient.openUninstall(appid, source: source);
+    if (!opened) throw PlatformExceptionText('Steam is not ready. Try again.');
+    final done = await removed.future.timeout(timeout, onTimeout: () => false);
+    if (done) await rescan();
+    return done;
+  } finally {
+    await watch.cancel();
+    if (config.startup.steamWebHelperOff) {
+      unawaited(setSteamWebHelperRunning(false));
+    }
+  }
 }

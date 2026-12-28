@@ -1,7 +1,10 @@
 #include <gdk/gdkx.h>
+#include <glib-unix.h>
 #include <gtk/gtk.h>
 #include <json-glib/json-glib.h>
 #include "overlay_ui.h"
+#include "steam_events.h"
+#include "steam_web_helper.h"
 #include <X11/Xatom.h>
 #include <X11/XKBlib.h>
 #include <X11/extensions/XInput2.h>
@@ -10,6 +13,7 @@
 #include <unistd.h>
 
 #include <cctype>
+#include <csignal>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -60,6 +64,22 @@ struct Overlay {
   Time last_event_time = CurrentTime;
 
   ProfileWatch profile;
+
+  // Steam's browser is off while playing. With events_ready it stays off until
+  // the game exits or the user goes to Steam, otherwise only while the game
+  // has focus.
+  enum class SteamBrowser { on, paused, unloaded };
+  SteamBrowser steam_browser = SteamBrowser::on;
+  gint64 steam_needed_until = 0;
+  bool steam_held = false;
+  // The user wants it gone for good, not just while playing.
+  bool steam_browser_unwanted = false;
+
+  // Overlay requests straight from Steam, see steam_events.h.
+  const char* steam_root = nullptr;
+  GSubprocess* events = nullptr;
+  GDataInputStream* events_output = nullptr;
+  bool events_ready = false;
 
   GString* input = nullptr;
   gboolean quit = FALSE;
@@ -130,14 +150,18 @@ static unsigned long cardinal(Display* d, Window w, Atom property) {
   return value;
 }
 
-static bool steam_main_window(Display* display, Window w) {
+static bool steam_window(Display* display, Window w) {
   XClassHint hint{};
   if (!XGetClassHint(display, w, &hint)) return false;
   const bool steam = hint.res_class && !g_ascii_strcasecmp(hint.res_class, "steam");
   XFree(hint.res_name);
   XFree(hint.res_class);
+  return steam;
+}
+
+static bool steam_main_window(Display* display, Window w) {
   char* title = nullptr;
-  if (!steam || !XFetchName(display, w, &title)) return false;
+  if (!steam_window(display, w) || !XFetchName(display, w, &title)) return false;
   const bool main = g_strcmp0(title, "Steam") == 0;
   XFree(title);
   return main;
@@ -198,6 +222,10 @@ static FocusKind classify_focus(Overlay* o, Window* game, Window* steam) {
     if (o->profile.history &&
         (o->game != None || o->profile.deadline != 0) &&
         steam_main_window(o->display, w)) {
+      *steam = w;
+      return FocusKind::steam;
+    }
+    if (o->steam_held && steam_window(o->display, w)) {
       *steam = w;
       return FocusKind::steam;
     }
@@ -540,6 +568,50 @@ static bool check_profile(Overlay* o, FocusKind kind, Window focused, gint64 now
   return false;
 }
 
+static void update_steam_browser(Overlay* o, gint64 now) {
+  if (o->steam_browser_unwanted) return;
+  using SteamBrowser = Overlay::SteamBrowser;
+  const bool needed = o->profile.deadline != 0 || now < o->steam_needed_until;
+  if (o->game != None && o->events_ready && !needed) o->steam_held = true;
+  if (needed || (o->game == None && !o->steam_held)) {
+    if (o->steam_browser == SteamBrowser::on) return;
+    o->steam_browser = SteamBrowser::on;
+    steam_web_helper_resume();
+    overlay_log("Steam's browser is back on");
+  } else if (o->steam_held && o->steam_browser != SteamBrowser::unloaded) {
+    o->steam_browser = SteamBrowser::unloaded;
+    steam_web_helper_unload();
+    overlay_log("Steam's browser is off");
+  } else if (o->steam_browser == SteamBrowser::on) {
+    o->steam_browser = SteamBrowser::paused;
+    steam_web_helper_pause();
+    overlay_log("Steam's browser is paused");
+  }
+}
+
+static void remove_steam_browser() {
+  // Waits for Steam, so it cannot run in here.
+  GError* error = nullptr;
+  GSubprocess* process =
+      g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, "/proc/self/exe",
+                       "--steam-browser", "off", nullptr);
+  if (process == nullptr) {
+    overlay_log("could not turn off Steam's browser: %s", error->message);
+    g_clear_error(&error);
+    return;
+  }
+  g_object_unref(process);
+}
+
+static void need_steam_browser(Overlay* o, int seconds) {
+  const gint64 now = g_get_monotonic_time();
+  o->steam_held = false;
+  o->steam_needed_until = now + seconds * G_USEC_PER_SEC;
+  update_steam_browser(o, now);
+}
+
+static void follow_steam_requests(Overlay* o);
+
 static void refresh(Overlay* o) {
   GdkDisplay* gdk = gdk_display_get_default();
   gdk_x11_display_error_trap_push(gdk);
@@ -556,7 +628,7 @@ static void refresh(Overlay* o) {
   // CS2 runs natively, so there is no Proton trace to announce the request;
   // Steam taking focus from the game is the only sign.
   if (kind == FocusKind::steam && o->appid == 730 && o->game != None &&
-      o->profile.deadline == 0) {
+      o->profile.deadline == 0 && !o->events_ready) {
     watch_profile(o);
   }
 
@@ -569,11 +641,15 @@ static void refresh(Overlay* o) {
         o->window_retry_at = 0;
         load_modifier_keys(o);
         overlay_log("attached to game window 0x%lx", o->game);
+        // Steam is certainly running by now.
+        follow_steam_requests(o);
+        if (o->steam_browser_unwanted) remove_steam_browser();
       }
       break;
     case FocusKind::overlay:
       break;
     case FocusKind::steam:
+      o->steam_held = false;
       detach_game(o);
       break;
     case FocusKind::none:
@@ -596,6 +672,7 @@ static void refresh(Overlay* o) {
                                              kind == FocusKind::overlay ||
                                              now < o->focus_grace_until);
   update_grabs(o, want_grab, now);
+  update_steam_browser(o, now);
   gdk_x11_display_error_trap_pop_ignored(gdk);
 }
 
@@ -723,14 +800,22 @@ static void process_message(Overlay* o, const char* line) {
                                ? json_object_get_string_member(object, "command")
                                : "";
     if (g_strcmp0(command, "open") == 0) {
-      if (o->ui != nullptr) overlay_ui_receive(o->ui, object);
-      refresh(o);
       const gchar* request = json_object_has_member(object, "request")
                                  ? json_object_get_string_member(object, "request")
                                  : nullptr;
+      // Steam tells us the same thing, including which profile it is about.
+      if (request != nullptr && o->events_ready) {
+        g_object_unref(parser);
+        return;
+      }
+      if (o->ui != nullptr) overlay_ui_receive(o->ui, object);
+      refresh(o);
       if (g_strcmp0(request, "user") == 0 ||
           g_strcmp0(request, "webPage") == 0) {
         watch_profile(o);
+      }
+      if (request != nullptr) {
+        need_steam_browser(o, 15);
       }
       show_overlay(o);
       g_object_unref(parser);
@@ -745,6 +830,119 @@ static void process_message(Overlay* o, const char* line) {
   // init / profile / toast / commands are handled by the native GTK UI.
   if (o->ui != nullptr) overlay_ui_receive(o->ui, object);
   g_object_unref(parser);
+}
+
+static void open_view(Overlay* o, const char* view) {
+  JsonObject* command = json_object_new();
+  json_object_set_string_member(command, "type", "command");
+  json_object_set_string_member(command, "command", "open");
+  json_object_set_string_member(command, "view", view);
+  overlay_ui_receive(o->ui, command);
+  json_object_unref(command);
+}
+
+static void on_steam_request(Overlay* o, guint64 steam_id, guint64 appid,
+                             const char* dialog) {
+  refresh(o);
+  // Not from this game, or the user already left it: Steam handles it.
+  if (o->game == None || o->ui == nullptr) return;
+
+  // The high half of a personal account's ID is always the same.
+  constexpr guint64 kPerson = 0x01100001;
+  char id[18] = "";
+  if ((steam_id >> 32) == kPerson) {
+    g_snprintf(id, sizeof(id), "%" G_GUINT64_FORMAT, steam_id);
+  } else {
+    profile_id_from_url(dialog, id);
+  }
+  const char* view = nullptr;
+  if (g_ascii_strcasecmp(dialog, "friends") == 0 ||
+      g_ascii_strcasecmp(dialog, "players") == 0) {
+    view = "friends";
+  } else if (g_ascii_strcasecmp(dialog, "achievements") == 0 ||
+             g_ascii_strcasecmp(dialog, "stats") == 0) {
+    view = "achievements";
+  }
+
+  if (id[0] == '\0' && view == nullptr) {
+    std::string page;
+    if (g_ascii_strcasecmp(dialog, "store") == 0) {
+      page = "https://store.steampowered.com/";
+      if (appid != 0) page += "app/" + std::to_string(appid);
+    } else if (g_str_has_prefix(dialog, "https://") ||
+               g_str_has_prefix(dialog, "http://")) {
+      page = dialog;
+    }
+    GError* error = nullptr;
+    if (!page.empty() &&
+        g_app_info_launch_default_for_uri(page.c_str(), nullptr, &error)) {
+      overlay_log("opened a page from the game in the default browser");
+      return;
+    }
+    g_clear_error(&error);
+    // Invites only exist in Steam, which has to start its browser again.
+    overlay_log("the game asked for something only Steam can show");
+    need_steam_browser(o, 60);
+    return;
+  }
+  overlay_log("the game asked for %s", id[0] != '\0' ? "a profile" : view);
+  if (id[0] != '\0') {
+    overlay_ui_open_profile(o->ui, id);
+  } else {
+    open_view(o, view);
+  }
+  show_overlay(o);
+}
+
+static void on_events_line(GObject* source, GAsyncResult* result, gpointer data) {
+  GError* error = nullptr;
+  gchar* line = g_data_input_stream_read_line_finish(
+      G_DATA_INPUT_STREAM(source), result, nullptr, &error);
+  if (line == nullptr) {
+    // Steam closed or cannot be followed; the older ways still work.
+    g_clear_error(&error);
+    auto* o = static_cast<Overlay*>(data);
+    if (o->events_ready) overlay_log("Steam's requests ended");
+    o->events_ready = false;
+    g_clear_object(&o->events_output);
+    g_clear_object(&o->events);
+    return;
+  }
+  auto* o = static_cast<Overlay*>(data);
+  if (g_strcmp0(line, "ready") == 0) {
+    o->events_ready = true;
+    overlay_log("listening for requests from Steam");
+  } else if (g_str_has_prefix(line, "request ")) {
+    char* rest = nullptr;
+    const guint64 id = g_ascii_strtoull(line + std::strlen("request "), &rest, 10);
+    const guint64 appid = g_ascii_strtoull(rest, &rest, 10);
+    if (*rest == ' ') on_steam_request(o, id, appid, rest + 1);
+  } else if (g_strcmp0(line, "closing") == 0) {
+    // Steam waits for its browser before it exits.
+    need_steam_browser(o, 20);
+  }
+  g_free(line);
+  g_data_input_stream_read_line_async(o->events_output, G_PRIORITY_DEFAULT,
+                                      nullptr, on_events_line, o);
+}
+
+static void follow_steam_requests(Overlay* o) {
+  if (o->steam_root == nullptr || o->events != nullptr) return;
+  GError* error = nullptr;
+  o->events = g_subprocess_new(
+      static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+                                    G_SUBPROCESS_FLAGS_STDERR_SILENCE),
+      &error, "/proc/self/exe", "--steam-events", o->steam_root,
+      nullptr);
+  if (o->events == nullptr) {
+    overlay_log("could not follow Steam: %s", error->message);
+    g_clear_error(&error);
+    return;
+  }
+  o->events_output =
+      g_data_input_stream_new(g_subprocess_get_stdout_pipe(o->events));
+  g_data_input_stream_read_line_async(o->events_output, G_PRIORITY_DEFAULT,
+                                      nullptr, on_events_line, o);
 }
 
 static gboolean on_stdin(GIOChannel*, GIOCondition, gpointer data) {
@@ -848,8 +1046,28 @@ static void enable_raw_events(Overlay* o) {
   }
 }
 
+static gboolean on_terminate(gpointer) {
+  gtk_main_quit();
+  return G_SOURCE_CONTINUE;
+}
+
 int main(int argc, char** argv) {
-  if ((argc != 3 && argc != 4) || !gtk_init_check(&argc, &argv)) {
+  // Used by Tintcade when a helper died without cleaning up.
+  if (argc == 2 && std::strcmp(argv[1], "--resume-steam") == 0) {
+    steam_web_helper_resume();
+    return 0;
+  }
+  if (argc == 3 && std::strcmp(argv[1], "--steam-browser") == 0) {
+    if (std::strcmp(argv[2], "on") == 0) {
+      steam_web_helper_turn_on();
+      return 0;
+    }
+    return steam_web_helper_turn_off() ? 0 : 1;
+  }
+  if (argc == 3 && std::strcmp(argv[1], "--steam-events") == 0) {
+    return steam_events_run(argv[2]);
+  }
+  if (argc < 3 || argc > 5 || !gtk_init_check(&argc, &argv)) {
     return 1;
   }
   GdkDisplay* display = gdk_display_get_default();
@@ -867,7 +1085,7 @@ int main(int argc, char** argv) {
   gtk_accelerator_parse(argv[2], &key, &gdk_modifiers);
   o.keycode = key != 0 ? XKeysymToKeycode(o.display, key) : 0;
   if (o.appid == 0 || o.keycode == 0) {
-    overlay_log("usage: tintcade-game-overlay <appid> <shortcut> [history]");
+    overlay_log("usage: tintcade-game-overlay <appid> <shortcut> [history] [steam]");
     return 1;
   }
   if (gdk_modifiers & GDK_SHIFT_MASK) o.modifiers |= ShiftMask;
@@ -878,7 +1096,10 @@ int main(int argc, char** argv) {
   if (gdk_modifiers & GDK_MOD5_MASK) o.modifiers |= Mod5Mask;
   o.steam_id = XInternAtom(o.display, "STEAM_GAME", False);
   o.net_pid = XInternAtom(o.display, "_NET_WM_PID", False);
-  if (argc == 4) o.profile.history = argv[3];
+  if (argc >= 4 && *argv[3] != '\0') o.profile.history = argv[3];
+  if (argc == 5) o.steam_root = argv[4];
+  o.steam_browser_unwanted =
+      g_strcmp0(g_getenv("TINTCADE_STEAM_BROWSER"), "off") == 0;
   o.input = g_string_new(nullptr);
 
   o.popup = GTK_WINDOW(gtk_window_new(GTK_WINDOW_TOPLEVEL));
@@ -910,7 +1131,12 @@ int main(int argc, char** argv) {
                  on_stdin, &o);
   g_timeout_add(100, refresh_tick, &o);
   overlay_log("started for appid %lu (shortcut %s)", o.appid, argv[2]);
+  for (const int signal : {SIGTERM, SIGINT, SIGHUP}) {
+    g_unix_signal_add(signal, on_terminate, nullptr);
+  }
   gtk_main();
+  if (o.events != nullptr) g_subprocess_force_exit(o.events);
+  if (o.steam_browser != Overlay::SteamBrowser::on) steam_web_helper_resume();
   release_grabs(&o);
   g_io_channel_unref(input);
   overlay_ui_free(o.ui);

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,12 @@ Future<File> _script(String path, String content) async {
   await file.writeAsString('#!/bin/bash\nset -e\n$content');
   await Process.run('chmod', ['700', path]);
   return file;
+}
+
+Future<void> _waitFor(File file) async {
+  for (var i = 0; i < 100 && !await file.exists(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
 }
 
 void main() {
@@ -184,14 +191,16 @@ printf '%s\\n' "\$AURELIA_CONFIG_DIR" > "${envFile.path}"
     final defaults = Config.defaultConfig;
     expect(defaults.startup.steamSource, steamSourceIntegrated);
     expect(defaults.startup.steamPromptDone, isFalse);
+    expect(defaults.startup.steamWebHelperOff, isFalse);
     final choice = normalizeConfig({
-      'startup': {'steamSource': 'existing', 'steamPromptDone': true},
+      'startup': {'steamSource': 'existing', 'steamPromptDone': true, 'steamWebHelperOff': true},
     });
     expect(choice.startup.steamSource, steamSourceExisting);
     expect(choice.startup.steamPromptDone, isTrue);
     final roundTrip = normalizeConfig(choice.toJson());
     expect(roundTrip.startup.steamSource, steamSourceExisting);
     expect(roundTrip.startup.steamPromptDone, isTrue);
+    expect(roundTrip.startup.steamWebHelperOff, isTrue);
     expect(
       normalizeConfig({'startup': {'steamSource': 'unknown'}})
           .startup
@@ -206,8 +215,19 @@ printf '%s\\n' "\$AURELIA_CONFIG_DIR" > "${envFile.path}"
     final existing = Directory('${root.path}/existing')..createSync();
     await _script(
       '${existing.path}/steam.sh',
-      'printf \'%s\\n\' "\$@" > "${root.path}/args"',
+      'printf \'%s\\n\' "\$@" > "${root.path}/tmp"\n'
+      'mv "${root.path}/tmp" "${root.path}/args"',
     );
+    final local = File('${existing.path}/userdata/123/config/localconfig.vdf');
+    await local.parent.create(recursive: true);
+    await local.writeAsString('"UserLocalConfigStore"\n{\n}\n');
+    final manifest = File('${existing.path}/steamapps/appmanifest_730.acf');
+    await manifest.parent.create();
+    await manifest.writeAsString('"AppState"\n{\n\t"appid"\t\t"730"\n'
+        '\t"name"\t\t"Other"\n\t"installdir"\t\t"other"\n'
+        '\t"StateFlags"\t\t"4"\n}\n');
+    await Directory('${existing.path}/steamapps/common/other')
+        .create(recursive: true);
     final own = Directory('${root.path}/own');
     final canonicalExisting = existing.resolveSymbolicLinksSync();
     expect(
@@ -228,13 +248,24 @@ printf '%s\\n' "\$AURELIA_CONFIG_DIR" > "${envFile.path}"
         throw StateError('should not install');
       },
       processRunning: () => false,
-      launchGrace: const Duration(milliseconds: 80),
-      watchGames: false,
+      stateDir: Directory('${root.path}/state'),
     );
     await client.configure(enabled: true, source: steamSourceExisting);
     expect(client.value.error, isNull);
     expect(await own.exists(), isFalse);
     expect(await client.launchGame(570, source: steamSourceExisting), isTrue);
+    await _waitFor(File('${root.path}/args'));
+    for (final appid in ['570', '730']) {
+      expect(
+        readVdfValueText(await local.readAsString(), [
+          'UserLocalConfigStore',
+          'apps',
+          appid,
+          'OverlayAppEnable',
+        ]),
+        '0',
+      );
+    }
     expect(await File('${root.path}/args').readAsLines(), [
       '-silent',
       '-nofriendsui',
@@ -252,196 +283,68 @@ printf '%s\\n' "\$AURELIA_CONFIG_DIR" > "${envFile.path}"
       '-cef-disable-site-isolation',
       '-cef-disable-gpu',
       '-cef-disable-gpu-compositing',
-      '-applaunch',
-      '570',
+      'steam://rungameid/570',
     ]);
     await client.configure(enabled: false, source: steamSourceExisting);
   }, skip: !Platform.isLinux);
 
-  test('forwards Proton overlay requests', () async {
-    final root = await Directory.systemTemp.createTemp('steam-overlay-');
+  test('open Steam is handed the game and never closed', () async {
+    final root = await Directory.systemTemp.createTemp('steam-open-');
     addTearDown(() => root.delete(recursive: true));
-    await _script('${root.path}/steam.sh', r'''
-case "$WINEDEBUG" in
-  *trace+steamclient*) ;;
-  *) exit 1 ;;
-esac
-test "$STEAM_RUNTIME_LOGGER" = 0
-prefix='00d4:trace:steamclient:winISteamFriends_SteamFriends017_'
-echo "${prefix}GetFriendCount" >&2
-echo "${prefix}ActivateGameOverlayToUserExtra" >&2
-printf '%s' "${prefix}ActivateGame" >&2
-echo 'OverlayToUser 0000000000AF3C20' >&2
-echo "${prefix}ActivateGameOverlayInviteDialog 0000000000AF3C20"
-''');
+    final log = File('${root.path}/log');
+    await _script('${root.path}/steam.sh', 'echo "\$*" >> "${log.path}"');
+    final local = File('${root.path}/userdata/123/config/localconfig.vdf');
+    await local.parent.create(recursive: true);
+    const settings = '"UserLocalConfigStore"\n{\n}\n';
+    await local.writeAsString(settings);
     final client = SteamClient(
       existingRoot: () => root.path,
-      processRunning: () => false,
+      processRunning: () => true,
       stateDir: Directory('${root.path}/state'),
-      watchGames: false,
     );
     addTearDown(client.dispose);
-    var requests = 0;
-    final subscription = client.overlayRequests.listen((_) => requests++);
-    addTearDown(subscription.cancel);
-    await client.launchGame(480, source: steamSourceExisting);
-    await pumpEventQueue();
-    expect(requests, 2);
-  }, skip: !Platform.isLinux ||
-      (Platform.environment['DISPLAY'] ?? '').isEmpty ||
-      !const ['', '0'].contains(Platform.environment['PROTON_LOG'] ?? ''));
+    await client.configure(enabled: true, source: steamSourceExisting);
+    await client.launchGame(570, source: steamSourceExisting);
+    await _waitFor(log);
+    await client.configure(enabled: false, source: steamSourceExisting);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(await log.readAsLines(), ['steam://rungameid/570']);
+    // Steam owns this file while it is running.
+    expect(await local.readAsString(), settings);
+  }, skip: !Platform.isLinux);
 
-  test('restarts open Steam silently with overlay off', () async {
-    final root = await Directory.systemTemp.createTemp('steam-restart-');
+  test('settings from an old session are put back once Steam is closed',
+      () async {
+    final root = await Directory.systemTemp.createTemp('steam-restore-');
     addTearDown(() => root.delete(recursive: true));
-    final existing = Directory('${root.path}/existing')..createSync();
-    final log = File('${root.path}/log');
-    final stopped = File('${root.path}/stopped');
-    await _script('${existing.path}/steam.sh', '''
-printf '%s\\n' "\$*" >> "${log.path}"
-printf '%s\\n' "\${MILLENNIUM_RUNTIME_PATH_X64:-}" > "${root.path}/millennium-env"
-case "\$*" in
-  *-shutdown*) touch "${stopped.path}" ;;
-  *)
-    rm -f "${stopped.path}"
-    while [ ! -f "${stopped.path}" ]; do sleep 0.05; done
-    ;;
-esac
-''');
-    final local = File('${existing.path}/userdata/123/config/localconfig.vdf');
-    await local.parent.create(recursive: true);
-    await local.writeAsString('"UserLocalConfigStore"\n{\n}\n');
-    final shared = File(
-      '${existing.path}/userdata/123/7/remote/sharedconfig.vdf',
-    );
-    await shared.parent.create(recursive: true);
+    final shared = File('${root.path}/sharedconfig.vdf');
     await shared.writeAsString('"UserRoamingConfigStore"\n'
-        '{\n'
-        '\t"DisableAllToasts"\t\t"0"\n'
-        '}\n');
-    final client = SteamClient(
-      home: Directory('${root.path}/own'),
-      existingRoot: () => existing.resolveSymbolicLinksSync(),
-      installer: (home, client, progress, cancelled) async {
-        throw StateError('should not install');
+        '{\n\t"DisableAllToasts"\t\t"1"\n}\n');
+    final backup = File('${root.path}/state/steam-session-toasts.json');
+    await backup.parent.create();
+    await backup.writeAsString(jsonEncode({
+      'toasts': {
+        shared.path: {'DisableAllToasts': '0'},
       },
-      processRunning: () => !stopped.existsSync(),
-      gameProcessRunning: ({int? appid}) => false,
+    }));
+    var running = true;
+    final client = SteamClient(
+      existingRoot: () => root.path,
+      processRunning: () => running,
       stateDir: Directory('${root.path}/state'),
-      launchGrace: const Duration(milliseconds: 80),
-      watchGames: false,
     );
-    expect(await client.launchGame(570, source: steamSourceExisting), isTrue);
-    expect(
-      (await File('${root.path}/millennium-env').readAsString()).trim(),
-      '/nonexistent/tintcade-millennium',
-    );
-    final lines = await log.readAsLines();
-    expect(lines.first, '-shutdown');
-    expect(lines.last.split(' '), [
-      '-silent',
-      '-nofriendsui',
-      '-nochatui',
-      '-no-dwrite',
-      '-nobigpicture',
-      '-nocrashmonitor',
-      '-noshaders',
-      '-no-shared-textures',
-      '-disablehighdpi',
-      '-single_core',
-      '-disable-winh264',
-      '-cef-disable-breakpad',
-      '-cef-force-occlusion',
-      '-cef-disable-site-isolation',
-      '-cef-disable-gpu',
-      '-cef-disable-gpu-compositing',
-      '-applaunch',
-      '570',
-    ]);
-    expect(
-      readVdfValueText(
-        await local.readAsString(),
-        [
-          'UserLocalConfigStore',
-          'apps',
-          '570',
-          'OverlayAppEnable',
-        ],
-      ),
-      '0',
-    );
-    for (final key in ['DisableAllToasts', 'DisableToastsInGame']) {
-      expect(
-        readVdfValueText(await shared.readAsString(), [
-          'UserRoamingConfigStore',
-          key,
-        ]),
-        '1',
-      );
-    }
+    addTearDown(client.dispose);
+    await client.configure(enabled: true, source: steamSourceExisting);
+    expect(await backup.exists(), isTrue);
+    running = false;
+    await client.configure(enabled: false, source: steamSourceExisting);
+    expect(await backup.exists(), isFalse);
     expect(
       readVdfValueText(await shared.readAsString(), [
-        'UserRoamingConfigStore',
-        'PlaySoundOnToast',
-      ]),
-      '0',
-    );
-    for (final key in [
-      'LibraryLowPerfMode',
-      'LibraryLowBandwidthMode',
-      'LibraryDisableCommunityContent',
-    ]) {
-      expect(
-        readVdfValueText(await local.readAsString(), [
-          'UserLocalConfigStore',
-          key,
-        ]),
-        '1',
-      );
-    }
-    await client.configure(enabled: false, source: steamSourceExisting);
-    final restored = await shared.readAsString();
-    final restoredLocal = await local.readAsString();
-    for (final key in [
-      'LibraryLowPerfMode',
-      'LibraryLowBandwidthMode',
-      'LibraryDisableCommunityContent',
-    ]) {
-      expect(
-        readVdfValueText(restoredLocal, ['UserLocalConfigStore', key]),
-        isNull,
-      );
-    }
-    expect(
-      readVdfValueText(restoredLocal, [
-        'UserLocalConfigStore',
-        'Software',
-        'Valve',
-        'Steam',
-        'SmallMode',
-      ]),
-      isNull,
-    );
-    expect(
-      readVdfValueText(restored, [
         'UserRoamingConfigStore',
         'DisableAllToasts',
       ]),
       '0',
-    );
-    expect(
-      readVdfValueText(restored, [
-        'UserRoamingConfigStore',
-        'DisableToastsInGame',
-      ]),
-      isNull,
-    );
-    expect(
-      readVdfValueText(restored, [
-        'UserRoamingConfigStore',
-        'PlaySoundOnToast',
-      ]),
-      isNull,
     );
   }, skip: !Platform.isLinux);
 
@@ -683,7 +586,6 @@ esac
         progress(1);
       },
       processRunning: () => false,
-      watchGames: false,
     );
     await client.configure(enabled: true, source: steamSourceIntegrated);
     expect(installed, isTrue);

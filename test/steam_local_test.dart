@@ -107,7 +107,7 @@ void main() {
     expect(normalizeConfig(on.toJson()).library.ignoreTintcadeSystem, isTrue);
   });
 
-  test('steam launch args', () {
-    expect(steamLaunchArgs(730), ['-applaunch', '730']);
+  test('steam game url', () {
+    expect(steamGameUrl(730), 'steam://rungameid/730');
   });
 }

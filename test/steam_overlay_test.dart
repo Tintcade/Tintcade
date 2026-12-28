@@ -4,46 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tintcade/steam.dart';
 
 void main() {
-  test('parses Steamworks overlay trace requests', () {
-    const prefix = '00d4:trace:steamclient:winISteamFriends_SteamFriends017_';
-    expect(
-      parseSteamOverlayRequest('${prefix}ActivateGameOverlayToUser 0000')?.kind,
-      SteamOverlayRequestKind.user,
-    );
-    expect(
-      parseSteamOverlayRequest('${prefix}ActivateGameOverlayToWebPage 0000')
-          ?.kind,
-      SteamOverlayRequestKind.webPage,
-    );
-    expect(
-      parseSteamOverlayRequest('${prefix}ActivateGameOverlayToStore 0000')
-          ?.kind,
-      SteamOverlayRequestKind.store,
-    );
-    expect(
-      parseSteamOverlayRequest(
-        '${prefix}ActivateGameOverlayInviteDialogConnectString 0000',
-      )?.kind,
-      SteamOverlayRequestKind.invite,
-    );
-    expect(
-      parseSteamOverlayRequest(
-        '${prefix}ActivateGameOverlayRemotePlayTogetherInviteDialog 0000',
-      )?.kind,
-      SteamOverlayRequestKind.remotePlay,
-    );
-    expect(
-      parseSteamOverlayRequest('${prefix}ActivateGameOverlay 0000')?.kind,
-      SteamOverlayRequestKind.overlay,
-    );
-    // Substring lookalikes and normal trace lines must not trigger the overlay.
-    expect(
-      parseSteamOverlayRequest('${prefix}ActivateGameOverlayToUserExtra'),
-      isNull,
-    );
-    expect(parseSteamOverlayRequest('${prefix}GetFriendCount'), isNull);
-  });
-
   test('reads the active Steam account and cached social lists', () async {
     final root = await Directory.systemTemp.createTemp('steam-overlay-social-');
     addTearDown(() => root.delete(recursive: true));

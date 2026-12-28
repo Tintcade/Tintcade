@@ -245,6 +245,22 @@ class _SettingsViewState extends State<SettingsView>
         },
       ));
     } else if (_tab == 'library') {
+      if (Platform.isLinux) {
+        rows.add(ToggleRow(
+          settingsStyle: true,
+          label: 'ProtonDB ratings',
+          title: 'ProtonDB ratings',
+          detail:
+              'Show how well Steam games run on Linux. Looks up the games you see on protondb.com.',
+          checked: config.library.protonDb,
+          onChanged: (value) {
+            change(config.copyWith(
+              library: config.library.copyWith(protonDb: value),
+            ));
+          },
+        ));
+        rows.add(gap());
+      }
       rows.add(ToggleRow(
         settingsStyle: true,
         label: 'Ignore Tintcade system',
@@ -373,6 +389,21 @@ class _SettingsViewState extends State<SettingsView>
         ));
         rows.add(gap());
       }
+      rows.add(ToggleRow(
+        settingsStyle: true,
+        label: 'Turn off Steam Web Helper',
+        title: 'Turn off Steam Web Helper',
+        detail:
+            'Remove steamwebhelper from memory and keep it off after you stop playing. It only runs while Steam starts or launches a game. Steam windows, invites, and purchase prompts will not open while it is off.',
+        checked: config.startup.steamWebHelperOff,
+        onChanged: (value) {
+          change(config.copyWith(
+            startup: config.startup.copyWith(steamWebHelperOff: value),
+          ));
+          unawaited(setSteamWebHelperRunning(!value));
+        },
+      ));
+      rows.add(gap());
       rows.add(SettingRow(
         padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
         child: Row(
