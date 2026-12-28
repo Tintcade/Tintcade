@@ -117,9 +117,20 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [ ] Optimize the app if possible
  
 </details>
+
+<details>
+<summary><b>4. Store Supportr</b></summary>
+ 
+- [ ] Steam/Epic game discover page
+- [ ] See your currency
+- [ ] Purchase games from both stores
+- [ ] Trade Items on Steam
+- [ ] See prices of games from platforms
+ 
+</details>
  
 <details>
-<summary><b>4. Dynamic color</b></summary>
+<summary><b>5. Dynamic color</b></summary>
  
 - [ ] Colors from your wallpaper
 - [ ] Colors from the selected game's art
@@ -128,7 +139,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 </details>
 
 <details>
-<summary><b>5. Big Picture mode</b></summary>
+<summary><b>6. Big Picture mode</b></summary>
  
 - [ ] Fullscreen layout with large tiles
 - [ ] Keyboard navigation
@@ -140,7 +151,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 </details>
  
 <details>
-<summary><b>6. Social features</b></summary>
+<summary><b>7. Social features</b></summary>
  
 - [ ] Steam friends list
 - [ ] Steam chats
@@ -154,7 +165,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 </details>
  
 <details>
-<summary><b>7. Emulators</b></summary>
+<summary><b>8. Emulators</b></summary>
  
 - [ ] Nintendo Switch
 - [ ] PS1/PS2/PS3/PSP
@@ -165,7 +176,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 </details>
  
 <details>
-<summary><b>8. Later ideas</b></summary>
+<summary><b>9. Later ideas</b></summary>
  
 - [ ] Playtime tracking
 - [ ] Plugins for new launchers
