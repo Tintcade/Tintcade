@@ -1,5 +1,6 @@
 #include "my_application.h"
 
+#include <malloc.h>
 #include <flutter_linux/flutter_linux.h>
 #include <gtk/gtk.h>
 
@@ -96,6 +97,23 @@ static void platform_method_call(FlMethodChannel* channel,
   }
 }
 
+// Returns memory that is no longer used, which glibc does not do for threads.
+static gboolean release_memory(gpointer) {
+#ifdef __GLIBC__
+  malloc_trim(0);
+#endif
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean on_window_state(GtkWidget*, GdkEventWindowState* event, gpointer) {
+  if ((event->changed_mask & GDK_WINDOW_STATE_ICONIFIED) &&
+      (event->new_window_state & GDK_WINDOW_STATE_ICONIFIED)) {
+    // After the Flutter side has dropped its image caches.
+    g_timeout_add_seconds(3, release_memory, nullptr);
+  }
+  return FALSE;
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -146,6 +164,11 @@ static void my_application_activate(GApplication* application) {
       self->channel, platform_method_call, self, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
+
+  g_signal_connect(window, "window-state-event", G_CALLBACK(on_window_state),
+                   nullptr);
+  // Once the library is loaded and the start animation is over.
+  g_timeout_add_seconds(10, release_memory, nullptr);
 }
 
 // Implements GApplication::local_command_line.
