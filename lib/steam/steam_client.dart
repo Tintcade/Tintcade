@@ -3,12 +3,6 @@ part of '../steam.dart';
 const steamSourceIntegrated = 'integrated';
 const steamSourceExisting = 'existing';
 
-final _overlayRequest = RegExp(
-  r':trace:steamclient:winISteamFriends_SteamFriends[0-9]+_'
-  r'ActivateGameOverlay(?:ToUser|ToWebPage|ToStore|InviteDialog|'
-  r'InviteDialogConnectString|RemotePlayTogetherInviteDialog)?(?:\s|$)',
-);
-
 const steamSilentFlags = [
   '-silent',
   '-nofriendsui',
@@ -228,13 +222,25 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
   Future<void> _pending = Future.value();
   String? _ownedRoot;
   int _launchToken = 0;
-  final _overlayRequests = StreamController<void>.broadcast();
+  final _overlayEvents = StreamController<SteamOverlayRequest>.broadcast();
+  final List<SteamOverlayRequest> _pendingOverlayEvents = [];
 
-  Stream<void> get overlayRequests => _overlayRequests.stream;
+  Stream<SteamOverlayRequest> get overlayEvents => _overlayEvents.stream;
+
+  Stream<void> get overlayRequests => _overlayEvents.stream.map((_) {});
+
+  /// Requests that arrived before the overlay helper attached to the game.
+  List<SteamOverlayRequest> takePendingOverlayRequests() {
+    final pending = List<SteamOverlayRequest>.from(_pendingOverlayEvents);
+    _pendingOverlayEvents.clear();
+    return pending;
+  }
+
+  void clearPendingOverlayRequests() => _pendingOverlayEvents.clear();
 
   @override
   void dispose() {
-    unawaited(_overlayRequests.close());
+    unawaited(_overlayEvents.close());
     super.dispose();
   }
 
@@ -532,8 +538,13 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
           .transform(const LineSplitter())
           .listen((line) {
             if (traceOverlay && line.contains(':trace:steamclient:')) {
-              if (!_overlayRequests.isClosed && _overlayRequest.hasMatch(line)) {
-                _overlayRequests.add(null);
+              final request = parseSteamOverlayRequest(line);
+              if (request != null) {
+                _pendingOverlayEvents.add(request);
+                if (_pendingOverlayEvents.length > 32) {
+                  _pendingOverlayEvents.removeAt(0);
+                }
+                if (!_overlayEvents.isClosed) _overlayEvents.add(request);
               }
             } else if (stderr) {
               errors.add(line);

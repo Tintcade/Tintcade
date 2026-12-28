@@ -28,8 +28,17 @@ target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::SOUP)
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
+pkg_check_modules(XI REQUIRED IMPORTED_TARGET xi)
+pkg_check_modules(JSONGLIB REQUIRED IMPORTED_TARGET json-glib-1.0)
 pkg_check_modules(SQLITE REQUIRED IMPORTED_TARGET sqlite3)
-add_executable(tintcade-game-overlay "game_overlay.cc")
+add_executable(tintcade-game-overlay "game_overlay.cc" "overlay_ui.cc")
 apply_standard_settings(tintcade-game-overlay)
-target_link_libraries(tintcade-game-overlay PRIVATE PkgConfig::GTK PkgConfig::X11 PkgConfig::SQLITE)
+target_link_libraries(tintcade-game-overlay PRIVATE
+  PkgConfig::GTK
+  PkgConfig::SOUP
+  PkgConfig::JSONGLIB
+  PkgConfig::X11
+  PkgConfig::XI
+  PkgConfig::SQLITE)
+target_include_directories(tintcade-game-overlay PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 add_dependencies(${BINARY_NAME} tintcade-game-overlay)
