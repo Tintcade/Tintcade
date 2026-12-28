@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../config.dart';
+import '../game_detail.dart';
 import '../game_library.dart';
 import '../notifications.dart';
 import '../paths.dart';
@@ -39,6 +41,7 @@ class _SettingsViewState extends State<SettingsView>
   String _tab = 'appearance';
   bool _leaving = false;
   bool _importing = false;
+  bool _cleaning = false;
   Timer? _leaveTimer;
   late final AnimationController _tabIn = AnimationController(
     vsync: this,
@@ -99,6 +102,69 @@ class _SettingsViewState extends State<SettingsView>
       );
     } finally {
       if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _cleanSteamFiles() async {
+    if (_cleaning) return;
+    setState(() => _cleaning = true);
+    try {
+      final existing = widget.config.startup.steamSource ==
+              steamSourceExisting
+          ? findExistingSteamRoot()
+          : null;
+      final root = Directory(existing ?? steamClient.home.path);
+      final bytes = await steamCleanupBytes(root: root);
+      if (!mounted) return;
+      if (bytes <= 0) {
+        notifications.notify(
+          title: 'Steam cleanup',
+          body: 'No Steam cache or update files to remove.',
+          icon: 'storage',
+        );
+        return;
+      }
+      final size = formatSizeBytes(bytes);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          elevation: 0,
+          shadowColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          backgroundColor: C.surfaceContainerHigh,
+          title: const Text('Clean Steam files?'),
+          content: Text(
+            'Remove about $size of Steam caches, logs, shader cache, and unfinished download files? Close Steam first. Steam will rebuild what it needs.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Clean'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final report = await cleanSteamFiles(root: root);
+      if (!mounted) return;
+      notifications.notify(
+        title: 'Steam files cleaned',
+        body: 'Freed ${formatSizeBytes(report.freedBytes)}.',
+        icon: 'storage',
+      );
+    } catch (error) {
+      if (!mounted) return;
+      notifications.notify(
+        title: 'Steam cleanup failed',
+        body: errorText(error),
+        icon: 'error',
+      );
+    } finally {
+      if (mounted) setState(() => _cleaning = false);
     }
   }
 
@@ -184,7 +250,7 @@ class _SettingsViewState extends State<SettingsView>
         label: 'Ignore Tintcade system',
         title: 'Ignore Tintcade system',
         detail:
-            'Hide the Tintcade library and use games installed by Steam and Epic with their launchers.',
+            'Hide the Tintcade library and show games installed by Steam and Epic.',
         checked: config.library.ignoreTintcadeSystem,
         onChanged: (value) {
           change(config.copyWith(
@@ -206,7 +272,7 @@ class _SettingsViewState extends State<SettingsView>
                       style: gs(16, weight: 500, lineHeight: 22 / 16)),
                   const SizedBox(height: 2),
                   Text(
-                    'Import games installed in Steam. Tintcade uses their Steam folder and launches them with Steam.',
+                    'Import games installed in Steam. Tintcade uses their Steam folder and launches them with your selected Steam client.',
                     style: gs(14,
                         lineHeight: 20 / 14, color: C.onSurfaceVariant),
                   ),
@@ -258,6 +324,87 @@ class _SettingsViewState extends State<SettingsView>
           ],
         ),
       ));
+      rows.add(gap());
+      final existingSteam = findExistingSteamRoot();
+      if (existingSteam != null) {
+        final usingExisting =
+            config.startup.steamSource == steamSourceExisting;
+        rows.add(SettingRow(
+          padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Steam client',
+                        style: gs(16, weight: 500, lineHeight: 22 / 16)),
+                    const SizedBox(height: 2),
+                    Text(
+                      usingExisting
+                          ? 'Using your installed Steam at $existingSteam.'
+                          : 'Using Tintcade Steam in ${steamClient.home.path}.',
+                      style: gs(14,
+                          lineHeight: 20 / 14, color: C.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              CssButton(
+                label: usingExisting
+                    ? 'Use Tintcade Steam'
+                    : 'Use installed Steam',
+                kind: CssButtonKind.tonal,
+                onTap: () {
+                  change(config.copyWith(
+                    startup: config.startup.copyWith(
+                      steamSource: usingExisting
+                          ? steamSourceIntegrated
+                          : steamSourceExisting,
+                      steamPromptDone: true,
+                    ),
+                  ));
+                },
+              ),
+            ],
+          ),
+        ));
+        rows.add(gap());
+      }
+      rows.add(SettingRow(
+        padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Steam cleanup',
+                      style: gs(16, weight: 500, lineHeight: 22 / 16)),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Remove Steam caches, logs, shader cache, and unfinished download files that Steam can rebuild. Close Steam first.',
+                    style: gs(14,
+                        lineHeight: 20 / 14, color: C.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 16),
+            CssButton(
+              label: _cleaning ? 'Cleaning…' : 'Clean Steam files',
+              kind: CssButtonKind.tonal,
+              enabled: !_cleaning,
+              onTap: _cleanSteamFiles,
+            ),
+          ],
+        ),
+      ));
+      rows.add(gap());
+      rows.add(const _SteamLaunchSettingsPanel());
       rows.add(gap());
       rows.add(_SteamGridDbRow(
         apiKey: config.library.steamGridDbKey,
@@ -368,6 +515,126 @@ class _SettingsViewState extends State<SettingsView>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: rows,
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SteamLaunchSettingsPanel extends StatefulWidget {
+  const _SteamLaunchSettingsPanel();
+
+  @override
+  State<_SteamLaunchSettingsPanel> createState() =>
+      _SteamLaunchSettingsPanelState();
+}
+
+class _SteamLaunchSettingsPanelState
+    extends State<_SteamLaunchSettingsPanel> {
+  bool _loading = true;
+  List<InstalledSteamGame> _games = const [];
+  int? _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final games = await installedSteamGames(refresh: true);
+      if (!mounted) return;
+      setState(() {
+        _games = games;
+        _selected = games.isEmpty ? null : games.first.appid;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      notifications.notify(
+        title: 'Steam launch settings',
+        body: errorText(error),
+        icon: 'error',
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return SettingRow(
+        padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+        child: Text(
+          'Loading Steam games…',
+          style: gs(15, color: C.onSurfaceVariant),
+        ),
+      );
+    }
+    if (_games.isEmpty) {
+      return SettingRow(
+        padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Steam launch settings',
+              style: gs(16, weight: 500, lineHeight: 22 / 16),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'No installed Steam games found.',
+              style: gs(14, lineHeight: 20 / 14, color: C.onSurfaceVariant),
+            ),
+          ],
+        ),
+      );
+    }
+    final selected = _games.firstWhere(
+      (game) => game.appid == _selected,
+      orElse: () => _games.first,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingRow(
+          padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Steam launch settings',
+                style: gs(16, weight: 500, lineHeight: 22 / 16),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                'Change Proton and launch options for an installed Steam game.',
+                style: gs(14, lineHeight: 20 / 14, color: C.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Choice(
+          label: 'Steam game',
+          options: [for (final game in _games) game.name],
+          value: selected.name,
+          onChange: (name) {
+            for (final game in _games) {
+              if (game.name == name) {
+                setState(() => _selected = game.appid);
+                break;
+              }
+            }
+          },
+        ),
+        const SizedBox(height: 8),
+        SteamLaunchSettings(
+          key: ValueKey(selected.appid),
+          appid: selected.appid,
         ),
       ],
     );

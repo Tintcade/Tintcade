@@ -5,6 +5,7 @@ import '../game_library.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'achievement_sets.dart';
+import 'steam_launch_settings.dart';
 
 class GameSettingsDialog extends StatelessWidget {
   const GameSettingsDialog({super.key, required this.game, required this.onPriority});
@@ -51,6 +52,8 @@ class GameSettingsDialog extends StatelessWidget {
                   ];
                   final selected =
                       current == 'Total' ? 'Total' : storeLabel(current);
+                  final steamId = value.steamId;
+                  final showSteam = value.store == 'Steam' && steamId != null;
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -95,6 +98,21 @@ class GameSettingsDialog extends StatelessWidget {
                             },
                           ),
                         ),
+                      if (showSteam) ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
+                          child: Text(
+                            'Steam launch',
+                            style: gs(16,
+                                weight: 500, color: C.onSurfaceVariant),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: SteamLaunchSettings(appid: steamId),
+                        ),
+                      ],
                       Padding(
                         padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
                         child: Row(

@@ -189,28 +189,98 @@ Future<List<InstalledSteamGame>> importInstalledSteamGames({
   return games;
 }
 
-String steamLaunchUri(int appid) => 'steam://launch/$appid';
+List<String> steamLaunchArgs(int appid) => ['-applaunch', '$appid'];
 
-Future<void> launchSteamGame(int appid) async {
-  final uri = steamLaunchUri(appid);
-  if (Platform.isLinux) {
-    try {
-      final opened = await Process.run('xdg-open', [uri]);
-      if (opened.exitCode == 0) return;
-    } catch (_) {}
-    try {
-      final opened = await Process.run('steam', [uri]);
-      if (opened.exitCode == 0) return;
-    } catch (_) {}
-    throw PlatformExceptionText('Could not open the game in Steam.');
+Future<GameProcess> launchSteamGame(int appid) async {
+  if (!Platform.isLinux) {
+    throw PlatformExceptionText(
+      'Steam game launching is not available on this platform yet.',
+    );
   }
-  final opener = Platform.isWindows ? 'rundll32.exe' : 'open';
-  final result = await Process.run(opener, [
-    if (Platform.isWindows) 'url.dll,FileProtocolHandler',
-    uri,
-  ]);
-  if (result.exitCode != 0) {
-    throw PlatformExceptionText('Could not open the game in Steam.');
+  final config = await loadConfig();
+  if (!await steamClient.launchGame(
+    appid,
+    source: config.startup.steamSource,
+  )) {
+    throw PlatformExceptionText('Steam is not ready. Try again.');
   }
+  final game = await followSteamGame(appid);
+  final root = config.startup.steamSource == steamSourceExisting
+      ? findExistingSteamRoot()
+      : steamClient.home.path;
+  if (root != null) unawaited(_attachSteamOverlay(appid, game, root));
+  return game;
 }
 
+Future<void> _attachSteamOverlay(
+  int appid,
+  GameProcess game,
+  String root,
+) async {
+  final display = Platform.environment['DISPLAY'];
+  if (display == null || display.isEmpty) return;
+  final bundle = File(Platform.resolvedExecutable).parent.path;
+  try {
+    var shortcut = '<Shift>Tab';
+    final config = findSteamLocalConfig(root);
+    if (config != null) {
+      final shared = File(
+        '${config.parent.parent.path}/7/remote/sharedconfig.vdf',
+      );
+      final shortcutPattern = RegExp(
+        r'"InGameOverlayShortcutKey"\s*"([^"]+)"',
+        caseSensitive: false,
+      );
+      final match = shortcutPattern.firstMatch(await config.readAsString()) ??
+          (await shared.exists()
+              ? shortcutPattern.firstMatch(await shared.readAsString())
+              : null);
+      if (match != null) {
+        final keys = match[1]!
+            .toLowerCase()
+            .split('+')
+            .map((s) => s.trim())
+            .toList();
+        final key = keys.removeLast();
+        if (key.isEmpty) return;
+        const modifiers = {
+          'ctrl': 'Control',
+          'control': 'Control',
+          'shift': 'Shift',
+          'alt': 'Alt',
+        };
+        if (keys.any((part) => !modifiers.containsKey(part))) return;
+        shortcut =
+            keys.map((part) => '<${modifiers[part]}>').join() +
+            (key.length == 1 ? key : key[0].toUpperCase() + key.substring(1));
+      }
+    }
+    final overlay = await Process.start(
+      '$bundle/libexec/tintcade-game-overlay',
+      [
+        '$appid',
+        '$bundle/data/flutter_assets/assets/logo.svg',
+        shortcut,
+        if (appid == 730 && steamClient._ownedRoot == root)
+          '$root/config/htmlcache/Default/History',
+      ],
+      environment: {'GDK_BACKEND': 'x11'},
+    );
+    unawaited(overlay.stdout.drain<void>());
+    unawaited(overlay.stderr.drain<void>());
+    final requests = steamClient.overlayRequests.listen((_) {
+      overlay.stdin.add(const [1]);
+    });
+    try {
+      await Future.any<void>([
+        game.exited,
+        overlay.exitCode.then<void>((_) {}),
+        overlay.stdin.done,
+      ]);
+    } finally {
+      await requests.cancel();
+      await overlay.stdin.close();
+    }
+  } on IOException {
+  }
+}

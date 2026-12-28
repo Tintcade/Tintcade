@@ -30,7 +30,7 @@ Future<List<_SteamSession>> _readAccounts(File path) async {
     final accounts = <_SteamSession>[];
     for (final item in list) {
       final session = _SteamSession.fromJson(item);
-      if (session.id.isNotEmpty && session.accessToken.isNotEmpty) {
+      if (session.id.isNotEmpty) {
         accounts.add(session);
       }
     }
@@ -58,7 +58,7 @@ Future<void> _writeAccounts(File path, List<_SteamSession> accounts) async {
 }
 
 Future<void> _rememberAccount(_SteamSession session, {Directory? dir}) async {
-  if (session.id.isEmpty || session.accessToken.isEmpty) return;
+  if (session.id.isEmpty) return;
   final path = steamAccountsFile(dir);
   final saved = await _readAccounts(path);
   final next = [
@@ -72,25 +72,9 @@ Future<void> _rememberAccount(_SteamSession session, {Directory? dir}) async {
 Future<SteamAccount?> steamAccount() async {
   final path = steamSessionFile();
   var session = await _readSession(path);
-  if (session == null) return null;
-  if (session.accessToken.isEmpty ||
-      session.webCookie.isEmpty ||
-      (session.avatar.isNotEmpty &&
-          session.name.isNotEmpty &&
-          !session.name.startsWith('Steam user'))) {
-  } else {
-    final profile = await fetchProfileXml(session.id, session.webCookie);
-    if (profile != null) {
-      session.name = profile.$1;
-      session.avatar = profile.$2;
-      await _writeSession(path, session);
-      await _rememberAccount(session);
-    }
-  }
-  if (session.id.isNotEmpty && session.accessToken.isNotEmpty) {
-    return session.account();
-  }
-  return null;
+  if (session == null || session.id.isEmpty) return null;
+  if (!await aureliaAccountDir(session.id).exists()) return null;
+  return session.account();
 }
 
 Future<List<SteamAccount>> steamSavedAccounts({Directory? dir}) async {
@@ -100,13 +84,20 @@ Future<List<SteamAccount>> steamSavedAccounts({Directory? dir}) async {
   }
   try {
     final active = await _readSession(steamSessionFile(dir));
-    if (active != null &&
-        active.id.isNotEmpty &&
-        active.accessToken.isNotEmpty) {
+    if (active != null && active.id.isNotEmpty) {
       byId[active.id] = active;
     }
   } catch (_) {}
-  return [for (final session in byId.values) session.account()];
+  final accounts = [for (final session in byId.values) session.account()];
+  // Hide old web-login accounts once Aurelia profiles exist.
+  if (await aureliaRootDir(dir).exists()) {
+    final saved = <SteamAccount>[];
+    for (final account in accounts) {
+      if (await aureliaAccountDir(account.id, dir).exists()) saved.add(account);
+    }
+    return saved;
+  }
+  return accounts;
 }
 
 Future<SteamAccount> switchSteamAccount(String accountId, {Directory? dir}) async {
@@ -118,59 +109,37 @@ Future<SteamAccount> switchSteamAccount(String accountId, {Directory? dir}) asyn
       break;
     }
   }
-  if (target == null) {
+  if (target == null ||
+      (await aureliaRootDir(dir).exists() &&
+          !await aureliaAccountDir(accountId, dir).exists())) {
     throw PlatformExceptionText('That Steam account is no longer saved.');
   }
   await _writeSession(steamSessionFile(dir), target);
   return target.account();
 }
 
-Future<SteamAccount> steamLogin() async {
-  final cookie = await steamLoginCookie();
-  final creds = steamCredentials(cookie);
-  if (creds == null) {
-    throw PlatformExceptionText('Steam did not return a login token. Try again.');
-  }
-  final (id, accessToken) = creds;
-  final profile = await fetchProfileXml(id, cookie);
-  final name = profile?.$1 ?? fallbackName(id);
-  final avatar = profile?.$2 ?? '';
-  final session = _SteamSession(
-    id: id,
-    name: name,
-    avatar: avatar,
-    accessToken: accessToken,
-    webCookie: cookie,
-  );
-  await _writeSession(steamSessionFile(), session);
-  await _rememberAccount(session);
-  return session.account();
-}
-
 Future<List<SteamGame>> steamGamesCached() async {
   final session = await _readSession(steamSessionFile());
-  if (session == null || session.id.isEmpty) return [];
+  if (session == null ||
+      session.id.isEmpty ||
+      !await aureliaAccountDir(session.id).exists()) {
+    return [];
+  }
   return _cachedGames(steamCacheFile(), session.id);
 }
 
 Future<List<SteamGame>> steamGames() async {
   final session = await _readSession(steamSessionFile());
-  if (session == null) {
+  if (session == null ||
+      session.id.isEmpty ||
+      !await aureliaAccountDir(session.id).exists()) {
     throw PlatformExceptionText('Log in to Steam first.');
   }
-  if (session.id.isEmpty || session.accessToken.isEmpty) {
-    throw PlatformExceptionText('Log in to Steam first.');
-  }
-  final cacheFile = steamCacheFile();
-  final familyFuture = fetchFamilyGames(session.accessToken, session.id);
-  final owned = await fetchOwnedGames(session.accessToken, session.id);
-  final client = await fetchClientApps(session.accessToken);
-  final family = await familyFuture;
-  var games = owned;
-  if (client != null) games = mergeSteamGames(games, client);
-  if (family != null) games = mergeSteamGames(games, family);
+  final accountDir = aureliaAccountDir(session.id);
+  final body = await _runAurelia(['list'], configDir: accountDir);
+  final games = parseAureliaList(body);
   try {
-    await _storeGamesCache(cacheFile, session.id, games);
+    await _storeGamesCache(steamCacheFile(), session.id, games);
   } catch (_) {}
   return games;
 }
@@ -187,33 +156,35 @@ Future<SteamDetails> steamGameDetails(int appid) async {
     remoteLogo = fetchSteamcmdLogo(appid);
   }
 
+  final hasAurelia =
+      session.id.isNotEmpty && await aureliaAccountDir(session.id).exists();
   SteamDetails details;
-  try {
+  if (hasAurelia) {
+    try {
+      final accountDir = aureliaAccountDir(session.id);
+      final infoBody = await _runAurelia(
+        ['info', '$appid', '--extended'],
+        configDir: accountDir,
+      );
+      String? achievementsBody;
+      try {
+        achievementsBody = await _runAurelia(
+          ['achievements', '$appid'],
+          configDir: accountDir,
+        );
+      } catch (_) {}
+      details = parseAureliaDetails(appid, infoBody, achievementsBody);
+    } catch (error) {
+      final cached = await _cachedDetails(cacheFile, session.id, appid, null);
+      if (cached != null) return cached;
+      details = await fetchStoreDetails(appid);
+    }
+  } else {
     details = await fetchStoreDetails(appid);
-  } catch (e) {
-    final cached = await _cachedDetails(cacheFile, session.id, appid, null);
-    if (cached != null) return cached;
-    rethrow;
   }
   if (details.logo == null || isPlainLogo(appid, details.logo!)) {
     final hashed = localLogo ?? (remoteLogo == null ? null : await remoteLogo);
     if (hashed != null) details.logo = hashed;
-  }
-  if (details.achievementTotal != null) {
-    final data = await fetchSteamAchievements(
-      appid,
-      session.id,
-      session.webCookie,
-    );
-    if (data != null) {
-      final total = data.total ?? details.achievementTotal!;
-      if (total > 0) details.achievementTotal = total;
-      if (data.items.isNotEmpty) details.achievementItems = data.items;
-      if (data.unlocked != null) {
-        final count = data.unlocked! < total ? data.unlocked! : total;
-        details.achievements = [count, total];
-      }
-    }
   }
   try {
     await _storeDetailsCache(cacheFile, session.id, appid, details);
@@ -237,6 +208,10 @@ Future<void> steamLogout({Directory? dir}) async {
     await steamCacheFile(dir).delete();
   } catch (_) {}
   if (active != null && active.id.isNotEmpty) {
+    try {
+      final accountDir = aureliaAccountDir(active.id, dir);
+      if (await accountDir.exists()) await accountDir.delete(recursive: true);
+    } catch (_) {}
     final path = steamAccountsFile(dir);
     final saved = await _readAccounts(path);
     final next = [

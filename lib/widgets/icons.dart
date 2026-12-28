@@ -23,6 +23,7 @@ const _symbolIcons = <String, IconData>{
   'notifications': Icons.notifications_rounded,
   'person': Icons.person_rounded,
   'play_arrow': Icons.play_arrow_rounded,
+  'push_pin': Icons.push_pin_rounded,
   'schedule': Icons.schedule_rounded,
   'search': Icons.search_rounded,
   'settings': Icons.settings_rounded,

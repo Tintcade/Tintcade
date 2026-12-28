@@ -46,3 +46,9 @@ Directory tintcadeAppsDir() {
   final data = env['XDG_DATA_HOME'] ?? '$home/.local/share';
   return Directory('$data/Tintcade/Apps');
 }
+
+Directory aureliaRootDir([Directory? dir]) =>
+    Directory('${(dir ?? configDir()).path}/aurelia');
+
+Directory aureliaAccountDir(String accountId, [Directory? dir]) =>
+    Directory('${aureliaRootDir(dir).path}/accounts/$accountId');

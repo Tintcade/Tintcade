@@ -90,16 +90,20 @@ String? localLibraryLogoIn(String root, int appid) {
   }
 }
 
+List<String> _linuxSteamRoots(String home) => [
+  '$home/.steam/steam',
+  '$home/.steam/root',
+  '$home/.local/share/Steam',
+  '$home/.var/app/com.valvesoftware.Steam/.local/share/Steam',
+];
+
 List<String> steamInstallRoots() {
   final roots = <String>[];
   final env = Platform.environment;
   final home = env['HOME'];
   if (home != null) {
     roots.addAll([
-      '$home/.steam/steam',
-      '$home/.steam/root',
-      '$home/.local/share/Steam',
-      '$home/.var/app/com.valvesoftware.Steam/.local/share/Steam',
+      ..._linuxSteamRoots(home),
       '$home/Library/Application Support/Steam',
     ]);
   }

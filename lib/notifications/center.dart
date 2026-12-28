@@ -24,6 +24,16 @@ class NotificationCenter extends ChangeNotifier {
   final List<AppNotification> _items = [];
   int _nextId = 1;
   int _unread = 0;
+  ({String message, double? progress})? _pinned;
+
+  ({String message, double? progress})? get pinned => _pinned;
+
+  void pinProgress(String? message, [double? progress]) {
+    final next = message == null ? null : (message: message, progress: progress);
+    if (next == _pinned) return;
+    _pinned = next;
+    notifyListeners();
+  }
 
   List<AppNotification> get items => List.unmodifiable(_items);
   int get unread => _unread;

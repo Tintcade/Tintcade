@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'center.dart';
+import 'setup_progress.dart';
 
 class NotificationToasts extends StatefulWidget {
   const NotificationToasts({
@@ -105,12 +106,22 @@ class _NotificationToastsState extends State<NotificationToasts> {
 
   @override
   Widget build(BuildContext context) {
-    if (_toasts.isEmpty) return const SizedBox.shrink();
     final reduced = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
+        ListenableBuilder(
+          listenable: notifications,
+          builder: (context, _) {
+            final pinned = notifications.pinned;
+            if (pinned == null) return const SizedBox.shrink();
+            return SetupProgress(
+              message: pinned.message,
+              progress: pinned.progress,
+            );
+          },
+        ),
         for (final item in _toasts)
           _ToastTile(
             key: ValueKey(item.id),

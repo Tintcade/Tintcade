@@ -3,9 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
+
 import 'achievements.dart';
+import 'config.dart';
+import 'game_process.dart';
 import 'paths.dart';
-import 'platform.dart' show PlatformExceptionText, steamLoginCookie;
+import 'platform.dart' show PlatformExceptionText, errorText;
+import 'steam/installer.dart';
 
 part 'steam/text.dart';
 part 'steam/store_match.dart';
@@ -13,6 +18,12 @@ part 'steam/parse_games.dart';
 part 'steam/http.dart';
 part 'steam/logos.dart';
 part 'steam/installed.dart';
+part 'steam/cleanup.dart';
+part 'steam/steam_client_installer.dart';
+part 'steam/steam_client.dart';
+part 'steam/settings.dart';
+part 'steam/integrated.dart';
+part 'steam/aurelia.dart';
 part 'steam/details.dart';
 part 'steam/achievements.dart';
 part 'steam/cache.dart';
@@ -48,6 +59,8 @@ class SteamGame {
     required this.wide,
     this.icon,
     this.lastPlayedAt,
+    this.installed = false,
+    this.installPath,
   });
 
   final int appid;
@@ -57,6 +70,8 @@ class SteamGame {
   final String wide;
   String? icon;
   int? lastPlayedAt;
+  bool installed;
+  String? installPath;
 
   Map<String, dynamic> toJson() => {
         'appid': appid,
@@ -66,6 +81,8 @@ class SteamGame {
         'wide': wide,
         'icon': icon,
         'lastPlayedAt': lastPlayedAt,
+        'installed': installed,
+        'installPath': installPath,
       };
 
   factory SteamGame.fromJson(dynamic raw) {
@@ -78,6 +95,9 @@ class SteamGame {
       wide: map['wide'] is String ? map['wide'] as String : '',
       icon: map['icon'] is String ? map['icon'] as String : null,
       lastPlayedAt: _asInt(map['lastPlayedAt']),
+      installed: map['installed'] == true,
+      installPath:
+          map['installPath'] is String ? map['installPath'] as String : null,
     );
   }
 }

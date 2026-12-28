@@ -1,13 +1,14 @@
 part of '../game_library.dart';
 
 Game steamGame(SteamGame entry, {InstalledSteamGame? installed}) {
+  final installPath = installed?.installPath ?? entry.installPath;
   return Game(
     id: -entry.appid,
     name: entry.name,
     store: 'Steam',
     steamAppId: entry.appid,
-    installPath: installed?.installPath,
-    installed: installed != null,
+    installPath: installPath,
+    installed: installed != null || entry.installed,
     favorite: false,
     art: GameArt(
       cover: entry.cover,

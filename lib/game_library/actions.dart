@@ -12,10 +12,9 @@ Future<GameProcess> startGame(Game game) async {
   final steamId = game.steamId;
   if (game.store == 'Steam' &&
       steamId != null &&
-      game.installPath != null &&
-      game.installPath!.isNotEmpty) {
-    await launchSteamGame(steamId);
-    throw PlatformExceptionText('Opened the game in Steam.');
+      (game.installed ||
+          (game.installPath != null && game.installPath!.isNotEmpty))) {
+    return launchSteamGame(steamId);
   }
   final epic = game.epic;
   if (epic != null && epic.installPath != null) {

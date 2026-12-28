@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'game_library.dart';
@@ -8,9 +10,23 @@ import 'widgets.dart';
 
 enum _Phase { starting, running, stopping }
 
+const _killDelay = Duration(seconds: 3);
+
 class _Session {
   final phase = ValueNotifier(_Phase.starting);
+  final killReady = ValueNotifier(false);
   GameProcess? process;
+  Timer? _killTimer;
+
+  void startKillDelay() {
+    _killTimer?.cancel();
+    killReady.value = false;
+    _killTimer = Timer(_killDelay, () => killReady.value = true);
+  }
+
+  void cancelKillDelay() {
+    _killTimer?.cancel();
+  }
 }
 
 final _sessions = ValueNotifier(<int, _Session>{});
@@ -47,13 +63,18 @@ class GameAction extends StatelessWidget {
         icon: message.startsWith('Opened ') ? 'play_arrow' : 'error',
       );
     } finally {
+      session.cancelKillDelay();
       _sessions.value = {..._sessions.value}..remove(_key);
     }
   }
 
-  Future<void> _stop(BuildContext context, _Session session) async {
-    final force = session.phase.value == _Phase.stopping;
+  Future<void> _stop(
+    BuildContext context,
+    _Session session, {
+    required bool force,
+  }) async {
     if (force) {
+      if (!session.killReady.value) return;
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -74,7 +95,10 @@ class GameAction extends StatelessWidget {
       );
       if (confirmed != true || _sessions.value[_key] != session) return;
     }
-    session.phase.value = _Phase.stopping;
+    if (session.phase.value != _Phase.stopping) {
+      session.phase.value = _Phase.stopping;
+      session.startKillDelay();
+    }
     try {
       if (!await session.process!.signal(force) &&
           _sessions.value[_key] == session) {
@@ -109,16 +133,32 @@ class GameAction extends StatelessWidget {
       }
       return ValueListenableBuilder(
         valueListenable: session.phase,
-        builder: (context, phase, _) => CssButton(
-          label: switch (phase) {
-            _Phase.starting => 'Starting…',
-            _Phase.running => 'Stop',
-            _Phase.stopping => 'Kill',
-          },
-          kind: CssButtonKind.filled,
-          enabled: phase != _Phase.starting,
-          onTap: () => _stop(context, session),
-        ),
+        builder: (context, phase, _) {
+          if (phase == _Phase.starting) {
+            return CssButton(
+              label: 'Launching…',
+              kind: CssButtonKind.filled,
+              enabled: false,
+              onTap: null,
+            );
+          }
+          if (phase == _Phase.running) {
+            return CssButton(
+              label: 'Stop',
+              kind: CssButtonKind.filled,
+              onTap: () => _stop(context, session, force: false),
+            );
+          }
+          return ValueListenableBuilder(
+            valueListenable: session.killReady,
+            builder: (context, ready, _) => CssButton(
+              label: 'Kill',
+              kind: CssButtonKind.filled,
+              enabled: ready,
+              onTap: ready ? () => _stop(context, session, force: true) : null,
+            ),
+          );
+        },
       );
     },
   );

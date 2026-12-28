@@ -127,6 +127,19 @@ Config normalizeConfig(dynamic raw) {
     startInBigPicture:
         _bool(bigPicture['startInBigPicture'], d.startInBigPicture),
     startup: StartupConfig(
+      integratedSteam: _bool(
+        startup['integratedSteam'],
+        d.startup.integratedSteam,
+      ),
+      steamSource: _oneOf(
+        startup['steamSource'],
+        steamSources,
+        d.startup.steamSource,
+      ),
+      steamPromptDone: _bool(
+        startup['steamPromptDone'],
+        d.startup.steamPromptDone,
+      ),
       openAtLogin: _bool(startup['openAtLogin'], d.startup.openAtLogin),
       minimizeToTray: _bool(startup['minimizeToTray'], d.startup.minimizeToTray),
       whenGameLaunches: _oneOf(

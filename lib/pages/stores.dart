@@ -12,6 +12,7 @@ import '../tokens.dart';
 import '../widgets.dart';
 import 'dialogs/account_picker_dialog.dart';
 import 'dialogs/epic_code_dialog.dart';
+import 'dialogs/steam_login_dialog.dart';
 
 class StoresView extends StatefulWidget {
   const StoresView({
@@ -43,7 +44,8 @@ class _StoresViewState extends State<StoresView> {
     steamAccount().then((account) {
       if (!mounted) return;
       setState(() => _steam = account);
-      _setStore('Steam', account != null);
+      // Setup can select Steam before the first desktop or web sign-in.
+      if (account != null) _setStore('Steam', true);
     }).catchError((Object error) {
       notifications.notify(
         title: 'Steam',
@@ -93,8 +95,21 @@ class _StoresViewState extends State<StoresView> {
       _busy = 'Steam-login';
     });
     try {
-      final account = await steamLogin();
-      if (!mounted) return;
+      final result = await showDialog<Object>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => const SteamLoginDialog(),
+      );
+      if (!mounted || result == null) return;
+      if (result is! SteamAccount) {
+        notifications.notify(
+          title: 'Steam sign in failed',
+          body: errorText(result),
+          icon: 'error',
+        );
+        return;
+      }
+      final account = result;
       setState(() => _steam = account);
       _setStore('Steam', true);
       await _refreshSavedAccounts();
@@ -106,10 +121,9 @@ class _StoresViewState extends State<StoresView> {
         icon: 'storefront',
       );
     } catch (error) {
-      final message = errorText(error);
       notifications.notify(
         title: 'Steam sign in failed',
-        body: message,
+        body: errorText(error),
         icon: 'error',
       );
     } finally {
@@ -365,7 +379,7 @@ class _StoresViewState extends State<StoresView> {
         _busy == 'Steam-logout' ||
         _busy == 'Steam-switch';
     final steamStatus = _busy == 'Steam-login'
-        ? 'Waiting for the Steam login window…'
+        ? 'Waiting for Steam sign in…'
         : _busy == 'Steam-logout'
             ? 'Logging out…'
             : _busy == 'Steam-switch'
@@ -374,7 +388,7 @@ class _StoresViewState extends State<StoresView> {
                     ? 'Logged in as ${steam.name}'
                     : 'Not connected');
     final steamBusyLabel = _busy == 'Steam-login'
-        ? 'Opening Steam…'
+        ? 'Signing in…'
         : _busy == 'Steam-logout'
             ? 'Logging out…'
             : 'Switching…';

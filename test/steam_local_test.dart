@@ -107,7 +107,7 @@ void main() {
     expect(normalizeConfig(on.toJson()).library.ignoreTintcadeSystem, isTrue);
   });
 
-  test('steam launch uri', () {
-    expect(steamLaunchUri(730), 'steam://launch/730');
+  test('steam launch args', () {
+    expect(steamLaunchArgs(730), ['-applaunch', '730']);
   });
 }

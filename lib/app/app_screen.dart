@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:material_ui/material_ui.dart';
@@ -63,10 +64,26 @@ class _AppScreenState extends State<AppScreen> {
   bool _playing = false;
   bool _userPaused = false;
   bool _musicSyncing = false;
+  late final AppLifecycleListener _lifecycle;
+  bool _steamDialogOpen = false;
+  bool _steamPromptOpen = false;
+  String? _lastSteamClientError;
+  Future<void> _saving = Future.value();
 
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onExitRequested: () async {
+      await Future.wait([
+        _saving,
+        integratedSteam.configure(enabled: false, start: false),
+        steamClient.configure(enabled: false, source: steamSourceIntegrated),
+      ]);
+      return AppExitResponse.exit;
+    });
+    integratedSteam.addListener(_checkSteam);
+    steamClient.addListener(_checkSteamClient);
+    _pinProgress();
     _initAudio();
     _loadConfig();
   }
@@ -145,8 +162,177 @@ class _AppScreenState extends State<AppScreen> {
     notifications.enabled = loaded.soundNotifications;
     if (!mounted) return;
     setState(() => _config = loaded);
+    _syncSteam(loaded);
     _loadLibrary();
     _checkLoadingDone();
+  }
+
+  void _syncSteam(Config config) {
+    unawaited(integratedSteam.configure(
+      enabled: config.stores.contains('Steam'),
+      start: config.firstSetupCompleted,
+    ));
+  }
+
+  void _pinProgress() {
+    final client = steamClient.value;
+    final status = integratedSteam.value;
+    final message = client.message ?? status.message;
+    final progress = client.message != null ? client.progress : status.progress;
+    final settingUp = _phase == Phase.loading ||
+        _phase == Phase.loadingFade ||
+        _phase == Phase.setup;
+    notifications.pinProgress(
+      message ?? (settingUp ? 'Setting up Tintcade…' : null),
+      progress,
+    );
+  }
+
+  void _checkSteamClient() {
+    _pinProgress();
+    final error = steamClient.value.error;
+    if (error == null) {
+      _lastSteamClientError = null;
+      return;
+    }
+    if (_phase != Phase.complete || error == _lastSteamClientError) return;
+    _lastSteamClientError = error;
+    notifications.notify(
+      title: 'Steam client',
+      body: error,
+      icon: 'error',
+    );
+  }
+
+  void _syncSteamClient(Config config) {
+    if (_phase != Phase.complete) return;
+    unawaited(steamClient.configure(
+      enabled: config.firstSetupCompleted && config.stores.contains('Steam'),
+      source: config.startup.steamSource,
+    ));
+  }
+
+  Future<void> _prepareSteamClient() async {
+    if (_phase != Phase.complete) return;
+    var config = _config;
+    if (config == null) return;
+    if (!config.stores.contains('Steam')) {
+      _syncSteamClient(config);
+      return;
+    }
+    if (!config.startup.steamPromptDone) {
+      final existing = findExistingSteamRoot();
+      var source = steamSourceIntegrated;
+      if (existing != null) {
+        final useExisting = await _askSteamSource(existing);
+        if (!mounted || useExisting == null) return;
+        source = useExisting ? steamSourceExisting : steamSourceIntegrated;
+      }
+      config = config.copyWith(
+        startup: config.startup.copyWith(
+          steamSource: source,
+          steamPromptDone: true,
+        ),
+      );
+      _changeConfig(config);
+    } else if (config.startup.steamSource == steamSourceExisting &&
+        findExistingSteamRoot() == null) {
+      config = config.copyWith(
+        startup: config.startup.copyWith(
+          steamSource: steamSourceIntegrated,
+          steamPromptDone: true,
+        ),
+      );
+      _changeConfig(config);
+    }
+    _syncSteamClient(config);
+  }
+
+  Future<bool?> _askSteamSource(String root) {
+    if (_steamPromptOpen) return Future.value(null);
+    _steamPromptOpen = true;
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        elevation: 0,
+        shadowColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        backgroundColor: C.surfaceContainerHigh,
+        title: const Text('Use your installed Steam?'),
+        content: Text(
+          'Tintcade found Steam at $root. Use your Steam instead of downloading Tintcade Steam into Apps?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Download Tintcade Steam'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Use installed Steam'),
+          ),
+        ],
+      ),
+    ).whenComplete(() => _steamPromptOpen = false);
+  }
+
+  void _checkSteam() {
+    _pinProgress();
+    final status = integratedSteam.value;
+    if (_phase != Phase.complete || _steamDialogOpen ||
+        (!status.conflict && status.error == null)) {
+      return;
+    }
+    if (_config?.stores.contains('Steam') != true) {
+      notifications.notify(
+        title: 'Aurelia could not be prepared',
+        body: status.error ?? '',
+        icon: 'error',
+      );
+      return;
+    }
+    _steamDialogOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      if (integratedSteam.value != status) {
+        _steamDialogOpen = false;
+        _checkSteam();
+        return;
+      }
+      final retry = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            elevation: 0,
+            backgroundColor: C.surfaceContainerHigh,
+            title: const Text('Aurelia could not be prepared'),
+            content: Text(status.conflict
+                ? 'Steam is already running. Save any open games, then close Steam '
+                    'to let Tintcade use Aurelia.'
+                : status.error!),
+            actions: [
+              TextButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Close'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+      _steamDialogOpen = false;
+      if (!mounted) return;
+      if (retry == true) {
+        unawaited(integratedSteam.retry());
+      }
+    });
   }
 
   void _preloadArt(List<Game> games, int token) {
@@ -280,6 +466,8 @@ class _AppScreenState extends State<AppScreen> {
   void _setPhase(Phase next) {
     if (!mounted) return;
     setState(() => _phase = next);
+    _checkSteam();
+    if (next == Phase.complete) unawaited(_prepareSteamClient());
     if (next == Phase.loadingFade) {
       _fadeTimer?.cancel();
       _fadeTimer = Timer(const Duration(milliseconds: 420), _afterLoadingFade);
@@ -371,11 +559,23 @@ class _AppScreenState extends State<AppScreen> {
     final ignoreTintcadeChanged = _config?.library.ignoreTintcadeSystem !=
         next.library.ignoreTintcadeSystem;
     notifications.enabled = next.soundNotifications;
+    _syncSteam(next);
+    _syncSteamClient(next);
     setState(() => _config = next);
     if (epicChanged || steamArtChanged || ignoreTintcadeChanged) {
       _reloadLibrary();
     }
-    unawaited(saveConfig(next).catchError((_) => next));
+    _saving = _saving.then((_) async {
+      try {
+        await saveConfig(next);
+      } catch (error) {
+        notifications.notify(
+          title: 'Could not save settings',
+          body: errorText(error),
+          icon: 'error',
+        );
+      }
+    });
   }
 
   void _reloadLibrary() {
@@ -385,6 +585,15 @@ class _AppScreenState extends State<AppScreen> {
 
   @override
   void dispose() {
+    integratedSteam.removeListener(_checkSteam);
+    steamClient.removeListener(_checkSteamClient);
+    notifications.pinProgress(null);
+    _lifecycle.dispose();
+    unawaited(integratedSteam.configure(enabled: false, start: false));
+    unawaited(steamClient.configure(
+      enabled: false,
+      source: steamSourceIntegrated,
+    ));
     _fadeTimer?.cancel();
     _pageTimer?.cancel();
     _playerSub?.cancel();
@@ -446,9 +655,13 @@ class _AppScreenState extends State<AppScreen> {
         if (_phase == Phase.setup && _config != null) {
           children.add(Positioned.fill(
             key: const ValueKey('setup'),
+            top: (720.0 - _size.height).clamp(0.0, 52.0),
             child: Setup(
               config: _config!,
-              onChange: (next) => setState(() => _config = next),
+              onChange: (next) {
+                setState(() => _config = next);
+                _syncSteam(next);
+              },
               onFinish: () {
                 _reloadLibrary();
                 _setPhase(Phase.restoring);
@@ -510,19 +723,6 @@ class _AppScreenState extends State<AppScreen> {
           ));
         }
 
-        if (_phase == Phase.complete && _config != null) {
-          children.add(Positioned(
-            key: const ValueKey('toasts'),
-            top: 100,
-            right: L.margin,
-            child: NotificationToasts(
-              enabled: _config!.soundNotifications,
-              soundEnabled: _config!.soundUiSounds,
-              volume: _config!.volume / 100,
-            ),
-          ));
-        }
-
         final hideSound = _phase == Phase.loading ||
             _phase == Phase.loadingFade ||
             _phase == Phase.expanding ||
@@ -538,6 +738,19 @@ class _AppScreenState extends State<AppScreen> {
             child: SoundButton(playing: _playing, onTap: _toggleMusic),
           ));
         }
+
+        final inShell = _phase == Phase.complete;
+        children.add(Positioned(
+          key: const ValueKey('notifications'),
+          top: inShell ? 100 : 16,
+          right: inShell && _size.width >= 520 ? L.margin : 16,
+          width: math.min(340.0, math.max(0.0, _size.width - 32)),
+          child: NotificationToasts(
+            enabled: inShell && _config!.soundNotifications,
+            soundEnabled: _config?.soundUiSounds ?? false,
+            volume: (_config?.volume ?? 0) / 100,
+          ),
+        ));
 
         return SizedBox.expand(
           child: ColoredBox(

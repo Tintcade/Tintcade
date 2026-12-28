@@ -142,3 +142,5 @@ install(PROGRAMS "${LEGENDARY_DIR}/legendary_linux_${LEGENDARY_ARCH}"
   DESTINATION libexec RENAME legendary COMPONENT Runtime)
 install(FILES "${LEGENDARY_DIR}/LICENSE" "${LEGENDARY_DIR}/README.md"
   DESTINATION data/licenses/legendary COMPONENT Runtime)
+install(PROGRAMS "$<TARGET_FILE:tintcade-game-overlay>"
+  DESTINATION libexec COMPONENT Runtime)

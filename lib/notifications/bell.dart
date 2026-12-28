@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'center.dart';
+import 'setup_progress.dart';
 
 class NotificationBell extends StatefulWidget {
   const NotificationBell({super.key});
@@ -178,6 +179,7 @@ class _NotificationPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final items = notifications.items;
+    final pinned = notifications.pinned;
     return Container(
       width: 380,
       constraints: const BoxConstraints(maxHeight: 440),
@@ -215,7 +217,15 @@ class _NotificationPanel extends StatelessWidget {
               ],
             ),
           ),
-          if (items.isEmpty)
+          if (pinned != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+              child: SetupProgress(
+                message: pinned.message,
+                progress: pinned.progress,
+              ),
+            ),
+          if (items.isEmpty && pinned == null)
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
               child: Column(
@@ -248,8 +258,8 @@ class _NotificationPanel extends StatelessWidget {
                   ),
                 ],
               ),
-            )
-          else
+            ),
+          if (items.isNotEmpty)
             Flexible(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),

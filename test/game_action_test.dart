@@ -23,13 +23,10 @@ void main() {
     );
     final exit = Completer<void>();
     final signals = <bool>[];
+    final launchGate = Completer<GameProcess>();
     final control = GameAction(
       game: game,
-      launch: (_) async => GameProcess(exit.future, (force) async {
-        signals.add(force);
-        if (force) exit.complete();
-        return true;
-      }),
+      launch: (_) => launchGate.future,
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -37,9 +34,26 @@ void main() {
       ),
     );
     await tester.tap(find.text('Play').first);
+    await tester.pump();
+    expect(find.text('Launching…'), findsNWidgets(2));
+    launchGate.complete(
+      GameProcess(exit.future, (force) async {
+        signals.add(force);
+        if (force) exit.complete();
+        return true;
+      }),
+    );
     await tester.pumpAndSettle();
     expect(find.text('Stop'), findsNWidgets(2));
     await tester.tap(find.text('Stop').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Stop'), findsNothing);
+    expect(find.text('Kill'), findsNWidgets(2));
+    await tester.tap(find.text('Kill').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Cancel'), findsNothing);
+    expect(signals, [false]);
+    await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Kill').first);
     await tester.pumpAndSettle();

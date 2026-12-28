@@ -9,6 +9,7 @@ const launchBehaviors = [
   'Minimize launcher',
   'Hide in tray',
 ];
+const steamSources = ['integrated', 'existing'];
 
 class WallpaperConfig {
   const WallpaperConfig({required this.name, required this.color});
@@ -150,21 +151,33 @@ class LibraryConfig {
 
 class StartupConfig {
   const StartupConfig({
+    this.integratedSteam = true,
+    this.steamSource = 'integrated',
+    this.steamPromptDone = false,
     required this.openAtLogin,
     required this.minimizeToTray,
     required this.whenGameLaunches,
   });
 
+  final bool integratedSteam;
+  final String steamSource;
+  final bool steamPromptDone;
   final bool openAtLogin;
   final bool minimizeToTray;
   final String whenGameLaunches;
 
   StartupConfig copyWith({
+    bool? integratedSteam,
+    String? steamSource,
+    bool? steamPromptDone,
     bool? openAtLogin,
     bool? minimizeToTray,
     String? whenGameLaunches,
   }) {
     return StartupConfig(
+      integratedSteam: integratedSteam ?? this.integratedSteam,
+      steamSource: steamSource ?? this.steamSource,
+      steamPromptDone: steamPromptDone ?? this.steamPromptDone,
       openAtLogin: openAtLogin ?? this.openAtLogin,
       minimizeToTray: minimizeToTray ?? this.minimizeToTray,
       whenGameLaunches: whenGameLaunches ?? this.whenGameLaunches,
@@ -172,6 +185,9 @@ class StartupConfig {
   }
 
   Map<String, dynamic> toJson() => {
+        'integratedSteam': integratedSteam,
+        'steamSource': steamSource,
+        'steamPromptDone': steamPromptDone,
         'openAtLogin': openAtLogin,
         'minimizeToTray': minimizeToTray,
         'whenGameLaunches': whenGameLaunches,

@@ -205,7 +205,6 @@ class _SetupState extends State<Setup> with TickerProviderStateMixin {
                       ],
                     ),
                   );
-                  if (scrollable) return SingleChildScrollView(child: content);
                   return content;
                 },
               ),
@@ -220,14 +219,19 @@ class _SetupState extends State<Setup> with TickerProviderStateMixin {
     final gap = const SizedBox(height: 8);
     switch (_step) {
       case 0:
-        return AccountGrid(
-          stores: stores,
-          onToggle: (name) {
-            final next = stores.contains(name)
-                ? [...stores.where((s) => s != name)]
-                : [...stores, name];
-            _update(config.copyWith(stores: next));
-          },
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AccountGrid(
+              stores: stores,
+              onToggle: (name) {
+                final next = stores.contains(name)
+                    ? [...stores.where((s) => s != name)]
+                    : [...stores, name];
+                _update(config.copyWith(stores: next));
+              },
+            ),
+          ],
         );
       case 1:
         return LibraryStep(
