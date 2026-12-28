@@ -27,6 +27,8 @@ class GameDetail extends StatefulWidget {
     required this.useGameBackground,
     this.steamGridDbKey = '',
     this.logoOnRight = false,
+    this.showProton = false,
+    this.onRemoved,
   });
 
   final Game game;
@@ -36,6 +38,8 @@ class GameDetail extends StatefulWidget {
   final bool useGameBackground;
   final String steamGridDbKey;
   final bool logoOnRight;
+  final bool showProton;
+  final VoidCallback? onRemoved;
 
   @override
   State<GameDetail> createState() => _GameDetailState();
@@ -47,6 +51,7 @@ class _GameDetailState extends State<GameDetail> {
   bool _busy = false;
   bool _logoFailed = false;
   bool _menuOpen = false;
+  bool _uninstalling = false;
   bool _menuHovered = false;
   final bool _menuPressed = false;
   final OverlayPortalController _menuPortal = OverlayPortalController();
@@ -126,6 +131,63 @@ class _GameDetailState extends State<GameDetail> {
         body: errorText(e),
         icon: 'error',
       );
+    }
+  }
+
+  Future<void> _uninstall() async {
+    final game = widget.game;
+    final method = uninstallMethod(game);
+    _setMenu(false);
+    if (_uninstalling || method == null) return;
+    void notify(String body, {String icon = 'delete'}) =>
+        notifications.notify(title: game.name, body: body, icon: icon);
+    if (isGameActive(game)) {
+      notify('Close the game first.', icon: 'error');
+      return;
+    }
+    // Steam asks by itself.
+    if (method != UninstallMethod.steam) {
+      final local = method == UninstallMethod.local;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(
+            local ? 'Remove ${game.name}?' : 'Uninstall ${game.name}?',
+          ),
+          content: Text(
+            local
+                ? 'It will only disappear from Tintcade. The game files stay on your computer.'
+                : 'The game files will be deleted. Saves that are not in the cloud may be lost.',
+          ),
+          actions: [
+            TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(local ? 'Remove' : 'Uninstall'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    } else {
+      notify('Confirm in the Steam window that opens.');
+    }
+    _uninstalling = true;
+    try {
+      if (await uninstallGame(game)) {
+        notify(method == UninstallMethod.local
+            ? 'Removed from Tintcade.'
+            : 'Uninstalled.');
+        if (mounted) widget.onRemoved?.call();
+      }
+    } catch (error) {
+      notify(errorText(error), icon: 'error');
+    } finally {
+      _uninstalling = false;
     }
   }
 
@@ -364,6 +426,9 @@ class _GameDetailState extends State<GameDetail> {
                 ],
               ),
             );
+          }
+          if (widget.showProton && game.steamId != null) {
+            infoChildren.add(ProtonCard(appid: game.steamId!));
           }
           final about = game.description.isNotEmpty;
           final achieve = hasAchievements(game);
@@ -613,6 +678,20 @@ class _GameDetailState extends State<GameDetail> {
                               horizontalPadding: 14,
                               onTap: _openArtEditor,
                             ),
+                            if (uninstallMethod(game) case final method?) ...[
+                              const SizedBox(height: 2),
+                              CssButton(
+                                label: method == UninstallMethod.local
+                                    ? 'Remove from Tintcade'
+                                    : 'Uninstall',
+                                icon: 'delete',
+                                kind: CssButtonKind.text,
+                                borderRadius: S.m,
+                                height: 40,
+                                horizontalPadding: 14,
+                                onTap: _uninstall,
+                              ),
+                            ],
                           ],
                         ),
                       ),

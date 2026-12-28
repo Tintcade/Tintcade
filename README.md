@@ -96,11 +96,11 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [x] Log out from launchers 
 - [x] Switch accounts in launchers
 - [x] SteamGridDB support for cover art and backgrounds
-- [ ] Steam ProtonDB support to see which games launch
+- [x] Steam ProtonDB support to see which games launch
 - [ ] Pick an install method for a game
 - [ ] Install a game from Tintcade
 - [x] Import a game you already have on your PC
-- [ ] Uninstall a game
+- [x] Uninstall a game
 - [ ] Launch a game without opening a launcher
 - [ ] Replace steam by installing it into Tintcode data and launching it headless & without browser
  

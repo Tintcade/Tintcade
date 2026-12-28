@@ -66,6 +66,16 @@ class EpicEntry {
     return 0x100000000 + hash;
   }
 
+  Future<void> uninstall() async {
+    final result = await _runLegendary(
+      ['-y', 'uninstall', app],
+      timeout: const Duration(minutes: 15),
+    );
+    if (result.code != 0) {
+      throw PlatformExceptionText('Legendary could not uninstall $title.');
+    }
+  }
+
   Future<void> launch() async {
     if (launcher == 'legendary') {
       await Process.start(

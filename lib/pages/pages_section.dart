@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -91,6 +92,7 @@ class _PagesSectionState extends State<PagesSection> {
   final List<Timer> _premountTimers = [];
 
   int? get _detailId => widget.detailId;
+  bool get _showProton => Platform.isLinux && widget.config.library.protonDb;
   Game? get _selected {
     for (final game in widget.games) {
       if (game.id == _detailId) return game;
@@ -325,6 +327,7 @@ class _PagesSectionState extends State<PagesSection> {
                 setFilter: (value) => setState(() => _filter = value),
                 onOpen: widget.onOpenGame,
                 scrollController: _controllers[index],
+                showProton: _showProton,
               ),
             ),
           );
@@ -350,6 +353,11 @@ class _PagesSectionState extends State<PagesSection> {
                         widget.config.appearance.gameBackgroundMode != 'Card',
                     steamGridDbKey: widget.config.library.steamGridDbKey,
                     logoOnRight: widget.config.appearance.logoOnRight,
+                    showProton: _showProton,
+                    onRemoved: () {
+                      widget.onBack();
+                      widget.onReloadLibrary();
+                    },
                   )
                 : Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
