@@ -126,6 +126,9 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [ ] Purchase games from both stores
 - [ ] Trade Items on Steam
 - [ ] See prices of games from platforms
+- [ ] Steam/Epic wallet
+- [ ] Epic Points
+- [ ] Gift Games
  
 </details>
  
