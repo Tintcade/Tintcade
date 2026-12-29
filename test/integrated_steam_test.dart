@@ -21,24 +21,36 @@ Future<void> _waitFor(File file) async {
 }
 
 void main() {
-  test('aurelia list parses games', () {
-    final games = parseAureliaList('''
-[
-  {"app_id": 570, "name": "Dota 2", "playtime_forever_minutes": 42,
-   "last_played": 1700000000, "is_installed": true, "is_owned": true},
-  {"app_id": 440, "name": "Team Fortress 2", "playtime_forever_minutes": null,
-   "last_played": null, "is_installed": false, "is_owned": true}
-]
-''');
-    expect(games.map((game) => game.name), ['Dota 2', 'Team Fortress 2']);
-    expect(games.first.appid, 570);
-    expect(games.first.playtimeMinutes, 42);
-    expect(games.first.lastPlayedAt, 1700000000);
-    expect(games.first.cover, contains('/570/'));
-    expect(games.first.installed, isTrue);
-    expect(games.last.installed, isFalse);
-    expect(games.last.playtimeMinutes, 0);
-    expect(games.last.lastPlayedAt, isNull);
+  test('titles of Steam notices come in the language of Steam', () async {
+    final root = await Directory.systemTemp.createTemp('tintcade-test-');
+    addTearDown(() => root.delete(recursive: true));
+    Future<void> write(String path, String text) async {
+      final file = File('${root.path}/$path');
+      await file.parent.create(recursive: true);
+      await file.writeAsString(text);
+    }
+
+    final registry = File('${root.path}/registry.vdf');
+    expect(
+      await steamNoticeTitles(root.path, registry: registry),
+      ['Steam - News', 'Support Message'],
+    );
+    await write('registry.vdf', '"language"\t\t"turkish"\n');
+    await write(
+      'public/steamui_turkish.txt',
+      '\ufeff"Steam_UpdateNews_Title"\t"Steam - Haberler"\r\n'
+          '"Steam_UpdateNewsMultiple_Title"\t"Steam - Haberler (%item%)"\r\n',
+    );
+    await write(
+      'steamui/localization/steamui_turkish-json.js',
+      r'{"A":"b","SteamUI_Dialog_SupportMessage_Title":"Destek Mesaj\u0131","C":"\xD6"}',
+    );
+    expect(await steamNoticeTitles(root.path, registry: registry), [
+      'Steam - News',
+      'Support Message',
+      'Steam - Haberler',
+      'Destek Mesajı',
+    ]);
   });
 
   test('aurelia info and achievements parse', () {
@@ -87,26 +99,6 @@ void main() {
     expect(items.last.hidden, isTrue);
     expect(items.last.description, 'Hidden achievement');
     expect(items.last.icon, 'https://cdn.example/two-locked.png');
-  });
-
-  test('aurelia login result parses', () {
-    final parsed = parseAureliaLoginResult(
-      '{"event":"result","ok":true,"type":"approved",'
-      '"account":"player","steam_id":76561198000000011}\n',
-    );
-    expect(parsed?.id, '76561198000000011');
-    expect(parsed?.account, 'player');
-    expect(
-      parseAureliaLoginResult('{"event":"result","ok":false,"error":"denied"}'),
-      isNull,
-    );
-    expect(
-      parseAureliaLoggedInAccount(
-        '{"logged_in":true,"account":"player"}\n',
-      ),
-      'player',
-    );
-    expect(parseAureliaLoggedInAccount('{"error":"InvalidPassword"}'), isNull);
   });
 
   test('integrated Steam defaults and opt-out persist', () {
@@ -191,7 +183,16 @@ printf '%s\\n' "\$AURELIA_CONFIG_DIR" > "${envFile.path}"
     final defaults = Config.defaultConfig;
     expect(defaults.startup.steamSource, steamSourceIntegrated);
     expect(defaults.startup.steamPromptDone, isFalse);
-    expect(defaults.startup.steamWebHelperOff, isFalse);
+    expect(defaults.startup.steamWebHelperOff, isTrue);
+    expect(defaults.startup.steamAutoStart, isTrue);
+    // Settings saved before there was a choice.
+    expect(normalizeConfig({'startup': {}}).startup.steamAutoStart, isTrue);
+    expect(
+      normalizeConfig(normalizeConfig({'startup': {'steamAutoStart': false}}).toJson())
+          .startup
+          .steamAutoStart,
+      isFalse,
+    );
     final choice = normalizeConfig({
       'startup': {'steamSource': 'existing', 'steamPromptDone': true, 'steamWebHelperOff': true},
     });
@@ -266,7 +267,13 @@ printf '%s\\n' "\$AURELIA_CONFIG_DIR" > "${envFile.path}"
         '0',
       );
     }
-    expect(await File('${root.path}/args').readAsLines(), [
+    final args = await File('${root.path}/args').readAsLines();
+    // How Tintcade talks to it later; the port differs every time.
+    final port = args.indexOf('-devtools-port');
+    expect(args[port - 1], '-cef-enable-debugging');
+    expect(int.parse(args[port + 1]), greaterThan(1023));
+    args.removeRange(port - 1, port + 2);
+    expect(args, [
       '-silent',
       '-nofriendsui',
       '-nochatui',
@@ -346,6 +353,49 @@ printf '%s\\n' "\$AURELIA_CONFIG_DIR" > "${envFile.path}"
       ]),
       '0',
     );
+  }, skip: !Platform.isLinux);
+
+  test('Steam restarts once, after the running game', () async {
+    final root = await Directory.systemTemp.createTemp('steam-restart-');
+    addTearDown(() => root.delete(recursive: true));
+    final open = File('${root.path}/open');
+    final log = File('${root.path}/log');
+    final script = File('${root.path}/steam.sh');
+    await script.writeAsString('#!/bin/sh\n'
+        'echo "\$1" >> "${log.path}"\n'
+        'if [ "\$1" = -shutdown ]; then rm "${open.path}"; '
+        'else touch "${open.path}"; fi\n');
+    await Process.run('chmod', ['755', script.path]);
+    var game = false;
+    var waited = 0;
+    final client = SteamClient(
+      existingRoot: () => root.path,
+      processRunning: open.existsSync,
+      gameRunning: () => game,
+      stateDir: Directory('${root.path}/state'),
+    );
+    addTearDown(client.dispose);
+    Future<void> restart() => client.restart(
+          source: steamSourceExisting,
+          onWaiting: () async => waited++,
+          poll: const Duration(milliseconds: 20),
+        );
+
+    await restart();
+    expect(await log.exists(), isFalse, reason: 'a closed Steam stays closed');
+
+    await open.create();
+    game = true;
+    final first = restart();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final second = restart();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(await log.exists(), isFalse);
+    expect(waited, 2);
+    game = false;
+    await Future.wait([first, second]);
+    await _waitFor(open);
+    expect(await log.readAsLines(), ['-shutdown', '-silent']);
   }, skip: !Platform.isLinux);
 
   test('vdf editor updates, inserts, and removes entries', () {

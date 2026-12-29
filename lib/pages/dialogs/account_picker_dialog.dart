@@ -20,19 +20,26 @@ class AccountPickerDialog extends StatelessWidget {
     required this.store,
     required this.accounts,
     required this.currentId,
+    this.description = 'Pick a saved account or add another one.',
+    this.signOutLabel,
   });
 
   static const addAccount = '__add_account__';
+  static const signOut = '__sign_out__';
+
+  /// Offers to leave the current account too.
+  final String? signOutLabel;
   final String title;
   final String store;
   final List<AccountChoice> accounts;
   final String currentId;
+  final String description;
 
   @override
   Widget build(BuildContext context) {
     return PickerDialog(
       title: title,
-      description: 'Pick a saved account or add another one.',
+      description: description,
       children: [
         if (accounts.isEmpty)
           Padding(
@@ -67,6 +74,14 @@ class AccountPickerDialog extends StatelessWidget {
           onTap: () =>
               Navigator.of(context).pop(AccountPickerDialog.addAccount),
         ),
+        if (signOutLabel case final label?) ...[
+          const SizedBox(height: 8),
+          CssButton(
+            label: label,
+            kind: CssButtonKind.text,
+            onTap: () => Navigator.of(context).pop(AccountPickerDialog.signOut),
+          ),
+        ],
       ],
     );
   }

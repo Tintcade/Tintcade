@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../art_cache.dart';
-import '../steam.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 
@@ -182,83 +181,44 @@ class ProfileAccountRow extends StatelessWidget {
     required this.label,
     required this.name,
     required this.connected,
+    required this.onTap,
+    this.store,
   });
 
   final String label;
   final String name;
   final bool connected;
 
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 58,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: C.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(S.l),
-      ),
-      child: Row(
-        children: [
-          SymbolIcon(
-            'sports_esports',
-            size: 24,
-            color: connected ? C.primary : C.onSurfaceVariant,
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: gs(15, lineHeight: 20 / 15, color: C.onSurface),
-                ),
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style:
-                      gs(12, lineHeight: 16 / 12, color: C.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ),
-          if (connected)
-            const Padding(
-              padding: EdgeInsets.only(left: 10),
-              child: SymbolIcon('check_circle', size: 20, color: C.online),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class ProfileFriendRow extends StatelessWidget {
-  const ProfileFriendRow({super.key, required this.friend});
-
-  final SteamOverlayFriend friend;
+  /// Null while busy.
+  final VoidCallback? onTap;
+  final String? store;
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 44,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2),
+    return Pressable(
+      onTap: onTap,
+      focusRadius: S.l,
+      semanticLabel: '$label, $name',
+      builder: (context, state) => Container(
+        height: 58,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+          color: state.hovered && onTap != null
+              ? C.surfaceContainerHighest
+              : C.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(S.l),
+        ),
         child: Row(
           children: [
-            ProfileAvatar(
-              url: friend.avatar,
-              size: 32,
-              iconSize: 18,
-              background: C.secondaryContainer,
-              foreground: C.onSecondaryContainer,
-            ),
-            const SizedBox(width: 12),
+            if (store case final store?)
+              StoreIcon(store, size: 24)
+            else
+              const SymbolIcon(
+                'account_balance_wallet',
+                size: 24,
+                color: C.onSurfaceVariant,
+              ),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -266,13 +226,13 @@ class ProfileFriendRow extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    friend.name,
+                    label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: gs(14, lineHeight: 18 / 14, color: C.onSurface),
+                    style: gs(15, lineHeight: 20 / 15, color: C.onSurface),
                   ),
                   Text(
-                    friend.group ? 'Steam group' : 'Steam friend',
+                    name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style:
@@ -281,7 +241,128 @@ class ProfileFriendRow extends StatelessWidget {
                 ],
               ),
             ),
+            if (connected)
+              const Padding(
+                padding: EdgeInsets.only(left: 10),
+                child: SymbolIcon('check_circle', size: 20, color: C.online),
+              ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class ProfileFriendRow extends StatelessWidget {
+  const ProfileFriendRow({
+    super.key,
+    required this.name,
+    required this.status,
+    this.avatar = '',
+    this.onTap,
+    this.onAccept,
+    this.onIgnore,
+    this.onMenu,
+    this.selected = false,
+    this.unread = false,
+  });
+
+  final String name;
+  final String status;
+  final String avatar;
+  final VoidCallback? onTap;
+
+  /// Given for a friend request.
+  final VoidCallback? onAccept;
+  final VoidCallback? onIgnore;
+
+  /// A right click, with where it was.
+  final ValueChanged<Offset>? onMenu;
+  final bool selected;
+  final bool unread;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: onTap != null,
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        onSecondaryTapUp: switch (onMenu) {
+          final open? => (details) => open(details.globalPosition),
+          null => null,
+        },
+        borderRadius: BorderRadius.circular(S.m),
+        child: Container(
+          height: 48,
+          decoration: BoxDecoration(
+            color: selected ? fade(C.primary, 0.16) : null,
+            borderRadius: BorderRadius.circular(S.m),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              children: [
+                ProfileAvatar(
+                  url: avatar,
+                  size: 32,
+                  iconSize: 18,
+                  background: C.secondaryContainer,
+                  foreground: C.onSecondaryContainer,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: gs(14, lineHeight: 18 / 14, color: C.onSurface),
+                      ),
+                      Text(
+                        status,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: gs(
+                          12,
+                          lineHeight: 16 / 12,
+                          color: C.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (unread)
+                  Semantics(
+                    label: 'New messages',
+                    child: Container(
+                      width: 10,
+                      height: 10,
+                      margin: const EdgeInsets.symmetric(horizontal: 8),
+                      decoration: const BoxDecoration(
+                        color: C.tertiary,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                if (onAccept case final accept?)
+                  ProfileIconButton(
+                    icon: 'check',
+                    label: 'Accept $name',
+                    onTap: accept,
+                  ),
+                if (onIgnore case final ignore?)
+                  ProfileIconButton(
+                    icon: 'close',
+                    label: 'Ignore $name',
+                    onTap: ignore,
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );

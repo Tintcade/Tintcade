@@ -152,8 +152,10 @@ class _ActiveDownload extends StatelessWidget {
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
         ),
-        content: const Text(
-          'The download will stop. The store may keep partial files.',
+        content: Text(
+          item.store == 'Steam'
+              ? 'Steam stops the download and removes its files.'
+              : 'The download will stop. The store may keep partial files.',
         ),
         actions: [
           TextButton(

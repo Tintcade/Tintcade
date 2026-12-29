@@ -71,22 +71,60 @@ class SteamOverlayProfile {
 
 class SteamOverlayAchievement {
   const SteamOverlayAchievement({
+    this.id = '',
     required this.title,
     this.description = '',
     this.unlocked = false,
+    this.unlockedAt = 0,
+    this.hidden = false,
     this.icon = '',
+    this.progress = 0,
+    this.goal = 0,
+    this.rate,
   });
 
+  final String id;
   final String title;
   final String description;
   final bool unlocked;
+
+  /// Seconds since 1970, or 0 when unknown.
+  final int unlockedAt;
+  final bool hidden;
   final String icon;
+
+  /// Steps done out of [goal], which is 0 for achievements without steps.
+  final int progress;
+  final int goal;
+
+  /// How many players have it, in percent.
+  final double? rate;
+
+  SteamOverlayAchievement copyWith({
+    bool? unlocked,
+    double? rate,
+  }) => SteamOverlayAchievement(
+    id: id,
+    title: title,
+    description: description,
+    unlocked: unlocked ?? this.unlocked,
+    unlockedAt: unlockedAt,
+    hidden: hidden,
+    icon: icon,
+    progress: progress,
+    goal: goal,
+    rate: rate ?? this.rate,
+  );
 
   Map<String, dynamic> toJson() => {
     'title': title,
     'description': description,
     'unlocked': unlocked,
+    'unlockedAt': unlockedAt,
     'icon': icon,
+    'progress': progress,
+    'goal': goal,
+    'rate': ?rate,
   };
 }
 
@@ -98,23 +136,51 @@ class SteamOverlayGameInfo {
     this.achievementsUnlocked = -1,
     this.achievementsTotal = 0,
     this.achievements = const [],
+    this.onSteam = true,
+    this.lastPlayedAt = 0,
   });
 
   final int appid;
   final String name;
+
+  /// Whether Steam has news, guides, achievements and so on for it.
+  final bool onSteam;
+
+  /// Seconds since 1970, for games whose sessions Steam does not count.
+  final int lastPlayedAt;
   final String playtime;
   final int achievementsUnlocked;
   final int achievementsTotal;
   final List<SteamOverlayAchievement> achievements;
 
-  Map<String, dynamic> toJson() => {
-    'appid': appid,
-    'name': name,
-    'playtime': playtime,
-    'achUnlocked': achievementsUnlocked,
-    'achTotal': achievementsTotal,
-    'achievements': [for (final item in achievements) item.toJson()],
-  };
+  /// The same game with a list that includes its totals.
+  SteamOverlayGameInfo withAchievements(List<SteamOverlayAchievement> items) {
+    if (items.isEmpty) return this;
+    return SteamOverlayGameInfo(
+      onSteam: onSteam,
+      lastPlayedAt: lastPlayedAt,
+      appid: appid,
+      name: name,
+      playtime: playtime,
+      achievementsUnlocked: items.where((item) => item.unlocked).length,
+      achievementsTotal: items.length,
+      achievements: items,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    final next = nextAchievement(achievements);
+    return {
+      'appid': appid,
+      'steam': onSteam,
+      'name': name,
+      'playtime': playtime,
+      'achUnlocked': achievementsUnlocked,
+      'achTotal': achievementsTotal,
+      'achievements': [for (final item in achievements) item.toJson()],
+      'next': next == null ? -1 : achievements.indexOf(next),
+    };
+  }
 }
 
 class SteamOverlaySnapshot {
@@ -125,6 +191,7 @@ class SteamOverlaySnapshot {
     required this.groups,
     required this.shortcut,
     required this.social,
+    this.local = const {},
   });
 
   final SteamOverlayGameInfo game;
@@ -134,7 +201,13 @@ class SteamOverlaySnapshot {
   final String shortcut;
   final SteamLocalSocial social;
 
+  /// Everything else that is read from files, see [readOverlayLocalData].
+  final Map<String, dynamic> local;
+
   Map<String, dynamic> toJson() => {
+    ...local,
+    if (game.lastPlayedAt > 0)
+      'lastSession': overlayLastSession(game.lastPlayedAt, DateTime.now()),
     'appid': game.appid,
     'game': game.toJson(),
     'user': user.toJson(),
@@ -226,12 +299,12 @@ String? _nonEmpty(Object? value) {
   return text.isEmpty ? null : text;
 }
 
-/// Reads the active Steam account and cached friends list from a Steam root.
-///
-/// Steam keeps the friends roster in `userdata/<account>/config/localconfig.vdf`
-/// and the currently selected account in `config/loginusers.vdf`, so no
-/// network request or Steam API login is required to populate the overlay.
-SteamLocalSocial readSteamLocalSocial(String root) {
+/// The account Steam last signed in to. Several people can share one Steam root,
+/// so nothing in `userdata` may be read without knowing whose it is.
+({String? id, String? accountId, String? name, String? login})
+    activeSteamLocalAccount(
+  String root,
+) {
   Map<String, dynamic>? users;
   try {
     final file = File('$root/config/loginusers.vdf');
@@ -245,6 +318,7 @@ SteamLocalSocial readSteamLocalSocial(String root) {
   String? activeId;
   String? activeAccountId;
   String? activeName;
+  String? activeLogin;
   if (users != null) {
     var bestTimestamp = -1;
     for (final entry in users.entries) {
@@ -267,6 +341,7 @@ SteamLocalSocial readSteamLocalSocial(String root) {
         activeId = id;
         activeAccountId = accountId;
         activeName = _nonEmpty(map['PersonaName']);
+        activeLogin = _nonEmpty(map['AccountName']);
       }
     }
   }
@@ -291,6 +366,24 @@ SteamLocalSocial readSteamLocalSocial(String root) {
       }
     } catch (_) {}
   }
+  return (
+    id: activeId,
+    accountId: activeAccountId,
+    name: activeName,
+    login: activeLogin,
+  );
+}
+
+/// Reads the active Steam account and cached friends list from a Steam root.
+///
+/// Steam keeps the friends roster in `userdata/<account>/config/localconfig.vdf`
+/// and the currently selected account in `config/loginusers.vdf`, so no
+/// network request or Steam API login is required to populate the overlay.
+SteamLocalSocial readSteamLocalSocial(String root) {
+  final active = activeSteamLocalAccount(root);
+  final activeId = active.id;
+  final activeAccountId = active.accountId;
+  var activeName = active.name;
 
   Map<String, dynamic> friendsBlock = {};
   if (activeAccountId != null) {
@@ -628,14 +721,80 @@ SteamOverlayGameInfo _overlayGameInfo(
   );
 }
 
+/// Playtime, screenshots and notes of a game, for the account Steam uses.
+Map<String, dynamic> readOverlayLocalData(
+  String root,
+  int appid, {
+  OverlayStore? store,
+}) {
+  final account = activeSteamLocalAccount(root).accountId;
+  final local = <String, dynamic>{
+    if (store != null) 'state': store.readState(),
+    if (store != null)
+      'notes': [
+        for (final note in store.readNotes(appid))
+          {'id': note.id, 'text': note.text},
+      ],
+  };
+  if (account == null) return local;
+  try {
+    final played = parseSteamPlayed(
+      File('$root/userdata/$account/config/localconfig.vdf').readAsStringSync(),
+    )[appid];
+    if (played != null) {
+      if (played.minutes > 0) {
+        local['played'] = '${overlayDuration(played.minutes)} played';
+      }
+      final last = played.lastPlayedAt;
+      if (last != null) {
+        local['lastSession'] = overlayLastSession(last, DateTime.now());
+      }
+    }
+  } on Exception {
+    // Steam has not saved anything for this account yet.
+  }
+  local['screenshots'] = [
+    for (final shot in readSteamScreenshots(root, account, appid))
+      {
+        'path': shot.path,
+        'thumbnail': shot.thumbnail,
+        'created': shot.created,
+      },
+  ];
+  try {
+    local['steamNotes'] = [
+      for (final note in parseSteamNotes(
+        // Steam stores the notes of every game under its Notes app.
+        File(
+          '$root/userdata/$account/2371090/remote/notes_$appid',
+        ).readAsStringSync(),
+      ))
+        {'title': note.title, 'text': note.text},
+    ];
+  } on Exception {
+    // This game has none.
+  }
+  return local;
+}
+
 Future<SteamOverlaySnapshot> buildSteamOverlaySnapshot({
   required String root,
   int appid = 0,
   SteamOverlayGameInfo? gameInfo,
   String shortcut = '<Shift>Tab',
+  OverlayStore? store,
 }) async {
   final social = readSteamLocalSocial(root);
-  final game = _overlayGameInfo(appid, root, gameInfo);
+  var game = _overlayGameInfo(appid, root, gameInfo);
+  final account = activeSteamLocalAccount(root).accountId;
+  if (account != null) {
+    game = game.withAchievements(
+      mergeAchievements(
+        readLocalAchievements(root, account, appid),
+        game.achievements,
+      ),
+    );
+  }
   var shortcutLabel = shortcut
       .replaceAll('<Shift>', 'Shift + ')
       .replaceAll('<Control>', 'Ctrl + ')
@@ -649,7 +808,17 @@ Future<SteamOverlaySnapshot> buildSteamOverlaySnapshot({
     groups: social.groups,
     shortcut: shortcutLabel,
     social: social,
+    local: readOverlayLocalData(root, appid, store: store),
   );
+}
+
+/// A shortcut chosen in the overlay itself, which goes before Steam's.
+String? savedOverlayShortcut(Map<String, dynamic> state) {
+  final value = state['shortcut'];
+  return value is String &&
+          RegExp(r'^(<(Shift|Control|Alt|Super)>)+\w+$').hasMatch(value)
+      ? value
+      : null;
 }
 
 void logOverlay(String message) {
@@ -687,13 +856,191 @@ Future<void> setSteamWebHelperRunning(bool running) async {
   }
 }
 
-/// Owns the `tintcade-game-overlay` helper while a Steam game is running.
+/// To be called right before starting Steam: its browser then only runs for the
+/// seconds Steam needs it to log in.
+Future<void> removeSteamWebHelperAfterStart() async {
+  final executable = Platform.isLinux ? _overlayExecutable() : null;
+  if (executable == null) return;
+  try {
+    // Watches the start, and ends by itself.
+    await Process.start(
+      executable,
+      ['--steam-browser', 'off-after-start'],
+      mode: ProcessStartMode.detached,
+    );
+  } catch (error) {
+    logOverlay('could not remove Steam Web Helper: $error');
+  }
+}
+
+/// What the titles of Steam's news and of messages from Steam Support start
+/// with, in the language Steam runs in.
+Future<List<String>> steamNoticeTitles(String root, {File? registry}) async {
+  final languages = {'english'};
+  try {
+    final text = await (registry ?? steamRegistryFile()).readAsString();
+    for (final match in RegExp(r'"language"\s+"([a-z]+)"').allMatches(text)) {
+      languages.add(match[1]!);
+    }
+  } catch (_) {}
+  final titles = {'Steam - News', 'Support Message'};
+  Future<void> find(String path, RegExp pattern) async {
+    try {
+      final text = utf8.decode(
+        await File('$root/$path').readAsBytes(),
+        allowMalformed: true,
+      );
+      final title = pattern.firstMatch(text)?[1]?.replaceAllMapped(
+        RegExp(r'\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4}))'),
+        (match) =>
+            String.fromCharCode(int.parse(match[1] ?? match[2]!, radix: 16)),
+      );
+      if (title != null && title.trim().length > 3) titles.add(title.trim());
+    } catch (_) {}
+  }
+
+  for (final language in languages) {
+    await find(
+      'public/steamui_$language.txt',
+      RegExp(r'"Steam_UpdateNews_Title"\s+"([^"]+)"'),
+    );
+    await find(
+      'steamui/localization/steamui_$language-json.js',
+      RegExp(r'"SteamUI_Dialog_SupportMessage_Title":"([^"]+)"'),
+    );
+  }
+  return titles.toList();
+}
+
+/// To be called right before Steam's browser comes back for a moment: news and
+/// messages from Steam Support then open minimized instead of over the game.
+/// Ends by itself when the browser is gone again.
+Future<void> minimizeSteamNotices(String root) async {
+  final executable = Platform.isLinux ? _overlayExecutable() : null;
+  if (executable == null) return;
+  try {
+    final process = await Process.start(executable, [
+      '--minimize-steam-windows',
+      ...await steamNoticeTitles(root),
+    ]);
+    process.stdout.drain<void>().ignore();
+    process.stderr
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter())
+        .listen(logOverlay, onError: (_) {});
+  } catch (error) {
+    logOverlay('could not watch Steam\'s windows: $error');
+  }
+}
+
+/// Puts the overlay over a game that is being started, until it exits.
+Future<GameProcess> _withOverlay(
+  Future<GameProcess> starting, {
+  required int appid,
+  required String root,
+  SteamOverlayGameInfo? gameInfo,
+  bool webHelperOff = false,
+  bool chatAsGame = false,
+}) async {
+  // It may fail while the overlay is still starting; it is awaited below.
+  starting.ignore();
+  SteamOverlaySession? overlay;
+  try {
+    overlay = await SteamOverlaySession.start(
+      appid: appid,
+      root: root,
+      gameInfo: gameInfo,
+      webHelperOff: webHelperOff,
+      chatAsGame: chatAsGame,
+    );
+  } catch (error) {
+    logOverlay('could not attach overlay: $error');
+  }
+  final GameProcess game;
+  try {
+    game = await starting;
+  } catch (_) {
+    await overlay?.close();
+    rethrow;
+  }
+  if (overlay != null) {
+    unawaited(overlay.run(game.exited.catchError((_) {})));
+  }
+  return game;
+}
+
+/// Starts a game that is not on Steam with the overlay. [start] has to give the
+/// game this environment: the overlay recognises its windows by it.
+Future<GameProcess> playWithOverlay(
+  SteamOverlayGameInfo info,
+  Future<GameProcess> Function(Map<String, String> environment) start,
+) async {
+  final starting = start({'TINTCADE_GAME_ID': '${info.appid}'});
+  starting.ignore();
+  final config = await loadConfig();
+  return _withOverlay(
+    starting,
+    appid: info.appid,
+    // Without Steam there only are no friends.
+    root: await _currentSteamRoot() ?? '',
+    gameInfo: info,
+    webHelperOff: config.startup.steamWebHelperOff,
+  );
+}
+
+/// Owns the `tintcade-game-overlay` helper while a game is running.
 class SteamOverlaySession {
-  SteamOverlaySession._(this._executable, this._process, this._snapshot);
+  SteamOverlaySession._(
+    this._executable,
+    this._process,
+    this._snapshot, {
+    required this._root,
+    required this._store,
+    required this._webHelperOff,
+  }) : _game = _snapshot.game;
 
   final String _executable;
   final Process _process;
   final SteamOverlaySnapshot _snapshot;
+  final String _root;
+  final OverlayStore _store;
+  final bool _webHelperOff;
+  SteamOverlayGameInfo _game;
+  Timer? _statsTimer;
+  DateTime? _statsModified;
+  final Set<String> _pendingLoads = {};
+  final Map<String, OverlayPage> _news = {};
+  Map<String, double> _rates = const {};
+  DateTime? _presenceAt;
+  SteamChat? _chat;
+  late final _liveChat = LiveSteamChat(
+    _snapshot.user.id,
+    (number, friend, text) => _send({
+      'type': 'steam_chat',
+      'number': number,
+      'id': friend,
+      'text': text,
+    }),
+  );
+  String _chatWith = '';
+  List<SteamChatLine>? _chatLines;
+  Timer? _chatTimer;
+  bool _chatBusy = false;
+  bool _chatAgain = false;
+  Timer? _messagesTimer;
+  bool _messagesBusy = false;
+
+  /// Only what is sent while playing is news.
+  final _started = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  final Map<String, int> _lastMessages = {};
+  List<Map<String, dynamic>> _presence = const [];
+
+  /// Answered just now, though Steam may still list them.
+  final _answered = <String>{};
+
+  /// From the running Steam, which is better than [_presence].
+  SteamPeople? _people;
+  Map<String, dynamic>? _peopleData;
   StreamSubscription<String>? _stdout;
   StreamSubscription<String>? _stderr;
   final Set<String> _pendingProfileRequests = {};
@@ -709,6 +1056,7 @@ class SteamOverlaySession {
     String? shortcut,
     SteamOverlayGameInfo? gameInfo,
     bool webHelperOff = false,
+    bool chatAsGame = false,
   }) async {
     if (!Platform.isLinux) return null;
     final display = Platform.environment['DISPLAY'];
@@ -716,12 +1064,17 @@ class SteamOverlaySession {
     final executable = _overlayExecutable();
     if (executable == null) return null;
     final social = readSteamLocalSocial(root);
-    final resolvedShortcut = shortcut ?? resolveSteamOverlayShortcut(root);
+    final store = OverlayStore();
+    final resolvedShortcut =
+        shortcut ??
+        savedOverlayShortcut(store.readState()) ??
+        resolveSteamOverlayShortcut(root);
     final snapshot = await buildSteamOverlaySnapshot(
       root: root,
       appid: appid,
       gameInfo: gameInfo,
       shortcut: resolvedShortcut,
+      store: store,
     );
     try {
       final process = await GameMode.start(
@@ -734,11 +1087,24 @@ class SteamOverlaySession {
         ],
         environment: {
           if (webHelperOff) 'TINTCADE_STEAM_BROWSER': 'off',
+          if (webHelperOff && chatAsGame) 'TINTCADE_STEAM_CHAT_APP': '$appid',
         },
       );
-      final session = SteamOverlaySession._(executable, process, snapshot);
+      final session = SteamOverlaySession._(
+        executable,
+        process,
+        snapshot,
+        root: root,
+        store: store,
+        webHelperOff: webHelperOff,
+      );
       session._listen();
-      session._send({'type': 'init', 'snapshot': snapshot.toJson()});
+      session._watchAchievements();
+      session._send({
+        'type': 'init',
+        // Otherwise chats open in Steam.
+        'snapshot': {...snapshot.toJson(), 'chat': webHelperOff},
+      });
       return session;
     } catch (error) {
       logOverlay('could not start overlay: $error');
@@ -812,10 +1178,58 @@ class SteamOverlaySession {
       } else if (action == 'open_url') {
         final url = raw['url']?.toString() ?? '';
         if (url.isNotEmpty) unawaited(_openUrl(url));
+      } else if (action == 'load') {
+        unawaited(_load('${raw['what']}', raw['arg']?.toString() ?? ''));
+      } else if (action == 'open_steam') {
+        unawaited(_openSteam('${raw['what']}', raw['arg']?.toString() ?? ''));
+      } else if (action == 'chat') {
+        _openChat(raw['id']?.toString() ?? '');
+      } else if (action == 'chat_send') {
+        final text = raw['text']?.toString().trim() ?? '';
+        if (text.isNotEmpty) {
+          unawaited(_sendChat(raw['id']?.toString() ?? '', text));
+        }
+      } else if (action == 'join') {
+        unawaited(_join(raw['invite']?.toString() ?? ''));
+      } else if (action == 'friend_add' || action == 'friend_ignore') {
+        unawaited(_answerFriend(
+          raw['id']?.toString() ?? '',
+          add: action == 'friend_add',
+        ));
+      } else if (action == 'join_friend') {
+        unawaited(_joinFriend(raw['id']?.toString() ?? ''));
+      } else if (action == 'invite') {
+        unawaited(_invite(raw['id']?.toString() ?? ''));
+      } else if (action == 'stickers') {
+        unawaited(_sendStickers());
+      } else if (action == 'steam_chat') {
+        _onSteamChat(
+          '${raw['event']}',
+          raw['id']?.toString() ?? '',
+          raw['text']?.toString() ?? '',
+        );
+      } else if (action == 'save_state') {
+        if (raw['state'] is Map) {
+          unawaited(_store.writeState(_asMap(raw['state'])));
+        }
+      } else if (action == 'save_note') {
+        final text = raw['text'];
+        if (text is String) {
+          unawaited(
+            _store.writeNote(
+              _game.appid,
+              text,
+              id: raw['id']?.toString() ?? '',
+            ),
+          );
+        }
       } else if (action == 'closed') {
         _opened = false;
       } else if (action == 'opened') {
         _opened = true;
+        _sendLocal();
+        unawaited(_refreshChat());
+        unawaited(_checkMessages());
       }
     } else if (type == 'log') {
       final message = raw['message']?.toString() ?? '';
@@ -838,6 +1252,797 @@ class SteamOverlaySession {
           ? 'Opened in your browser.'
           : 'Could not open the link.',
     });
+  }
+
+  void _sendLocal() {
+    final account = activeSteamLocalAccount(_root).accountId;
+    if (account != null) _refreshAchievements(account);
+    _send({
+      'type': 'data',
+      'what': 'local',
+      ...readOverlayLocalData(_root, _game.appid),
+    });
+  }
+
+  /// Steam rewrites its statistics when the game reports something new.
+  void _watchAchievements() {
+    if (!_game.onSteam) return;
+    final account = activeSteamLocalAccount(_root).accountId;
+    if (account == null) return;
+    final file = _localStatsFile(_root, account, _game.appid);
+    Future<DateTime?> modified() async {
+      final stat = await file.stat();
+      return stat.type == FileSystemEntityType.notFound ? null : stat.modified;
+    }
+
+    unawaited(modified().then((value) => _statsModified = value));
+    _statsTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
+      final time = await modified();
+      if (time == null || time == _statsModified) return;
+      _statsModified = time;
+      _refreshAchievements(account, notify: true);
+    });
+  }
+
+  void _refreshAchievements(String account, {bool notify = false}) {
+    final before = {
+      for (final item in _game.achievements)
+        if (item.unlocked) item.title,
+    };
+    final known = _game.achievements.isNotEmpty;
+    final items = mergeAchievements(
+      readLocalAchievements(_root, account, _game.appid),
+      _game.achievements,
+    );
+    if (items.isEmpty) return;
+    _game = _game.withAchievements(_withRates(items));
+    _send({'type': 'data', 'what': 'achievements', 'game': _game.toJson()});
+    if (!notify || !known) return;
+    final started = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 120;
+    for (final item in items) {
+      // Steam may only now have fetched achievements from earlier sessions.
+      if (!item.unlocked ||
+          before.contains(item.title) ||
+          item.unlockedAt < started) {
+        continue;
+      }
+      _send({
+        'type': 'notice',
+        'title': 'Achievement unlocked',
+        'message': item.title,
+        'image': item.icon,
+      });
+    }
+  }
+
+  List<SteamOverlayAchievement> _withRates(
+    List<SteamOverlayAchievement> items,
+  ) => [for (final item in items) item.copyWith(rate: _rates[item.id])];
+
+  Future<Map<String, dynamic>> _loadRates() async {
+    _rates = parseAchievementRates(
+      await _community(
+        'https://api.steampowered.com/ISteamUserStats/'
+        'GetGlobalAchievementPercentagesForApp/v2/'
+        '?gameid=${_game.appid}&format=json',
+      ),
+    );
+    _game = _game.withAchievements(_withRates(_game.achievements));
+    return {'game': _game.toJson()};
+  }
+
+  Future<void> _load(String what, String argument) async {
+    final key = '$what $argument';
+    if (!_pendingLoads.add(key)) return;
+    try {
+      final data = switch (what) {
+        'news' => await _loadNews(),
+        'guides' => await _loadGuides(argument),
+        'page' => await _loadPage(argument),
+        'topics' => await _loadTopics(),
+        'workshop' => await _loadWorkshop(),
+        'friends' => _peopleData ?? await _loadPresence(),
+        'rates' => await _loadRates(),
+        _ => null,
+      };
+      if (data != null) {
+        _send({'type': 'data', 'what': what, 'arg': argument, ...data});
+      }
+    } catch (error) {
+      logOverlay('could not load $what: $error');
+      _send({
+        'type': 'data',
+        'what': what,
+        'arg': argument,
+        'error': error is PlatformExceptionText
+            ? error.message
+            : 'Could not reach Steam.',
+      });
+    } finally {
+      _pendingLoads.remove(key);
+    }
+  }
+
+  Future<String> _community(String url) async {
+    final (status, body) = await _httpGetWithStatus(url);
+    if (status != 200) {
+      throw PlatformExceptionText('Steam did not answer (error $status).');
+    }
+    return body;
+  }
+
+  Future<Map<String, dynamic>> _loadNews() async {
+    final news = parseSteamNews(
+      await _community(
+        'https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/'
+        '?appid=${_game.appid}&count=8&maxlength=0&format=json',
+      ),
+    );
+    _news.addEntries(news.map((item) => MapEntry(item.url, item.page)));
+    return {
+      'items': [
+        for (final item in news)
+          {'title': item.title, 'url': item.url, 'date': item.date},
+      ],
+    };
+  }
+
+  Future<Map<String, dynamic>> _loadGuides(String query) async {
+    final search = query.isEmpty
+        ? 'browsesort=trend&browsefilter=trend'
+        : 'searchText=${Uri.encodeQueryComponent(query)}'
+              '&browsesort=textsearch&browsefilter=textsearch';
+    final guides = parseSteamGuideList(
+      await _community(
+        'https://steamcommunity.com/app/${_game.appid}/guides/'
+        '?$search&l=english',
+      ),
+    );
+    return {
+      'items': [
+        for (final guide in guides)
+          {
+            'title': guide.title,
+            'author': guide.author,
+            'text': guide.text,
+            'image': guide.image,
+            'url': steamGuideUrl(guide.id),
+          },
+      ],
+    };
+  }
+
+  Future<Map<String, dynamic>> _loadPage(String url) async {
+    final news = _news[url];
+    if (news != null) return {'page': news.toJson()};
+    final uri = Uri.tryParse(url);
+    OverlayPage? page;
+    if (uri != null && uri.scheme == 'https' && uri.host == 'steamcommunity.com') {
+      final id = uri.queryParameters['id'] ?? '';
+      if (uri.path.contains('/filedetails') &&
+          RegExp(r'^\d+$').hasMatch(id)) {
+        page = parseSteamGuide(
+          id,
+          await _community('${steamGuideUrl(id)}&l=english'),
+        );
+      } else if (uri.path.contains('/discussions/')) {
+        page = parseSteamTopic(
+          url,
+          await _community(
+            uri.replace(queryParameters: {'l': 'english'}).toString(),
+          ),
+        );
+      }
+    }
+    if (page == null || page.blocks.isEmpty) {
+      throw PlatformExceptionText('This page can only be read in your browser.');
+    }
+    return {'page': page.toJson()};
+  }
+
+  Future<Map<String, dynamic>> _loadTopics() async {
+    final topics = parseSteamTopics(
+      await _community(
+        'https://steamcommunity.com/app/${_game.appid}/discussions/?l=english',
+      ),
+    );
+    return {
+      'items': [
+        for (final topic in topics)
+          {
+            'title': topic.title,
+            'author': topic.author,
+            'replies': topic.replies,
+            'pinned': topic.pinned,
+            'url': topic.url,
+          },
+      ],
+    };
+  }
+
+  Future<Map<String, dynamic>> _loadWorkshop() async {
+    final account = activeSteamLocalAccount(_root).accountId;
+    var ids = const <String>[];
+    try {
+      ids = parseSteamSubscriptions(
+        await File(
+          '$_root/userdata/$account/ugc/${_game.appid}_subscriptions.vdf',
+        ).readAsString(),
+      );
+    } on FileSystemException {
+      // Nothing is subscribed.
+    }
+    final (subscribed, popular) = await (
+      _publishedFiles(ids.take(50).toList()),
+      _community(
+        'https://steamcommunity.com/workshop/browse/?appid=${_game.appid}'
+        '&browsesort=trend&section=readytouseitems&l=english',
+      ).then(parseSteamWorkshop),
+    ).wait;
+    return {
+      'items': [
+        for (final item in [
+          ...subscribed,
+          ...popular.where((item) => !ids.contains(item.id)).take(12),
+        ])
+          {
+            'title': item.title,
+            'subscribed': item.subscribed,
+            'url': steamGuideUrl(item.id),
+          },
+      ],
+    };
+  }
+
+  Future<List<OverlayWorkshopItem>> _publishedFiles(List<String> ids) async {
+    if (ids.isEmpty) return const [];
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final request = await client.postUrl(
+        Uri.parse(
+          'https://api.steampowered.com/ISteamRemoteStorage/'
+          'GetPublishedFileDetails/v1/',
+        ),
+      );
+      request.headers.contentType = ContentType(
+        'application',
+        'x-www-form-urlencoded',
+      );
+      request.write([
+        'itemcount=${ids.length}',
+        for (final (index, id) in ids.indexed) 'publishedfileids[$index]=$id',
+      ].join('&'));
+      final response = await request.close().timeout(
+        const Duration(seconds: 15),
+      );
+      return parsePublishedFiles(await response.transform(utf8.decoder).join());
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Asks Steam's public profile cards who is playing. Friends whose card says
+  /// nothing are left out.
+  Future<Map<String, dynamic>> _loadPresence() async {
+    final now = DateTime.now();
+    final last = _presenceAt;
+    if (last != null && now.difference(last) < const Duration(minutes: 1)) {
+      return {'items': _presence};
+    }
+    _presenceAt = now;
+    final waiting = _snapshot.friends.take(150).toList();
+    final items = <Map<String, dynamic>>[];
+    var failed = 0;
+    Future<void> worker() async {
+      while (waiting.isNotEmpty && !_closing && failed < 6) {
+        final friend = waiting.removeAt(0);
+        final account = steamAccountIdFromId64(friend.id);
+        if (account == null) continue;
+        try {
+          final presence = parseSteamPresence(
+            await _community(
+              'https://steamcommunity.com/miniprofile/$account/?l=english',
+            ),
+          );
+          if (presence == null) continue;
+          items.add({
+            'id': friend.id,
+            'state': presence.state,
+            'game': presence.game,
+          });
+        } on Exception {
+          failed++;
+        }
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 6; i++) worker()]);
+    if (items.isEmpty && failed > 0) {
+      _presenceAt = null;
+      throw PlatformExceptionText('Could not reach Steam.');
+    }
+    _presence = items;
+    return {'items': items};
+  }
+
+  void _openChat(String friend) {
+    if (friend.isNotEmpty && steamAccountIdFromId64(friend) == null) return;
+    _chatTimer?.cancel();
+    _chatWith = friend;
+    _chatLines = null;
+    unawaited(_refreshChat());
+  }
+
+  /// Aurelia, or null when it has no session and the running Steam has to do.
+  Future<SteamChat?> _steamChat() async {
+    if (_chat case final chat?) return chat;
+    if (await SteamService.available()) {
+      if (await steamAccount() case final user?) {
+        return _chat ??= ServiceChat(user.id);
+      }
+    }
+    try {
+      return _chat ??= AureliaChat(await aureliaForSteam(_root));
+    } on NoAureliaSession {
+      return null;
+    }
+  }
+
+  void _onSteamChat(String event, String id, String text) {
+    switch (event) {
+      case 'on' || 'off':
+        _liveChat.ready = event == 'on';
+        if (event == 'on') unawaited(_checkMessages());
+      case 'reading':
+        _liveChat.reading = true;
+        _send({'type': 'data', 'what': 'invites'});
+        _chatLines = null;
+        unawaited(_refreshChat());
+      case 'friends':
+        unawaited(_showPeople(text));
+      case 'message':
+        unawaited(_receiveMessage(id, text));
+      case 'sent':
+        _liveChat.answered(id, sent: text == '1');
+    }
+  }
+
+  Future<void> _receiveMessage(String friend, String text) async {
+    if (steamAccountIdFromId64(friend) == null || text.isEmpty) return;
+    _liveChat.received(friend, text);
+    SteamChat? chat;
+    try {
+      chat = await _steamChat();
+    } catch (error) {
+      logOverlay('messages: ${error.runtimeType}');
+    }
+    if (friend == _chatWith) unawaited(_refreshChat());
+    if (chat != null) {
+      // It has the whole conversation, and says what is still unread.
+      unawaited(_checkMessages());
+    } else if (!_opened || friend != _chatWith) {
+      _sendChatNotice(friend, _liveChat.history(friend).last);
+    }
+  }
+
+  void _sendChatError(String friend, Object error, {String unsent = ''}) {
+    logOverlay('chat: ${error.runtimeType}');
+    _send({
+      'type': 'data',
+      'what': 'chat',
+      'arg': friend,
+      'error': error is PlatformExceptionText
+          ? error.message
+          : 'Could not reach Steam.',
+      // A sticker is picked again instead.
+      'unsent': unsent.startsWith('/sticker ') ? '' : unsent,
+    });
+  }
+
+  /// Looks for new messages from anyone while playing.
+  Future<void> _checkMessages() async {
+    if (!_webHelperOff || _messagesBusy || _closing) return;
+    _messagesTimer?.cancel();
+    _messagesBusy = true;
+    var wait = _opened ? (_chatWith.isEmpty ? 8 : 3) : 10;
+    try {
+      final chat = await _steamChat();
+      if (chat == null || !await chat.extended) return;
+      for (final session in await chat.sessions(_started)) {
+        if (session.last <= (_lastMessages[session.friend] ?? _started)) {
+          continue;
+        }
+        _lastMessages[session.friend] = session.last;
+        final shown = session.friend == _chatWith;
+        if (shown) unawaited(_refreshChat());
+        if (!session.unread || shown && _opened) continue;
+        final last = (await chat.history(session.friend, count: 1)).lastOrNull;
+        if (last != null && !last.mine) _sendChatNotice(session.friend, last);
+      }
+    } catch (error) {
+      wait = 20;
+      logOverlay('messages: ${error.runtimeType}');
+    } finally {
+      _messagesBusy = false;
+      if (!_closing && !_closed.isCompleted && _chat != null) {
+        _messagesTimer = Timer(
+          Duration(seconds: wait),
+          () => unawaited(_checkMessages()),
+        );
+      }
+    }
+  }
+
+  void _sendChatNotice(String friend, SteamChatLine line) {
+    final person = _snapshot.social.find(friend);
+    final content = steamChatContent(line.text);
+    var next = 0;
+    _send({
+      'type': 'notice',
+      'id': friend,
+      'title': person?.name ?? 'Steam friend',
+      'message': content.sticker.isNotEmpty
+          ? 'Sent a sticker'
+          : content.text.replaceAllMapped(
+              '\uFFFC',
+              (_) => ':${content.emoticons[next++]}:',
+            ),
+      'image': person?.avatar ?? '',
+      'icon': 'chat',
+    });
+  }
+
+  Future<void> _sendStickers() async {
+    var data = <String, dynamic>{'error': 'Could not load your stickers.'};
+    try {
+      if (await (await _steamChat())?.stickers() case final owned?) {
+        data = {'stickers': owned.stickers, 'emoticons': owned.emoticons};
+      }
+    } catch (error) {
+      logOverlay('stickers: ${error.runtimeType}');
+    }
+    _send({'type': 'data', 'what': 'stickers', ...data});
+  }
+
+  /// Keeps the open conversation up to date, also while playing.
+  Future<void> _refreshChat() async {
+    final friend = _chatWith;
+    if (_chatBusy) {
+      _chatAgain = true;
+      return;
+    }
+    if (friend.isEmpty) return;
+    _chatTimer?.cancel();
+    _chatBusy = true;
+    int? wait = _opened ? 3 : 12;
+    try {
+      final chat = await _steamChat();
+      final extended = await chat?.extended ?? false;
+      // Otherwise [_checkMessages] knows when there is something new.
+      if (chat == null || extended) wait = null;
+      final lines = await chat?.history(friend) ?? _liveChat.history(friend);
+      final before = _chatLines;
+      if (friend == _chatWith && !listEquals(before, lines)) {
+        _chatLines = lines;
+        // Older ones are for lobbies that are most likely gone.
+        final invited = lines.lastIndexWhere(
+          (line) =>
+              !line.mine &&
+              DateTime.now().millisecondsSinceEpoch ~/ 1000 - line.time <
+                  const Duration(hours: 2).inSeconds &&
+              steamInvite(line.text) != null,
+        );
+        _send({
+          'type': 'data',
+          'what': 'chat',
+          'arg': friend,
+          'stickers': extended,
+          'items': [
+            for (final (index, line) in lines.indexed)
+              if (steamChatContent(line.text) case final content)
+                {
+                  'text': content.text,
+                  'sticker': content.sticker,
+                  'emoticons': content.emoticons,
+                  'mine': line.mine,
+                  'time': line.time,
+                  if (index == invited) 'invite': line.text,
+                },
+          ],
+        });
+        final last = lines.lastOrNull;
+        if (chat != null && _opened && last != null && !last.mine) {
+          unawaited(chat.read(friend, last.time).catchError((_) {}));
+        }
+        if (wait != null &&
+            !_opened &&
+            before != null &&
+            last != null &&
+            !last.mine) {
+          _sendChatNotice(friend, last);
+        }
+      }
+    } catch (error) {
+      wait = 15;
+      _chatLines = null;
+      if (friend == _chatWith) _sendChatError(friend, error);
+    } finally {
+      _chatBusy = false;
+      if (!_closing && !_closed.isCompleted && _chatWith.isNotEmpty) {
+        // Something was sent, or another conversation opened, in the meantime.
+        if (_chatAgain || friend != _chatWith) wait = 0;
+        _chatAgain = false;
+        if (wait != null) {
+          _chatTimer = Timer(
+            Duration(seconds: wait),
+            () => unawaited(_refreshChat()),
+          );
+        }
+      }
+    }
+  }
+
+  /// Accepts an invite. Steam hands it to the running game, also without its
+  /// web helper.
+  Future<void> _join(String text) async {
+    final friend = _chatWith;
+    final invite = steamInvite(text);
+    if (invite == null ||
+        !(_chatLines ?? const [])
+            .any((line) => !line.mine && line.text == text)) {
+      return;
+    }
+    if (invite.appid != _game.appid) {
+      _send({
+        'type': 'toast',
+        'message': 'This invite is for another game. Start that one first.',
+      });
+      return;
+    }
+    try {
+      await steamClient._open(
+        _root,
+        steamInviteUrl(invite, friend),
+        invite.appid,
+      );
+      _send({'type': 'toast', 'message': 'Joining…'});
+    } catch (error) {
+      logOverlay('could not join: ${error.runtimeType}');
+      _send({'type': 'toast', 'message': 'Could not join.'});
+    }
+  }
+
+  Future<void> _showPeople(String text) async {
+    final SteamPeople people;
+    try {
+      people = parseSteamPeople(text);
+    } catch (error) {
+      logOverlay('friends: ${error.runtimeType}');
+      return;
+    }
+    final before = _people;
+    _people = people;
+    final games = await steamAppNames({
+      for (final person in people.friends.followedBy(people.recent))
+        ?person.app,
+    });
+    // Newer ones came in while the names were looked up.
+    if (_people != people || _closing) return;
+    games[_game.appid] = _game.name;
+    final now = DateTime.now();
+    Map<String, dynamic> data(Map<String, String> avatars) => {
+      'items': [
+        for (final person in people.friends)
+          {
+            'id': person.id,
+            'name': person.name,
+            'nickname': person.nickname,
+            'state': person.playing
+                ? 'ingame'
+                : person.status == 'Offline'
+                    ? 'offline'
+                    : 'online',
+            'game': person.playing ? games[person.app] ?? '' : '',
+            'status': steamPersonStatus(person, games),
+            'level': person.level,
+            'join': person.app == _game.appid &&
+                (person.lobby.isNotEmpty || person.connect.isNotEmpty),
+          },
+      ],
+      'requests': [
+        for (final person in people.requests)
+          if (!_answered.contains(person.id))
+          {
+            'id': person.id,
+            'name': person.name,
+            'avatar': ?avatars[person.id],
+          },
+      ],
+      'sent': people.sent.length,
+      'recent': [
+        for (final person in people.recent.take(20))
+          {
+            'id': person.id,
+            'name': person.name,
+            'avatar': ?avatars[person.id],
+            'status': [
+              ?games[person.app],
+              notificationAge(
+                DateTime.fromMillisecondsSinceEpoch(person.met * 1000),
+                now,
+              ),
+            ].join(' · '),
+          },
+      ],
+    };
+    final strangers = [
+      for (final person in people.requests.followedBy(people.recent.take(20)))
+        person.id,
+    ];
+    final avatars = {
+      for (final id in strangers)
+        id: ?_nonEmpty(_snapshot.social.find(id)?.avatar),
+    };
+    void show() => _send({
+          'type': 'data',
+          'what': 'friends',
+          'arg': '',
+          ..._peopleData = data(avatars),
+        });
+    show();
+    final unseen = [
+      for (final id in strangers)
+        if (!avatars.containsKey(id)) id,
+    ];
+    if (unseen.isNotEmpty) {
+      unawaited(steamAvatars(unseen).then((found) {
+        if (found.isEmpty || _people != people || _closing) return;
+        avatars.addAll(found);
+        show();
+      }));
+    }
+    if (before == null) return;
+    final known = {for (final person in before.requests) person.id};
+    for (final person in people.requests) {
+      if (known.contains(person.id)) continue;
+      _sendPersonNotice(person, 'Wants to be your friend');
+    }
+    final playing = {
+      for (final person in before.friends)
+        if (person.playing) person.id: person.app,
+    };
+    final started = [
+      for (final person in people.friends)
+        if (person.playing &&
+            playing[person.id] != person.app &&
+            games[person.app] != null)
+          person,
+    ];
+    // More than that is Steam coming back after it was offline.
+    if (started.length > 3) return;
+    for (final person in started) {
+      _sendPersonNotice(person, steamPersonStatus(person, games));
+    }
+  }
+
+  void _sendPersonNotice(SteamPerson person, String message) => _send({
+        'type': 'notice',
+        'title': person.nickname.isEmpty ? person.name : person.nickname,
+        'message': message,
+        'image': _snapshot.social.find(person.id)?.avatar ?? '',
+        'icon': 'account',
+      });
+
+  /// Accepts or ignores a request, or sends one to someone met in a game.
+  Future<void> _answerFriend(String id, {required bool add}) async {
+    if (steamAccountIdFromId64(id) == null || !_answered.add(id)) return;
+    final request = _people?.requests.any((person) => person.id == id) ?? false;
+    String message;
+    try {
+      if (!add) {
+        await ignoreSteamRequest(id);
+        message = 'Request ignored';
+      } else {
+        message = await addSteamFriend(id)
+            ? 'You are friends now'
+            : 'Friend request sent';
+      }
+      // Steam tells about the change a moment later.
+      if (_peopleData case final data? when request) {
+        data['requests'] = [
+          for (final person in _asList(data['requests']) ?? const [])
+            if (_asMap(person)['id'] != id) person,
+        ];
+        _send({'type': 'data', 'what': 'friends', 'arg': '', ...data});
+      }
+      // Someone who was ignored can ask again later.
+      Timer(const Duration(seconds: 15), () => _answered.remove(id));
+    } catch (error) {
+      _answered.remove(id);
+      logOverlay('friend request: ${error.runtimeType}');
+      message = error is PlatformExceptionText
+          ? error.message
+          : 'Could not reach Steam.';
+    }
+    _send({'type': 'toast', 'message': message});
+  }
+
+  /// Into the lobby or server a friend is on, in the game being played.
+  Future<void> _joinFriend(String id) async {
+    final person =
+        _people?.friends.where((friend) => friend.id == id).firstOrNull;
+    var message = 'Joining…';
+    try {
+      if (person == null ||
+          person.app != _game.appid ||
+          person.lobby.isEmpty && person.connect.isEmpty) {
+        message = 'This game cannot be joined any more.';
+      } else {
+        await steamClient._open(
+          _root,
+          steamInviteUrl(
+            (
+              appid: _game.appid,
+              lobby: person.lobby,
+              connect: person.connect,
+            ),
+            id,
+          ),
+          _game.appid,
+        );
+      }
+    } catch (error) {
+      logOverlay('could not join: ${error.runtimeType}');
+      message = 'Could not join.';
+    }
+    _send({'type': 'toast', 'message': message});
+  }
+
+  Future<void> _invite(String friend) async {
+    if (steamAccountIdFromId64(friend) == null) return;
+    String message;
+    try {
+      message = await _liveChat.invite(friend)
+          ? 'Invite sent'
+          : 'Nothing to invite to yet. Open a lobby in the game first.';
+    } catch (error) {
+      message = errorText(error);
+    }
+    _send({'type': 'toast', 'message': message});
+  }
+
+  Future<void> _sendChat(String friend, String text) async {
+    if (friend.isEmpty || friend != _chatWith) return;
+    try {
+      final chat = await _steamChat();
+      await (chat?.send(friend, text) ?? _liveChat.send(friend, text));
+      await _refreshChat();
+    } catch (error) {
+      _sendChatError(friend, error, unsent: text);
+    }
+  }
+
+  /// Chat and controller layouts belong to the signed-in Steam client, so
+  /// these open there.
+  Future<void> _openSteam(String what, String argument) async {
+    final url = switch (what) {
+      'message' when steamAccountIdFromId64(argument) != null =>
+        'steam://friends/message/$argument',
+      'controller' => 'steam://controllerconfig/${_game.appid}',
+      _ => null,
+    };
+    if (url == null) return;
+    try {
+      if (_webHelperOff) {
+        _send({'type': 'toast', 'message': 'Steam Web Helper is turned off.'});
+        return;
+      }
+      await steamClient._open(_root, url, _game.appid);
+    } catch (error) {
+      logOverlay('could not open Steam: $error');
+      _send({'type': 'toast', 'message': 'Could not open Steam.'});
+    }
   }
 
   SteamOverlayProfile? _fallbackProfile(String id) {
@@ -896,6 +2101,9 @@ class SteamOverlaySession {
     if (_closing) return;
     _send({'type': 'quit'});
     _closing = true;
+    _statsTimer?.cancel();
+    _chatTimer?.cancel();
+    _messagesTimer?.cancel();
     try {
       await _process.stdin.close();
     } catch (_) {}
@@ -909,6 +2117,7 @@ class SteamOverlaySession {
         _process.kill(ProcessSignal.sigkill);
       }
     }
+    await _store.flush();
     await _stdout?.cancel();
     await _stderr?.cancel();
     _stdout = null;

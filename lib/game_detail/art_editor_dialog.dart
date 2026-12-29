@@ -306,7 +306,7 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
     final nameValid = _name.text.trim().isNotEmpty;
     final canSave = nameValid && !_saving && _reading == 0;
 
-    return Dialog(
+    return PopDialog(
       backgroundColor: C.surfaceContainer,
       elevation: 0,
       shadowColor: Colors.transparent,

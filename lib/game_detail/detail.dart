@@ -8,6 +8,8 @@ import '../game_action.dart';
 import '../game_library.dart';
 import '../notifications.dart';
 import '../platform.dart' show errorText;
+import '../steam.dart' show steamBrowserOff;
+import '../steam_ready.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'achievement_progress.dart';
@@ -147,8 +149,9 @@ class _GameDetailState extends State<GameDetail> {
       notify('Close the game first.', icon: 'error');
       return;
     }
-    // Steam asks by itself.
-    if (method != UninstallMethod.steam) {
+    // Steam asks by itself, when it has a window to do so.
+    if (method != UninstallMethod.steam || await steamBrowserOff()) {
+      if (!mounted) return;
       final local = method == UninstallMethod.local;
       final confirmed = await showDialog<bool>(
         context: context,
@@ -180,6 +183,11 @@ class _GameDetailState extends State<GameDetail> {
     }
     _uninstalling = true;
     try {
+      if (method == UninstallMethod.steam && await steamBrowserOff()) {
+        if (!mounted || !await readySteam(context, owner: game.steamOwner)) {
+          return;
+        }
+      }
       if (await uninstallGame(game)) {
         notify(method == UninstallMethod.local
             ? 'Removed from Tintcade.'

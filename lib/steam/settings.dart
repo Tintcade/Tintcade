@@ -288,9 +288,14 @@ bool _vdfHasBlock(String text, List<String> path) {
 }
 
 class SteamProtonTool {
-  const SteamProtonTool({required this.name, required this.displayName});
+  const SteamProtonTool({
+    required this.name,
+    required this.displayName,
+    this.path = '',
+  });
 
   final String name;
+  final String path;
   final String displayName;
 }
 
@@ -298,18 +303,23 @@ String _baseName(String path) => path.split(Platform.pathSeparator).last;
 
 List<SteamProtonTool> scanSteamProtonTools(String root) {
   final tools = <String, SteamProtonTool>{};
-  void add(String name, String displayName) {
+  void add(String name, String displayName, String path) {
     final cleanName = name.trim();
     final cleanDisplay = displayName.trim();
     if (cleanName.isEmpty || tools.containsKey(cleanName)) return;
     tools[cleanName] = SteamProtonTool(
       name: cleanName,
       displayName: cleanDisplay.isEmpty ? cleanName : cleanDisplay,
+      path: path,
     );
   }
 
-  final custom = Directory('$root/compatibilitytools.d');
-  if (custom.existsSync()) {
+  for (final custom in [
+    Directory('$root/compatibilitytools.d'),
+    // Where distributions put theirs; Steam reads both.
+    Directory('/usr/share/steam/compatibilitytools.d'),
+  ]) {
+    if (!custom.existsSync()) continue;
     List<FileSystemEntity> entries;
     try {
       entries = custom.listSync(followLinks: true);
@@ -339,7 +349,7 @@ List<SteamProtonTool> scanSteamProtonTools(String root) {
               'display_name',
             ]) ??
             name;
-        add(name, display);
+        add(name, display, entry.path);
       } catch (_) {}
     }
   }
@@ -359,12 +369,12 @@ List<SteamProtonTool> scanSteamProtonTools(String root) {
       if (!lower.startsWith('proton')) continue;
       if (!File('${entry.path}/proton').existsSync()) continue;
       if (lower.contains('experimental')) {
-        add('proton_experimental', 'Proton Experimental');
+        add('proton_experimental', 'Proton Experimental', entry.path);
         continue;
       }
       final match = RegExp(r'proton\s+(\d+)').firstMatch(lower);
       if (match != null) {
-        add('proton_${match.group(1)}', base);
+        add('proton_${match.group(1)}', base, entry.path);
       }
     }
   }

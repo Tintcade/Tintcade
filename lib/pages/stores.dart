@@ -7,12 +7,12 @@ import '../config.dart';
 import '../epic.dart';
 import '../notifications.dart';
 import '../platform.dart' show errorText;
+import '../profile_sidebar/parts.dart' show ProfileAccountRow;
 import '../steam.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'dialogs/account_picker_dialog.dart';
 import 'dialogs/epic_code_dialog.dart';
-import 'dialogs/steam_login_dialog.dart';
 
 class StoresView extends StatefulWidget {
   const StoresView({
@@ -20,11 +20,17 @@ class StoresView extends StatefulWidget {
     required this.config,
     required this.onChange,
     required this.onLibraryChange,
+    required this.libraryVersion,
+    this.compact = false,
   });
+
+  /// One clickable row per store, for the profile sidebar.
+  final bool compact;
 
   final Config config;
   final ValueChanged<Config> onChange;
   final VoidCallback onLibraryChange;
+  final int libraryVersion;
 
   @override
   State<StoresView> createState() => _StoresViewState();
@@ -35,7 +41,6 @@ class _StoresViewState extends State<StoresView> {
   SteamAccount? _steam;
   EpicAccount? _epic;
   String _epicStatus = '';
-  List<SteamAccount> _steamAccounts = [];
   List<EpicAccount> _epicAccounts = [];
 
   @override
@@ -44,8 +49,6 @@ class _StoresViewState extends State<StoresView> {
     steamAccount().then((account) {
       if (!mounted) return;
       setState(() => _steam = account);
-      // Setup can select Steam before the first desktop or web sign-in.
-      if (account != null) _setStore('Steam', true);
     }).catchError((Object error) {
       notifications.notify(
         title: 'Steam',
@@ -67,13 +70,32 @@ class _StoresViewState extends State<StoresView> {
     _refreshSavedAccounts();
   }
 
+  @override
+  void didUpdateWidget(covariant StoresView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.libraryVersion != widget.libraryVersion && _busy == null) {
+      unawaited(_followSteamAccount());
+    }
+  }
+
+  /// Picks up a login or switch made in Steam itself.
+  Future<void> _followSteamAccount() async {
+    try {
+      final account = await steamAccount();
+      if (!mounted || _busy != null) return;
+      setState(() => _steam = account);
+      final epic = await epicAccount();
+      if (!mounted || _busy != null) return;
+      setState(() => _epic = epic);
+    } catch (_) {}
+    await _refreshSavedAccounts();
+  }
+
   Future<void> _refreshSavedAccounts() async {
     try {
-      final steam = await steamSavedAccounts();
       final epic = await epicSavedAccounts();
       if (!mounted) return;
       setState(() {
-        _steamAccounts = steam;
         _epicAccounts = epic;
       });
     } catch (_) {}
@@ -89,40 +111,32 @@ class _StoresViewState extends State<StoresView> {
     widget.onChange(current.copyWith(stores: next));
   }
 
-  Future<void> _logIn() async {
+  bool get _steamOn => widget.config.stores.contains('Steam');
+
+  /// Runs one Steam action with the row showing [busy], then reloads.
+  Future<void> _steamAction(
+    String busy,
+    String failure,
+    Future<String?> Function() action,
+  ) async {
     if (_busy != null) return;
-    setState(() {
-      _busy = 'Steam-login';
-    });
+    setState(() => _busy = busy);
+    final libraryChanged = widget.onLibraryChange;
     try {
-      final result = await showDialog<Object>(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => const SteamLoginDialog(),
-      );
-      if (!mounted || result == null) return;
-      if (result is! SteamAccount) {
-        notifications.notify(
-          title: 'Steam sign in failed',
-          body: errorText(result),
-          icon: 'error',
-        );
-        return;
-      }
-      final account = result;
+      final done = await action();
+      if (!mounted) return libraryChanged();
+      final account = await steamAccount();
+      if (!mounted) return libraryChanged();
       setState(() => _steam = account);
-      _setStore('Steam', true);
       await _refreshSavedAccounts();
       if (!mounted) return;
       widget.onLibraryChange();
-      notifications.notify(
-        title: 'Steam',
-        body: 'Signed in as ${account.name}.',
-        icon: 'storefront',
-      );
+      if (done != null) {
+        notifications.notify(title: 'Steam', body: done, icon: 'storefront');
+      }
     } catch (error) {
       notifications.notify(
-        title: 'Steam sign in failed',
+        title: failure,
         body: errorText(error),
         icon: 'error',
       );
@@ -131,34 +145,31 @@ class _StoresViewState extends State<StoresView> {
     }
   }
 
-  Future<void> _logOut() async {
-    if (_busy != null) return;
-    setState(() {
-      _busy = 'Steam-logout';
-    });
-    try {
-      await steamLogout();
-      if (!mounted) return;
-      setState(() => _steam = null);
-      _setStore('Steam', false);
-      await _refreshSavedAccounts();
-      if (!mounted) return;
-      widget.onLibraryChange();
-      notifications.notify(
-        title: 'Steam',
-        body: 'Signed out.',
-        icon: 'storefront',
+  Future<void> _connectSteam() => _steamAction(
+        'Steam-login',
+        'Could not open Steam',
+        () async {
+          _setStore('Steam', true);
+          final account = await steamAccount();
+          if (account != null) return 'Showing the games of ${account.name}.';
+          // The first login happens in Steam's own window, once.
+          await steamClient.openWindow(
+            source: widget.config.startup.steamSource,
+            login: true,
+          );
+          return null;
+        },
       );
-    } catch (error) {
-      notifications.notify(
-        title: 'Steam sign out failed',
-        body: errorText(error),
-        icon: 'error',
+
+  Future<void> _disconnectSteam() => _steamAction(
+        'Steam-logout',
+        'Could not disconnect Steam',
+        () async {
+          await forgetSteamSignIn();
+          _setStore('Steam', false);
+          return 'Disconnected. Steam itself stays logged in.';
+        },
       );
-    } finally {
-      if (mounted) setState(() => _busy = null);
-    }
-  }
 
   Future<void> _switchSteamAccount() async {
     if (_busy != null) return;
@@ -169,6 +180,7 @@ class _StoresViewState extends State<StoresView> {
       barrierColor: fade(C.scrim, 0.65),
       builder: (context) => AccountPickerDialog(
         title: 'Switch Steam account',
+        description: 'Steam restarts if it is open.',
         store: 'Steam',
         accounts: [
           for (final account in accounts)
@@ -179,39 +191,19 @@ class _StoresViewState extends State<StoresView> {
             ),
         ],
         currentId: _steam?.id ?? '',
+        signOutLabel: widget.compact ? 'Disconnect' : null,
       ),
     );
-    if (choice == null || !mounted) return;
-    if (choice == AccountPickerDialog.addAccount) {
-      await _logIn();
-      return;
-    }
-    if (choice == _steam?.id) return;
-    setState(() {
-      _busy = 'Steam-switch';
+    if (choice == null || !mounted || choice == _steam?.id) return;
+    if (choice == AccountPickerDialog.signOut) return _disconnectSteam();
+    final add = choice == AccountPickerDialog.addAccount;
+    await _steamAction('Steam-switch', 'Steam switch failed', () async {
+      await switchSteamAccount(add ? null : choice);
+      if (add) return 'Log in to the new account in Steam.';
+      final name =
+          accounts.firstWhere((account) => account.id == choice).name;
+      return 'Switched to $name.';
     });
-    try {
-      final account = await switchSteamAccount(choice);
-      if (!mounted) return;
-      setState(() => _steam = account);
-      _setStore('Steam', true);
-      await _refreshSavedAccounts();
-      if (!mounted) return;
-      widget.onLibraryChange();
-      notifications.notify(
-        title: 'Steam',
-        body: 'Switched to ${account.name}.',
-        icon: 'storefront',
-      );
-    } catch (error) {
-      notifications.notify(
-        title: 'Steam switch failed',
-        body: errorText(error),
-        icon: 'error',
-      );
-    } finally {
-      if (mounted) setState(() => _busy = null);
-    }
   }
 
   Future<void> _afterEpicLogin(EpicAccount account) async {
@@ -221,9 +213,11 @@ class _StoresViewState extends State<StoresView> {
       _epicStatus = 'Syncing Epic library with Legendary…';
     });
     _setStore('Epic', true);
+    // The sidebar may close before the sync is done.
+    final libraryChanged = widget.onLibraryChange;
     try {
       await refreshLegendaryLibrary();
-      if (!mounted) return;
+      if (!mounted) return libraryChanged();
       setState(() => _epicStatus = 'Epic library synced with Legendary');
       notifications.notify(
         title: 'Epic Games',
@@ -257,6 +251,7 @@ class _StoresViewState extends State<StoresView> {
             AccountChoice(id: account.id, name: account.name),
         ],
         currentId: _epic?.id ?? '',
+        signOutLabel: widget.compact && _epic != null ? 'Log out' : null,
       ),
     );
     if (choice == null || !mounted) return;
@@ -264,6 +259,7 @@ class _StoresViewState extends State<StoresView> {
       await _logInEpic();
       return;
     }
+    if (choice == AccountPickerDialog.signOut) return _logOutEpic();
     if (choice == _epic?.id) return;
     setState(() {
       _busy = 'Epic-switch';
@@ -358,50 +354,76 @@ class _StoresViewState extends State<StoresView> {
     final steamBusy = _busy == 'Steam-login' ||
         _busy == 'Steam-logout' ||
         _busy == 'Steam-switch';
-    final steamStatus = _busy == 'Steam-login'
-        ? 'Waiting for Steam sign in…'
-        : _busy == 'Steam-logout'
-            ? 'Logging out…'
-            : _busy == 'Steam-switch'
-                ? 'Switching account…'
-                : (steam != null
-                    ? 'Logged in as ${steam.name}'
-                    : 'Not connected');
-    final steamBusyLabel = _busy == 'Steam-login'
-        ? 'Signing in…'
-        : _busy == 'Steam-logout'
-            ? 'Logging out…'
-            : 'Switching…';
-    final steamActions = <Widget>[
-      if (steamBusy)
-        CssButton(
-          label: steamBusyLabel,
-          kind: CssButtonKind.tonal,
-          enabled: false,
-          onTap: null,
-        )
-      else ...[
-        if (steam != null || _steamAccounts.isNotEmpty) ...[
-          CssButton(
-            label: 'Switch account',
-            kind: CssButtonKind.tonal,
-            enabled: _busy == null,
-            onTap: _switchSteamAccount,
+    final steamStatus = switch (_busy) {
+      'Steam-login' => 'Opening Steam…',
+      'Steam-logout' => 'Disconnecting…',
+      'Steam-switch' => 'Switching account…',
+      _ when !_steamOn => 'Not connected',
+      _ when steam == null => 'Log in once in Steam to load your games',
+      _ => 'Using ${steam.name} from Steam',
+    };
+    if (widget.compact) {
+      return Column(
+        children: [
+          ProfileAccountRow(
+            store: 'Steam',
+            label: 'Steam',
+            name: steamBusy
+                ? steamStatus
+                : !_steamOn
+                    ? 'Click to connect'
+                    : steam?.name ?? 'Click to log in once in Steam',
+            connected: _steamOn && steam != null,
+            onTap: _busy != null
+                ? null
+                : _steamOn && steam != null
+                    ? _switchSteamAccount
+                    : _connectSteam,
           ),
-          const SizedBox(width: 8),
+          const SizedBox(height: 6),
+          ProfileAccountRow(
+            store: 'Epic',
+            label: 'Epic Games',
+            name: switch (_busy) {
+              'Epic-logout' => 'Logging out…',
+              'Epic-switch' => 'Switching account…',
+              'Epic-sync' => 'Syncing library…',
+              _ => _epic?.name ?? 'Click to log in',
+            },
+            connected: _epic != null,
+            onTap: _busy != null
+                ? null
+                : _epic == null && _epicAccounts.isEmpty
+                    ? _logInEpic
+                    : _switchEpicAccount,
+          ),
         ],
-        CssButton(
-          label: steam != null ? 'Log out' : 'Log in',
+      );
+    }
+    Widget steamButton(String label, VoidCallback? onTap) => CssButton(
+          label: label,
           kind: CssButtonKind.tonal,
           enabled: _busy == null,
-          onTap: steam != null ? _logOut : _logIn,
-        ),
+          onTap: onTap,
+        );
+    final steamActions = <Widget>[
+      if (steamBusy)
+        steamButton('Please wait…', null)
+      else if (!_steamOn)
+        steamButton('Connect', _connectSteam)
+      else ...[
+        if (steam == null)
+          steamButton('Open Steam', _connectSteam)
+        else
+          steamButton('Switch account', _switchSteamAccount),
+        const SizedBox(width: 8),
+        steamButton('Disconnect', _disconnectSteam),
       ],
     ];
 
     final rows = <Widget>[];
     rows.add(_row(
-      leading: steam != null && steam.avatar.isNotEmpty
+      leading: _steamOn && steam != null && steam.avatar.isNotEmpty
           ? ClipRRect(
               borderRadius: BorderRadius.circular(S.m),
               child: ArtImage(url: steam.avatar, fit: BoxFit.cover),
@@ -493,15 +515,6 @@ class _StoresViewState extends State<StoresView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Stores',
-          style: gs(32,
-              weight: 500,
-              lineHeight: 1.2,
-              letterSpacingEm: -0.035,
-              color: C.onSurface),
-        ),
-        const SizedBox(height: 20),
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

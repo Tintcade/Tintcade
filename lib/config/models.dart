@@ -115,6 +115,7 @@ class LibraryConfig {
     this.steamArtForEpic = true,
     this.protonDb = true,
     this.ignoreTintcadeSystem = false,
+    this.allSteamAccounts = false,
     this.steamGridDbKey = '',
   });
 
@@ -123,6 +124,7 @@ class LibraryConfig {
   final bool steamArtForEpic;
   final bool protonDb;
   final bool ignoreTintcadeSystem;
+  final bool allSteamAccounts;
   final String steamGridDbKey;
 
   LibraryConfig copyWith({
@@ -131,6 +133,7 @@ class LibraryConfig {
     bool? steamArtForEpic,
     bool? protonDb,
     bool? ignoreTintcadeSystem,
+    bool? allSteamAccounts,
     String? steamGridDbKey,
   }) {
     return LibraryConfig(
@@ -140,6 +143,7 @@ class LibraryConfig {
       protonDb: protonDb ?? this.protonDb,
       ignoreTintcadeSystem:
           ignoreTintcadeSystem ?? this.ignoreTintcadeSystem,
+      allSteamAccounts: allSteamAccounts ?? this.allSteamAccounts,
       steamGridDbKey: steamGridDbKey ?? this.steamGridDbKey,
     );
   }
@@ -149,6 +153,7 @@ class LibraryConfig {
         'hideTools': hideTools,
         'steamArtForEpic': steamArtForEpic,
         'protonDb': protonDb,
+        'allSteamAccounts': allSteamAccounts,
         'ignoreTintcadeSystem': ignoreTintcadeSystem,
         'steamGridDbKey': steamGridDbKey,
       };
@@ -159,7 +164,8 @@ class StartupConfig {
     this.integratedSteam = true,
     this.steamSource = 'integrated',
     this.steamPromptDone = false,
-    this.steamWebHelperOff = false,
+    this.steamWebHelperOff = true,
+    this.steamAutoStart = true,
     required this.openAtLogin,
     required this.minimizeToTray,
     required this.whenGameLaunches,
@@ -169,6 +175,9 @@ class StartupConfig {
   final String steamSource;
   final bool steamPromptDone;
   final bool steamWebHelperOff;
+
+  /// Whether Steam starts in the background with Tintcade.
+  final bool steamAutoStart;
   final bool openAtLogin;
   final bool minimizeToTray;
   final String whenGameLaunches;
@@ -178,6 +187,7 @@ class StartupConfig {
     String? steamSource,
     bool? steamPromptDone,
     bool? steamWebHelperOff,
+    bool? steamAutoStart,
     bool? openAtLogin,
     bool? minimizeToTray,
     String? whenGameLaunches,
@@ -187,6 +197,7 @@ class StartupConfig {
       steamSource: steamSource ?? this.steamSource,
       steamPromptDone: steamPromptDone ?? this.steamPromptDone,
       steamWebHelperOff: steamWebHelperOff ?? this.steamWebHelperOff,
+      steamAutoStart: steamAutoStart ?? this.steamAutoStart,
       openAtLogin: openAtLogin ?? this.openAtLogin,
       minimizeToTray: minimizeToTray ?? this.minimizeToTray,
       whenGameLaunches: whenGameLaunches ?? this.whenGameLaunches,
@@ -198,6 +209,7 @@ class StartupConfig {
         'steamSource': steamSource,
         'steamPromptDone': steamPromptDone,
         'steamWebHelperOff': steamWebHelperOff,
+        'steamAutoStart': steamAutoStart,
         'openAtLogin': openAtLogin,
         'minimizeToTray': minimizeToTray,
         'whenGameLaunches': whenGameLaunches,
@@ -209,6 +221,7 @@ class Config {
     required this.version,
     required this.firstSetupCompleted,
     required this.stores,
+    this.storeCountry = '',
     required this.library,
     required this.appearance,
     required this.home,
@@ -222,6 +235,9 @@ class Config {
   final int version;
   final bool firstSetupCompleted;
   final List<String> stores;
+
+  /// Two-letter store region. Empty follows the Steam Wallet or the system.
+  final String storeCountry;
   final LibraryConfig library;
   final AppearanceConfig appearance;
   final HomeConfig home;
@@ -271,6 +287,7 @@ class Config {
   Config copyWith({
     bool? firstSetupCompleted,
     List<String>? stores,
+    String? storeCountry,
     LibraryConfig? library,
     AppearanceConfig? appearance,
     HomeConfig? home,
@@ -284,6 +301,7 @@ class Config {
       version: version,
       firstSetupCompleted: firstSetupCompleted ?? this.firstSetupCompleted,
       stores: stores ?? this.stores,
+      storeCountry: storeCountry ?? this.storeCountry,
       library: library ?? this.library,
       appearance: appearance ?? this.appearance,
       home: home ?? this.home,
@@ -299,7 +317,7 @@ class Config {
   Map<String, dynamic> toJson() => {
         'version': 1,
         'firstSetupCompleted': firstSetupCompleted,
-        'accounts': {'stores': stores},
+        'accounts': {'stores': stores, 'country': storeCountry},
         'library': library.toJson(),
         'appearance': appearance.toJson(),
         'home': home.toJson(),

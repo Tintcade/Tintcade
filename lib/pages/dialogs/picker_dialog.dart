@@ -17,7 +17,7 @@ class PickerDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
+    return PopDialog(
       backgroundColor: C.surfaceContainer,
       elevation: 0,
       shadowColor: Colors.transparent,

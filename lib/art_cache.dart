@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'easings.dart';
 import 'paths.dart';
 
 class ArtData {
@@ -81,8 +82,8 @@ DecodeSize decodeSize({
 
 class ArtCache {
   static const maxDiskBytes = 128 * 1024 * 1024;
-  /// Enough for hundreds of covers. More are read from disk again.
-  static const maxMemoryBytes = 64 * 1024 * 1024;
+  /// Enough for a page of covers. More are quickly read from disk again.
+  static const maxMemoryBytes = 12 * 1024 * 1024;
   static final Map<String, ArtData> _memory = {};
   static int _memoryBytes = 0;
   static final Map<String, Future<ArtData?>> _pending = {};
@@ -204,6 +205,29 @@ class ArtCache {
   }
 
   static Future<ArtData?> _fetch(String url) async {
+    final bytes = await _bytes(url);
+    if (bytes == null) return null;
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final descriptor = await ui.ImageDescriptor.encoded(buffer);
+    final width = descriptor.width;
+    final height = descriptor.height;
+    descriptor.dispose();
+    buffer.dispose();
+    return ArtData(bytes, width, height);
+  }
+
+  /// Downloads a picture for later without keeping it in memory.
+  static Future<void> _store(String url) async {
+    if (!url.startsWith('http')) return;
+    try {
+      if (await File('${artCacheDir().path}/${_hash(url)}').exists()) return;
+      await _bytes(url);
+    } catch (_) {
+      // It is tried again when it is shown.
+    }
+  }
+
+  static Future<Uint8List?> _bytes(String url) async {
     Uint8List bytes;
     if (url.startsWith('data:')) {
       final comma = url.indexOf(',');
@@ -215,6 +239,8 @@ class ArtCache {
       } else {
         bytes = Uint8List.fromList(utf8.encode(Uri.decodeComponent(payload)));
       }
+    } else if (url.startsWith('file://')) {
+      bytes = await File.fromUri(Uri.parse(url)).readAsBytes();
     } else if (url.startsWith('http://') || url.startsWith('https://')) {
       final cached = await _readDisk(url);
       if (cached != null) {
@@ -239,14 +265,7 @@ class ArtCache {
     } else {
       return null;
     }
-
-    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-    final descriptor = await ui.ImageDescriptor.encoded(buffer);
-    final width = descriptor.width;
-    final height = descriptor.height;
-    descriptor.dispose();
-    buffer.dispose();
-    return ArtData(bytes, width, height);
+    return bytes;
   }
 
   static String _hash(String value) {
@@ -345,7 +364,7 @@ class ArtCache {
       while (active < 6 && index < queue.length) {
         final url = queue[index++];
         active++;
-        load(url).whenComplete(() {
+        _store(url).whenComplete(() {
           active--;
           next();
         });
@@ -508,6 +527,16 @@ class _ArtImageState extends State<ArtImage> {
           cacheWidth: target.width,
           cacheHeight: target.height,
           filterQuality: FilterQuality.low,
+          frameBuilder: (context, child, frame, ready) => ready
+              ? child
+              : AnimatedOpacity(
+                  opacity: frame == null ? 0 : 1,
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 260),
+                  curve: easeOutCubic,
+                  child: child,
+                ),
           errorBuilder: onError,
         );
       },

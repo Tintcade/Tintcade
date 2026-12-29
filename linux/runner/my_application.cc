@@ -84,6 +84,20 @@ static void handle_pick_file(MyApplication* self, FlMethodCall* method_call) {
   gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
 }
 
+// Returns memory that is no longer used, which glibc does not do for threads.
+static gpointer release_memory(gpointer) {
+#ifdef __GLIBC__
+  malloc_trim(0);
+#endif
+  return nullptr;
+}
+
+// It can take some milliseconds, which would show in animations.
+static gboolean release_memory_in_background(gpointer) {
+  g_thread_unref(g_thread_new("trim", release_memory, nullptr));
+  return G_SOURCE_REMOVE;
+}
+
 static void platform_method_call(FlMethodChannel* channel,
                                  FlMethodCall* method_call,
                                  gpointer user_data) {
@@ -92,26 +106,12 @@ static void platform_method_call(FlMethodChannel* channel,
   const gchar* name = fl_method_call_get_name(method_call);
   if (g_strcmp0(name, "pickFile") == 0) {
     handle_pick_file(self, method_call);
+  } else if (g_strcmp0(name, "trimMemory") == 0) {
+    release_memory_in_background(nullptr);
+    fl_method_call_respond_success(method_call, nullptr, nullptr);
   } else {
     fl_method_call_respond_not_implemented(method_call, nullptr);
   }
-}
-
-// Returns memory that is no longer used, which glibc does not do for threads.
-static gboolean release_memory(gpointer) {
-#ifdef __GLIBC__
-  malloc_trim(0);
-#endif
-  return G_SOURCE_REMOVE;
-}
-
-static gboolean on_window_state(GtkWidget*, GdkEventWindowState* event, gpointer) {
-  if ((event->changed_mask & GDK_WINDOW_STATE_ICONIFIED) &&
-      (event->new_window_state & GDK_WINDOW_STATE_ICONIFIED)) {
-    // After the Flutter side has dropped its image caches.
-    g_timeout_add_seconds(3, release_memory, nullptr);
-  }
-  return FALSE;
 }
 
 // Implements GApplication::activate.
@@ -165,10 +165,8 @@ static void my_application_activate(GApplication* application) {
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 
-  g_signal_connect(window, "window-state-event", G_CALLBACK(on_window_state),
-                   nullptr);
   // Once the library is loaded and the start animation is over.
-  g_timeout_add_seconds(10, release_memory, nullptr);
+  g_timeout_add_seconds(10, release_memory_in_background, nullptr);
 }
 
 // Implements GApplication::local_command_line.

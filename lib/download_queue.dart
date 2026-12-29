@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -113,60 +112,31 @@ class DownloadQueue extends ChangeNotifier {
       if (_disposed || active != item) return;
       _transfer = transfer;
       item.destination = transfer.destination;
-      final process = await transfer.start();
-      unawaited(process.stdin.close());
       item.progress = transfer.progress;
       item.state = DownloadState.running;
-      if (_disposed) {
-        unawaited(transfer.stop(pause: true).catchError((_) {}));
-      } else {
-        notifyListeners();
-        unawaited(refreshSpace());
-      }
-
-      Future<void> drain(Stream<List<int>> stream) async {
-        await for (final line
-            in stream
-                .transform(const Utf8Decoder(allowMalformed: true))
-                .transform(const LineSplitter())) {
-          if (_disposed) continue;
-          if (transfer.steam) {
-            item.progress.aurelia(line);
-          } else {
-            item.progress.legendary(line);
-          }
-          notifyListeners();
-        }
-      }
-
-      final exitCode = process.exitCode;
-      await Future.wait([drain(process.stdout), drain(process.stderr)]);
-      final code = await exitCode;
+      notifyListeners();
+      unawaited(refreshSpace());
+      final installed = await transfer.run(() {
+        if (!_disposed) notifyListeners();
+      });
       final pause = await _pauseRequested;
       if (_disposed) return;
-      if (pause != null && (transfer.steam ? code == 83 : code != 0)) {
-        if (pause) {
-          final next = _next;
-          if (next != null && _pending.remove(next)) {
-            item.state = DownloadState.queued;
-            _pending.insert(0, next);
-          } else {
-            item.state = DownloadState.paused;
-          }
-        } else {
-          _pending.remove(item);
-        }
-      } else {
-        item.state = DownloadState.stopping;
-        item.progress.phase = 'Finishing';
-        notifyListeners();
-        final installed = await transfer.verify(code);
-        if (_disposed) return;
+      if (installed != null) {
         item.game = installed;
         item.state = DownloadState.done;
         _pending.remove(item);
         completed.insert(0, item);
         onInstalled(installed);
+      } else if (pause == false) {
+        _pending.remove(item);
+      } else {
+        final next = _next;
+        if (next != null && _pending.remove(next)) {
+          item.state = DownloadState.queued;
+          _pending.insert(0, next);
+        } else {
+          item.state = DownloadState.paused;
+        }
       }
     } catch (error) {
       item.state = DownloadState.error;
@@ -246,7 +216,7 @@ class DownloadQueue extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     if (active?.state == DownloadState.running) {
-      unawaited(_transfer?.stop(pause: true).catchError((_) {}));
+      unawaited(_transfer?.leave().catchError((_) {}));
     }
     super.dispose();
   }

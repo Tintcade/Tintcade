@@ -1,6 +1,10 @@
 import 'dart:io';
 
+/// Keeps tests away from the user's own settings.
+Directory? configDirForTests;
+
 Directory configDir() {
+  if (configDirForTests case final dir?) return dir;
   final env = Platform.environment;
   final home = env['HOME'] ?? env['USERPROFILE'] ?? '.';
   String base;
@@ -29,6 +33,8 @@ File epicAccountsFile([Directory? dir]) =>
     File('${(dir ?? configDir()).path}/epic-accounts.json');
 File steamSearchCacheFile() => File('${configDir().path}/steam-search-cache.json');
 File savedGamesFile() => File('${configDir().path}/saved-games.json');
+File steamRequestsFile() => File('${configDir().path}/steam-requests.json');
+
 File steamInstalledFile() =>
     File('${configDir().path}/steam-installed.json');
 Directory artCacheDir() => Directory('${configDir().path}/art-cache');

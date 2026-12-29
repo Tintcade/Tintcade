@@ -52,7 +52,7 @@ class EpicCodeDialogState extends State<EpicCodeDialog> {
   Widget build(BuildContext context) {
     return PopScope(
       canPop: !_busy,
-      child: Dialog(
+      child: PopDialog(
         backgroundColor: C.surfaceContainer,
         elevation: 0,
         shadowColor: Colors.transparent,

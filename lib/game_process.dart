@@ -95,3 +95,60 @@ Future<GameProcess> followGameImage(
   }
   throw Exception('Could not locate the running game. Check your launcher.');
 }
+
+/// The processes in [roots] and everything they started.
+List<int> processTree(Iterable<int> roots) {
+  final children = <int, List<int>>{};
+  try {
+    for (final entity in Directory('/proc').listSync()) {
+      final pid = int.tryParse(entity.path.split('/').last);
+      if (pid == null) continue;
+      try {
+        final stat = File('${entity.path}/stat').readAsStringSync();
+        final fields = stat.substring(stat.lastIndexOf(')') + 2).split(' ');
+        final parent = int.tryParse(fields[1]);
+        if (parent != null) children.putIfAbsent(parent, () => []).add(pid);
+      } catch (_) {}
+    }
+  } catch (_) {}
+  final tree = <int>[];
+  final queue = [...roots];
+  final seen = <int>{};
+  while (queue.isNotEmpty) {
+    final pid = queue.removeLast();
+    if (!seen.add(pid)) continue;
+    tree.add(pid);
+    queue.addAll(children[pid] ?? const []);
+  }
+  return tree;
+}
+
+bool signalProcessTree(
+  Iterable<int> roots, {
+  required bool force,
+  bool keepRoots = false,
+}) {
+  var killed = false;
+  for (final target in processTree(roots).reversed) {
+    if (target == pid || keepRoots && roots.contains(target)) continue;
+    try {
+      killed |= Process.killPid(
+        target,
+        force ? ProcessSignal.sigkill : ProcessSignal.sigterm,
+      );
+    } catch (_) {}
+  }
+  return killed;
+}
+
+/// Reads [stream] to its end and keeps what a program said last.
+Future<List<String>> lastLines(Stream<List<int>> stream) async {
+  final last = <String>[];
+  await for (final line in stream
+      .transform(const Utf8Decoder(allowMalformed: true))
+      .transform(const LineSplitter())) {
+    last.add(line);
+    if (last.length > 40) last.removeAt(0);
+  }
+  return last;
+}

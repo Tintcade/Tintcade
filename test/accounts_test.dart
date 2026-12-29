@@ -7,52 +7,90 @@ import 'package:tintcade/platform.dart';
 import 'package:tintcade/steam.dart';
 
 void main() {
-  test('steam switches between saved accounts', () async {
+  test('switching Steam accounts only changes who Steam signs in', () async {
     final dir = await Directory.systemTemp.createTemp();
     addTearDown(() => dir.delete(recursive: true));
-    await File('${dir.path}/steam-accounts.json').writeAsString(jsonEncode({
-      'accounts': [
-        {
-          'id': '1',
-          'name': 'Alice',
-          'avatar': 'a.png',
-          'accessToken': 't1',
-          'webCookie': 'c1',
-        },
-        {
-          'id': '2',
-          'name': 'Bob',
-          'avatar': 'b.png',
-          'accessToken': 't2',
-          'webCookie': 'c2',
-        },
-      ],
-    }));
-    await File('${dir.path}/steam.json').writeAsString(jsonEncode({
-      'id': '1',
-      'name': 'Alice',
-      'avatar': 'a.png',
-      'accessToken': 't1',
-      'webCookie': 'c1',
-    }));
-
-    var list = await steamSavedAccounts(dir: dir);
-    expect(list.map((account) => account.name), ['Alice', 'Bob']);
-
-    final switched = await switchSteamAccount('2', dir: dir);
-    expect(switched.name, 'Bob');
-    final active = jsonDecode(await File('${dir.path}/steam.json').readAsString());
-    expect(active['id'], '2');
-
-    await steamLogout(dir: dir);
-    expect(await File('${dir.path}/steam.json').exists(), isFalse);
-    list = await steamSavedAccounts(dir: dir);
-    expect(list.map((account) => account.name), ['Alice']);
-
-    await expectLater(
-      switchSteamAccount('2', dir: dir),
-      throwsA(isA<PlatformExceptionText>()),
+    final alice = steamId64FromAccountId('1')!;
+    final bob = steamId64FromAccountId('2')!;
+    final users = File('${dir.path}/config/loginusers.vdf');
+    await users.parent.create();
+    await users.writeAsString('''
+"users"
+{
+	"$alice"
+	{
+		"AccountName"		"alice"
+		"PersonaName"		"Alice {A}"
+		"RememberPassword"		"1"
+		"AutoLogin"		"1"
+		"timestamp"		"200"
+	}
+	"$bob"
+	{
+		"AccountName"		"bob"
+		"PersonaName"		"Bob"
+		"RememberPassword"		"0"
+		"AutoLogin"		"0"
+		"timestamp"		"100"
+	}
+}
+''');
+    final registry = File('${dir.path}/registry.vdf');
+    await registry.writeAsString(
+      '"Registry" { "HKCU" { "Software" { "Valve" { "Steam" {\n'
+      '"language"  "english"\n"AutoLoginUser"  "alice"\n} } } } }',
     );
+
+    expect(readSteamLocalAccounts(dir.path).map((a) => (a.name, a.remembered)), [
+      ('Alice {A}', true),
+      ('Bob', false),
+    ]);
+    expect(activeSteamLocalAccount(dir.path).id, alice);
+
+    await writeSteamAutoLogin(
+      'bob',
+      root: dir.path,
+      registry: registry,
+      now: DateTime.fromMillisecondsSinceEpoch(300000),
+    );
+    expect(activeSteamLocalAccount(dir.path).id, bob);
+    final text = await users.readAsString();
+    expect(RegExp('"AutoLogin"\\s+"1"').allMatches(text), hasLength(1));
+    expect(text, contains('"timestamp"\t\t"200"'));
+    expect(text, contains('"timestamp"\t\t"300"'));
+    expect(text, contains('"PersonaName"\t\t"Alice {A}"'));
+    expect(await registry.readAsString(), contains('"AutoLoginUser"  "bob"'));
+    expect(await registry.readAsString(), contains('"language"  "english"'));
+    expect(
+      await File('${users.path}.tintcade-backup').readAsString(),
+      isNot(contains('"300"')),
+    );
+
+    // Adding an account: Steam asks who is playing.
+    await writeSteamAutoLogin(null, root: dir.path, registry: registry);
+    expect(await registry.readAsString(), contains('"AutoLoginUser"  ""'));
+    expect(await users.readAsString(), isNot(matches('"AutoLogin"\\s+"1"')));
+
+    // A Steam that has never signed anyone in has no such line yet.
+    await registry.writeAsString('"Valve"\n{\n"Steam"\n{\n}\n}');
+    await writeSteamAutoLogin('alice', root: dir.path, registry: registry);
+    expect(
+      await registry.readAsString(),
+      matches(RegExp(r'"Steam"\s*\{\s*"AutoLoginUser"\s+"alice"\s*\}')),
+    );
+  });
+
+  test('a Steam without any login has no accounts', () async {
+    final dir = await Directory.systemTemp.createTemp();
+    addTearDown(() => dir.delete(recursive: true));
+    expect(readSteamLocalAccounts(dir.path), isEmpty);
+    expect(activeSteamLocalAccount(dir.path).id, isNull);
+    await writeSteamAutoLogin(
+      null,
+      root: dir.path,
+      registry: File('${dir.path}/missing.vdf'),
+    );
+    expect(await dir.list().isEmpty, isTrue);
   });
 
   test('epic switches between saved accounts', () async {

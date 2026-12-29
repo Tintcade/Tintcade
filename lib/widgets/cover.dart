@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../art_cache.dart';
+import '../easings.dart';
 import '../game_library.dart';
 import '../tokens.dart';
 
@@ -82,12 +83,19 @@ class _CoverState extends State<Cover> {
             ? Stack(
                 fit: StackFit.expand,
                 children: [
-                  ArtImage(
-                    url: src,
-                    fit: BoxFit.cover,
-                    onFailed: () {
-                      if (mounted) setState(() => _failed = true);
-                    },
+                  AnimatedScale(
+                    scale: widget.hovered && !widget.pressed ? 1.05 : 1,
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 420),
+                    curve: easeOutQuint,
+                    child: ArtImage(
+                      url: src,
+                      fit: BoxFit.cover,
+                      onFailed: () {
+                        if (mounted) setState(() => _failed = true);
+                      },
+                    ),
                   ),
                 ],
               )

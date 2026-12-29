@@ -31,6 +31,24 @@ Future<_SteamCache> _cacheForAccount(File path, String accountId) async {
   return _SteamCache(accountId: accountId);
 }
 
+File _asideCache(File path, String id) =>
+    File('${path.parent.path}/steam-cache-$id.json');
+
+/// Puts [accountId]'s cache in place and sets the previous account's aside.
+Future<void> _selectCache(File path, String accountId) async {
+  final current = await _readCache(path);
+  if (current?.accountId == accountId) return;
+  try {
+    if (current != null && current.accountId.isNotEmpty) {
+      await path.rename(_asideCache(path, current.accountId).path);
+    }
+    final saved = _asideCache(path, accountId);
+    if (await saved.exists()) await saved.rename(path.path);
+  } on FileSystemException {
+    // Only a cache; it is filled again.
+  }
+}
+
 Future<void> _storeGamesCache(
   File path,
   String accountId,

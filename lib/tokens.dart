@@ -44,7 +44,7 @@ class C {
 class L {
   static const margin = 76.0;
   static const coverType = 64.0;
-  static const dockWidth = 356.0;
+  static const dockWidth = 412.0;
   static const dockHeight = 56.0;
   static const dockRadius = 18.0;
   static const dockItem = 44.0;
@@ -68,6 +68,8 @@ class M {
   static const cover = Cubic(0.83, 0, 0.17, 1);
   static const land = Cubic(0.47, 0, 0.82, 0.55);
   static const switchHandle = Cubic(0.175, 0.885, 0.32, 1.275);
+  /// Like easeOutBack, but softer: the dock's highlight travels far.
+  static const dock = Cubic(0.34, 1.35, 0.64, 1);
   static const pageSwipe = Duration(milliseconds: 360);
   static const easeOut = Cubic(0, 0, 0.58, 1);
   static const easeIn = Cubic(0.42, 0, 1, 1);

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse;
 
@@ -12,7 +13,7 @@ import '../game_library.dart';
 import '../game_mode.dart';
 import '../notifications.dart';
 import '../pages.dart';
-import '../platform.dart' show errorText;
+import '../platform.dart' show errorText, trimMemory;
 import '../setup.dart';
 import '../steam.dart';
 import '../tokens.dart';
@@ -68,7 +69,11 @@ class _AppScreenState extends State<AppScreen> {
   bool _userPaused = false;
   bool _musicSyncing = false;
   late final AppLifecycleListener _lifecycle;
-  bool _steamDialogOpen = false;
+  Timer? _steamWatch;
+  DateTime? _requestsAt;
+  Timer? _idleTimer;
+  Timer? _trimTimer;
+  String? _steamStamp;
   bool _steamPromptOpen = false;
   bool _profileOpen = false;
   String? _lastSteamClientError;
@@ -77,18 +82,37 @@ class _AppScreenState extends State<AppScreen> {
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onHide: ArtCache.releaseMemory, onExitRequested: () async {
-      await Future.wait([
-        _saving,
-        integratedSteam.configure(enabled: false, start: false),
-        steamClient.configure(enabled: false, source: steamSourceIntegrated),
-      ]);
-      return AppExitResponse.exit;
-    });
-    integratedSteam.addListener(_checkSteam);
+    _lifecycle = AppLifecycleListener(
+      onHide: _releaseMemory,
+      // Another window, mostly the game, is in use.
+      onInactive: () {
+        _idleTimer?.cancel();
+        _idleTimer = Timer(const Duration(seconds: 10), _releaseMemory);
+      },
+      onResume: () => _idleTimer?.cancel(),
+      onExitRequested: () async {
+        await Future.wait([
+          _saving,
+          steamClient.configure(enabled: false, source: steamSourceIntegrated),
+        ]);
+        return AppExitResponse.exit;
+      },
+    );
     steamClient.addListener(_checkSteamClient);
     _pinProgress();
     _loadConfig();
+  }
+
+  void _releaseMemory() {
+    _idleTimer?.cancel();
+    ArtCache.releaseMemory();
+    _trimSoon();
+  }
+
+  /// Once Dart has let go of what was used until now.
+  void _trimSoon() {
+    _trimTimer?.cancel();
+    _trimTimer = Timer(const Duration(seconds: 3), trimMemory);
   }
 
   AudioPlayer _audio() {
@@ -187,25 +211,16 @@ class _AppScreenState extends State<AppScreen> {
         icon: 'error',
       );
     }
-    _syncSteam(loaded);
     _loadLibrary();
     _checkLoadingDone();
   }
 
-  void _syncSteam(Config config) {
-    unawaited(integratedSteam.configure(
-      enabled: config.stores.contains('Steam'),
-      start: config.firstSetupCompleted,
-    ));
-  }
-
   void _pinProgress() {
     final client = steamClient.value;
-    final status = integratedSteam.value;
     final message = _installingGameMode
         ? 'Installing GameMode…'
-        : client.message ?? status.message;
-    final progress = client.message != null ? client.progress : status.progress;
+        : client.message;
+    final progress = client.progress;
     final settingUp = _phase == Phase.loading ||
         _phase == Phase.loadingFade ||
         _phase == Phase.setup;
@@ -231,20 +246,49 @@ class _AppScreenState extends State<AppScreen> {
     );
   }
 
-  void _syncSteamClient(Config config) {
+  Future<void> _syncSteamClient(Config config) async {
     if (_phase != Phase.complete) return;
-    unawaited(steamClient.configure(
+    await steamClient.configure(
       enabled: config.firstSetupCompleted && config.stores.contains('Steam'),
       source: config.startup.steamSource,
-    ));
+    );
+  }
+
+  /// Opens Steam in the background, once it is set up and someone has logged
+  /// in to it.
+  Future<void> _autoStartSteam() async {
+    await _saving;
+    final config = _config;
+    if (!mounted ||
+        !Platform.isLinux ||
+        config == null ||
+        !config.startup.steamAutoStart ||
+        !config.stores.contains('Steam') ||
+        steamClient.value.error != null) {
+      return;
+    }
+    try {
+      if (await steamAccount() == null) return;
+      await startSteamSilently();
+    } catch (error) {
+      notifications.notify(
+        title: 'Could not open Steam',
+        body: errorText(error),
+        icon: 'error',
+      );
+    }
   }
 
   Future<void> _prepareSteamClient() async {
     if (_phase != Phase.complete) return;
     var config = _config;
     if (config == null) return;
+    _steamWatch ??= Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(_checkSteamFiles()),
+    );
     if (!config.stores.contains('Steam')) {
-      _syncSteamClient(config);
+      unawaited(_syncSteamClient(config));
       return;
     }
     if (!config.startup.steamPromptDone) {
@@ -262,6 +306,7 @@ class _AppScreenState extends State<AppScreen> {
         ),
       );
       _changeConfig(config);
+      unawaited(_askSteamLogin(config));
     } else if (config.startup.steamSource == steamSourceExisting &&
         findExistingSteamRoot() == null) {
       config = config.copyWith(
@@ -272,7 +317,8 @@ class _AppScreenState extends State<AppScreen> {
       );
       _changeConfig(config);
     }
-    _syncSteamClient(config);
+    await _syncSteamClient(config);
+    await _autoStartSteam();
   }
 
   Future<bool?> _askSteamSource(String root) {
@@ -304,62 +350,96 @@ class _AppScreenState extends State<AppScreen> {
     ).whenComplete(() => _steamPromptOpen = false);
   }
 
-  void _checkSteam() {
-    _pinProgress();
-    final status = integratedSteam.value;
-    if (_phase != Phase.complete || _steamDialogOpen ||
-        (!status.conflict && status.error == null)) {
-      return;
-    }
-    if (_config?.stores.contains('Steam') != true) {
+  Future<void> _askSteamLogin(Config config) async {
+    await _saving;
+    if (!mounted || await steamAccount() != null || !mounted) return;
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        elevation: 0,
+        shadowColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        backgroundColor: C.surfaceContainerHigh,
+        title: const Text('Log in to Steam once'),
+        content: const Text(
+          'Steam opens so you can log in there. Tintcade then reads your games '
+          'from it and never asks for your password.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Later'),
+          ),
+          FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Open Steam'),
+          ),
+        ],
+      ),
+    );
+    if (open != true) return;
+    try {
+      await steamClient.openWindow(
+        source: config.startup.steamSource,
+        login: true,
+      );
+    } catch (error) {
       notifications.notify(
-        title: 'Aurelia could not be prepared',
-        body: status.error ?? '',
+        title: 'Could not open Steam',
+        body: errorText(error),
         icon: 'error',
       );
+    }
+  }
+
+  /// Tells about friend requests that came in since the last look.
+  Future<void> _checkFriendRequests() async {
+    final config = _config;
+    final last = _requestsAt;
+    final now = DateTime.now();
+    if (config?.stores.contains('Steam') != true ||
+        !notifications.enabled ||
+        last != null && now.difference(last) < const Duration(minutes: 5)) {
       return;
     }
-    _steamDialogOpen = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      if (integratedSteam.value != status) {
-        _steamDialogOpen = false;
-        _checkSteam();
-        return;
-      }
-      final retry = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => PopScope(
-          canPop: false,
-          child: AlertDialog(
-            elevation: 0,
-            backgroundColor: C.surfaceContainerHigh,
-            title: const Text('Aurelia could not be prepared'),
-            content: Text(status.conflict
-                ? 'Steam is already running. Save any open games, then close Steam '
-                    'to let Tintcade use Aurelia.'
-                : status.error!),
-            actions: [
-              TextButton(
-                autofocus: true,
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Close'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Retry'),
-              ),
-            ],
-          ),
-        ),
+    _requestsAt = now;
+    try {
+      final people = await steamPeople();
+      if (people == null) return;
+      final fresh = await newSteamRequests(people);
+      if (!mounted || fresh.isEmpty) return;
+      notifications.notify(
+        title: fresh.length == 1
+            ? 'Friend request'
+            : '${fresh.length} friend requests',
+        body: fresh.length == 1
+            ? '${fresh.single.name} wants to be your friend on Steam.'
+            : 'Open Friends to see who wants to be your friend on Steam.',
+        icon: 'person_add',
       );
-      _steamDialogOpen = false;
-      if (!mounted) return;
-      if (retry == true) {
-        unawaited(integratedSteam.retry());
-      }
-    });
+    } catch (_) {
+      // Looked at again later.
+    }
+  }
+
+  /// Logging in, switching accounts and buying games all happen in Steam, so
+  /// its files tell when the library is out of date.
+  Future<void> _checkSteamFiles() async {
+    unawaited(_checkFriendRequests());
+    if (_config?.startup.steamWebHelperOff == true) {
+      unawaited(keepSteamBrowserOff());
+    }
+    if (_config?.stores.contains('Steam') != true) return;
+    final String stamp;
+    try {
+      stamp = await steamFilesStamp();
+    } catch (_) {
+      return;
+    }
+    final before = _steamStamp;
+    _steamStamp = stamp;
+    if (mounted && before != null && before != stamp) _reloadLibrary();
   }
 
   void _preloadArt(List<Game> games, int token) {
@@ -384,10 +464,12 @@ class _AppScreenState extends State<AppScreen> {
       final steamArtForEpic = config?.library.steamArtForEpic ?? true;
       final ignoreTintcadeSystem =
           config?.library.ignoreTintcadeSystem ?? false;
+      final ownedSteamGames = config?.stores.contains('Steam') ?? false;
       final result = await loadGames(
         epic: epic,
         useSteamArtForEpic: steamArtForEpic,
         ignoreTintcadeSystem: ignoreTintcadeSystem,
+        ownedSteamGames: ownedSteamGames,
       );
       if (!mounted || token != _loadToken) return;
       setState(() {
@@ -406,6 +488,7 @@ class _AppScreenState extends State<AppScreen> {
         epic: epic,
         useSteamArtForEpic: steamArtForEpic,
         ignoreTintcadeSystem: ignoreTintcadeSystem,
+        ownedSteamGames: ownedSteamGames,
       ).then((fresh) {
         if (!mounted || token != _loadToken || fresh == null) return;
         setState(() {
@@ -493,7 +576,7 @@ class _AppScreenState extends State<AppScreen> {
   void _setPhase(Phase next) {
     if (!mounted) return;
     setState(() => _phase = next);
-    _checkSteam();
+    _pinProgress();
     if (next == Phase.complete) unawaited(_prepareSteamClient());
     if (next == Phase.loadingFade) {
       _fadeTimer?.cancel();
@@ -509,6 +592,7 @@ class _AppScreenState extends State<AppScreen> {
         _brandFall = true;
         _phase = Phase.branding;
       });
+      _pinProgress();
     } else {
       _setPhase(Phase.welcome);
     }
@@ -546,10 +630,12 @@ class _AppScreenState extends State<AppScreen> {
       _brandFall = false;
       _phase = Phase.branding;
     });
+    _pinProgress();
   }
 
   void _switchPage(String next) {
     if (next == _page) return;
+    _trimSoon();
     final reduced = MediaQuery.of(context).disableAnimations;
     setState(() {
       _previousPage = reduced ? null : _page;
@@ -581,15 +667,20 @@ class _AppScreenState extends State<AppScreen> {
 
   void _changeConfig(Config next) {
     final epicChanged = _config?.stores.contains('Epic') != next.stores.contains('Epic');
+    final steamChanged =
+        _config?.stores.contains('Steam') != next.stores.contains('Steam');
     final steamArtChanged =
         _config?.library.steamArtForEpic != next.library.steamArtForEpic;
     final ignoreTintcadeChanged = _config?.library.ignoreTintcadeSystem !=
         next.library.ignoreTintcadeSystem;
+    final webHelperChanged = _config != null &&
+        _config!.startup.steamWebHelperOff != next.startup.steamWebHelperOff;
+    final steamAutoStarted = _config?.startup.steamAutoStart == false &&
+        next.startup.steamAutoStart;
     notifications.enabled = next.soundNotifications;
-    _syncSteam(next);
-    _syncSteamClient(next);
+    unawaited(_syncSteamClient(next));
     setState(() => _config = next);
-    if (epicChanged || steamArtChanged || ignoreTintcadeChanged) {
+    if (epicChanged || steamChanged || steamArtChanged || ignoreTintcadeChanged) {
       _reloadLibrary();
     }
     _saving = _saving.then((_) async {
@@ -601,8 +692,34 @@ class _AppScreenState extends State<AppScreen> {
           body: errorText(error),
           icon: 'error',
         );
+        return;
       }
+      if (webHelperChanged) unawaited(_restartSteam(next));
+      if (steamAutoStarted) unawaited(_autoStartSteam());
     });
+  }
+
+  /// Steam only keeps running without its web helper, or with it, for good
+  /// when it was started that way.
+  Future<void> _restartSteam(Config config) async {
+    try {
+      await steamClient.restart(
+        source: config.startup.steamSource,
+        onWaiting: () async {
+          notifications.notify(
+            title: 'Steam restarts after your game',
+            body: 'The Steam Web Helper setting is fully applied then.',
+          );
+          await setSteamWebHelperRunning(!config.startup.steamWebHelperOff);
+        },
+      );
+    } catch (error) {
+      notifications.notify(
+        title: 'Could not restart Steam',
+        body: errorText(error),
+        icon: 'error',
+      );
+    }
   }
 
   void _reloadLibrary() {
@@ -612,15 +729,16 @@ class _AppScreenState extends State<AppScreen> {
 
   @override
   void dispose() {
-    integratedSteam.removeListener(_checkSteam);
     steamClient.removeListener(_checkSteamClient);
     notifications.pinProgress(null);
     _lifecycle.dispose();
-    unawaited(integratedSteam.configure(enabled: false, start: false));
     unawaited(steamClient.configure(
       enabled: false,
       source: steamSourceIntegrated,
     ));
+    _steamWatch?.cancel();
+    _idleTimer?.cancel();
+    _trimTimer?.cancel();
     _fadeTimer?.cancel();
     _pageTimer?.cancel();
     _playerSub?.cancel();
@@ -687,8 +805,7 @@ class _AppScreenState extends State<AppScreen> {
               config: _config!,
               onChange: (next) {
                 setState(() => _config = next);
-                _syncSteam(next);
-              },
+                          },
               onFinish: () {
                 _reloadLibrary();
                 _setPhase(Phase.restoring);
@@ -725,7 +842,10 @@ class _AppScreenState extends State<AppScreen> {
             key: const ValueKey('shell'),
             child: Shell(
               config: _config!,
-              games: _games,
+              games: _config!.library.allSteamAccounts
+                  ? _games
+                  : _games.where((game) => !game.elsewhere).toList(),
+              otherAccounts: _games.any((game) => game.elsewhere),
               activeIndex: activeIndex,
               previousPage: _previousPage,
               detailId: _detail?.id,

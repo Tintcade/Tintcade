@@ -6,19 +6,24 @@ import 'package:material_ui/material_ui.dart';
 import '../achievements.dart';
 import '../config.dart';
 import '../download_queue.dart';
+import '../easings.dart';
 import '../epic.dart';
+import '../friends.dart';
 import '../game_detail.dart';
 import '../game_library.dart';
 import '../notifications.dart';
-import '../platform.dart' show errorText;
+import '../platform.dart' show PlatformExceptionText, errorText;
 import '../smooth_scroll.dart';
+import '../steam_ready.dart';
+import '../steam_wallet.dart';
 import '../tokens.dart';
 import 'add_game.dart';
 import 'downloads.dart';
+import 'friends.dart';
 import 'home.dart';
 import 'library.dart';
 import 'settings.dart';
-import 'stores.dart';
+import 'store_page.dart';
 
 typedef UpdateGames = void Function(List<Game> Function(List<Game> old) update);
 
@@ -26,6 +31,7 @@ const pageLabels = [
   'Home',
   'Library',
   'Stores',
+  'Friends',
   'Downloads',
   'Settings',
   'Add game',
@@ -33,7 +39,8 @@ const pageLabels = [
 const pageIcons = [
   'home',
   'widgets',
-  'storefront',
+  'explore',
+  'group',
   'download',
   'settings',
   'add',
@@ -59,7 +66,14 @@ class PagesSection extends StatefulWidget {
     required this.libraryVersion,
     required this.onReloadLibrary,
     this.libraryFilter,
+    required this.wallet,
+    required this.storeAccounts,
+    required this.friends,
+    this.otherAccounts = false,
   });
+
+  /// Another Steam account on this computer has games of its own.
+  final bool otherAccounts;
 
   final int? detailId;
   final String? detailOrigin;
@@ -78,6 +92,9 @@ class PagesSection extends StatefulWidget {
   final int libraryVersion;
   final VoidCallback onReloadLibrary;
   final ValueNotifier<String>? libraryFilter;
+  final SteamWalletModel wallet;
+  final FriendsModel friends;
+  final ValueNotifier<bool> storeAccounts;
 
   @override
   State<PagesSection> createState() => _PagesSectionState();
@@ -117,7 +134,7 @@ class _PagesSectionState extends State<PagesSection> {
   final Set<String> _visited = {};
   final List<SmoothScrollController> _controllers =
       List.generate(pageLabels.length, (_) => SmoothScrollController());
-  final List<Timer> _premountTimers = [];
+  Timer? _premount;
 
   int? get _detailId => widget.detailId;
   bool get _showProton => Platform.isLinux && widget.config.library.protonDb;
@@ -148,20 +165,11 @@ class _PagesSectionState extends State<PagesSection> {
     widget.libraryFilter?.addListener(_syncFilter);
     _visitPage();
     _maybeRequestDetails();
-    // Pre-build hidden pages so tab switches stay instant.
-    const preMountOrder = [
-      'Library',
-      'Stores',
-      'Settings',
-      'Add game',
-    ];
-    for (var i = 0; i < preMountOrder.length; i++) {
-      final label = preMountOrder[i];
-      _premountTimers.add(Timer(Duration(milliseconds: 500 + i * 150), () {
-        if (!mounted) return;
-        setState(() => _visited.add(label));
-      }));
-    }
+    // The library is built ahead, so switching to it stays instant. The others
+    // are light, and only take memory once they are opened.
+    _premount = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) setState(() => _visited.add('Library'));
+    });
   }
 
   @override
@@ -322,6 +330,8 @@ class _PagesSectionState extends State<PagesSection> {
     }
   }
 
+  bool _preparingSteam = false;
+
   Future<void> _install(Game game) async {
     if (_downloads.contains(game)) {
       widget.onNavigate('Downloads');
@@ -329,8 +339,43 @@ class _PagesSectionState extends State<PagesSection> {
     }
     final store = await chooseInstallStore(context, game);
     if (!mounted || store == null) return;
+    if (store == 'Steam' && !await _readySteam(game)) return;
+    if (!mounted) return;
     _downloads.install(game, store);
     widget.onNavigate('Downloads');
+  }
+
+  Future<bool> _readySteam(Game game) async {
+    if (_preparingSteam) return false;
+    _preparingSteam = true;
+    try {
+      final active = _downloads.active;
+      if (game.steamOwner != null &&
+          active?.store == 'Steam' &&
+          active!.state == DownloadState.running) {
+        throw PlatformExceptionText(
+          'It belongs to another Steam account. Wait for the current download.',
+        );
+      }
+      notifications.notify(
+        title: game.name,
+        body: switch (game.steamOwner) {
+          final owner? => 'Switching Steam to ${owner.name}…',
+          _ => 'Getting Steam ready…',
+        },
+        icon: 'download',
+      );
+      return await readySteam(context, owner: game.steamOwner);
+    } catch (error) {
+      notifications.notify(
+        title: 'Could not install ${game.name}',
+        body: errorText(error),
+        icon: 'error',
+      );
+      return false;
+    } finally {
+      _preparingSteam = false;
+    }
   }
 
   void _openFromHome(int id, String trigger) {
@@ -342,9 +387,7 @@ class _PagesSectionState extends State<PagesSection> {
   void dispose() {
     widget.libraryFilter?.removeListener(_syncFilter);
     _downloads.dispose();
-    for (final timer in _premountTimers) {
-      timer.cancel();
-    }
+    _premount?.cancel();
     for (final controller in _controllers) {
       controller.dispose();
     }
@@ -376,6 +419,15 @@ class _PagesSectionState extends State<PagesSection> {
               thickness: 5,
               child: LibraryView(
                 games: widget.games,
+                allAccounts: widget.otherAccounts
+                    ? widget.config.library.allSteamAccounts
+                    : null,
+                onAllAccounts: (value) => widget.onChange(
+                  widget.config.copyWith(
+                    library:
+                        widget.config.library.copyWith(allSteamAccounts: value),
+                  ),
+                ),
                 loaded: widget.loaded,
                 filter: _filter,
                 setFilter: (value) {
@@ -386,6 +438,16 @@ class _PagesSectionState extends State<PagesSection> {
                 scrollController: _controllers[index],
                 showProton: _showProton,
               ),
+            ),
+          );
+        } else if (label == 'Friends') {
+          pageWidget = Padding(
+            padding: const EdgeInsets.fromLTRB(L.margin, 10, L.margin, 78),
+            child: FriendsView(
+              model: widget.friends,
+              connected: widget.config.stores.contains('Steam'),
+              steamSource: widget.config.startup.steamSource,
+              onStores: () => widget.onNavigate('Stores'),
             ),
           );
         } else {
@@ -425,8 +487,14 @@ class _PagesSectionState extends State<PagesSection> {
           } else if (label == 'Downloads') {
             pageBody = DownloadsView(queue: _downloads);
           } else if (label == 'Stores') {
-            pageBody = StoresView(
+            pageBody = StorePage(
+              active: active,
               config: widget.config,
+              games: widget.games,
+              libraryVersion: widget.libraryVersion,
+              wallet: widget.wallet,
+              accounts: widget.storeAccounts,
+              onOpenGame: widget.onOpenGame,
               onChange: widget.onChange,
               onLibraryChange: widget.onReloadLibrary,
             );
@@ -492,7 +560,7 @@ class _PagesSectionState extends State<PagesSection> {
                   child: TweenAnimationBuilder<double>(
                     tween: Tween(end: offset),
                     duration: M.pageSwipe,
-                    curve: M.emphasized,
+                    curve: easeOutQuint,
                     builder: (context, x, child) => Transform.translate(
                       offset: Offset(x, 0),
                       child: child,
