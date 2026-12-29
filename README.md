@@ -126,6 +126,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [ ] Purchase games from both stores
 - [ ] Trade Items on Steam
 - [x] See prices of games from platforms
+- [x] See your Steam balance
 - [ ] Steam/Epic wallet
 - [ ] Epic Points
 - [ ] Gift Games
@@ -158,11 +159,13 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
  
 - [x] Steam friends list
 - [x] Steam chats
+- [x] Steam friend requests and game invites
 - [ ] Epic friends list
 - [ ] Epic chats
 - [ ] Tintcade account
 - [ ] Friends and chat across Tintcade accounts
-- [ ] Other social features (parties, game invites, voice chat)
+- [ ] Other social features (parties, Epic game invites, voice chat)
+- [x] Steam Overlay replacement for Steam games and games added to Steam
 - [ ] Add Steam Overlay replacement to work in ALL games
  
 </details>
