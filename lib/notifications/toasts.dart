@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../easings.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'center.dart';
@@ -193,13 +194,13 @@ class _ToastTileState extends State<_ToastTile> {
     final item = widget.item;
     final motion = widget.reducedMotion
         ? Duration.zero
-        : const Duration(milliseconds: 240);
+        : Duration(milliseconds: _shown ? 460 : 180);
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: AnimatedSlide(
         offset: _shown ? Offset.zero : const Offset(1, 0),
         duration: motion,
-        curve: M.emphasized,
+        curve: _shown ? easeOutBack : easeInCubic,
         child: AnimatedOpacity(
           opacity: _shown ? 1 : 0,
           duration: widget.reducedMotion

@@ -391,16 +391,29 @@ class _SettingsViewState extends State<SettingsView>
       }
       rows.add(ToggleRow(
         settingsStyle: true,
+        label: 'Start Steam with Tintcade',
+        title: 'Start Steam with Tintcade',
+        detail:
+            'Opens Steam in the background, without a window, so friends, chat, and your games are ready.',
+        checked: config.startup.steamAutoStart,
+        onChanged: (value) {
+          change(config.copyWith(
+            startup: config.startup.copyWith(steamAutoStart: value),
+          ));
+        },
+      ));
+      rows.add(gap());
+      rows.add(ToggleRow(
+        settingsStyle: true,
         label: 'Turn off Steam Web Helper',
         title: 'Turn off Steam Web Helper',
         detail:
-            'Remove steamwebhelper from memory and keep it off after you stop playing. It only runs while Steam starts or launches a game. Steam windows, invites, and purchase prompts will not open while it is off.',
+            'Never let steamwebhelper run while Tintcade is open. Aurelia then starts, installs, and removes your Steam games. Only logging in, and starting games with VAC, still need it for a moment. Steam windows and purchase prompts will not open. Steam restarts when you change this.',
         checked: config.startup.steamWebHelperOff,
         onChanged: (value) {
           change(config.copyWith(
             startup: config.startup.copyWith(steamWebHelperOff: value),
           ));
-          unawaited(setSteamWebHelperRunning(!value));
         },
       ));
       rows.add(gap());

@@ -299,7 +299,7 @@ class _ColorDialogState extends State<_ColorDialog> {
     final preview = parseCssColor(_controller.text.trim()) ??
         parseCssColor(_color) ??
         C.primary;
-    return Dialog(
+    return PopDialog(
       backgroundColor: C.surfaceContainer,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(S.xl),

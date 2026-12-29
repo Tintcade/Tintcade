@@ -1,17 +1,28 @@
 part of '../game_library.dart';
 
 class _BaseLibrary {
-  _BaseLibrary(this.local, this.saved);
+  _BaseLibrary(this.local, this.shortcuts, this.saved);
   final List<Game> local;
+  final List<Game> shortcuts;
   final List<SavedGame> saved;
 }
 
-Future<_BaseLibrary> _baseLibrary({bool ignoreTintcadeSystem = false}) async {
+Future<_BaseLibrary> _baseLibrary({
+  bool ignoreTintcadeSystem = false,
+  bool steam = true,
+}) async {
   final localEntries =
       ignoreTintcadeSystem ? <LocalEntry>[] : await loadLocalGames();
   final saved = await loadSaved();
   return _BaseLibrary(
     [for (final entry in localEntries) localGame(entry)],
+    [
+      if (steam)
+        for (final entry in await steamShortcuts())
+          // Also added to Tintcade itself.
+          if (!localEntries.any((game) => game.executable == entry.target))
+            shortcutGame(entry),
+    ],
     saved,
   );
 }
@@ -22,17 +33,27 @@ Map<int, InstalledSteamGame> _installedMap(List<InstalledSteamGame> list) =>
 List<Game> _steamLibrary(
   List<SteamGame> owned,
   Map<int, InstalledSteamGame> installed,
-) {
+  Map<int, SteamPlayed> played, {
+  String? activeId,
+  List<SteamAccountLibrary> others = const [],
+}) {
   final games = <Game>[];
   final seen = <int>{};
   for (final entry in owned) {
     seen.add(entry.appid);
-    games.add(steamGame(entry, installed: installed[entry.appid]));
+    games.add(steamGame(
+      entry,
+      installed: installed[entry.appid],
+      played: played[entry.appid],
+    ));
   }
   for (final entry in installed.values) {
-    if (seen.contains(entry.appid)) continue;
+    if (!seen.add(entry.appid)) continue;
     games.add(Game(
       id: -entry.appid,
+      steamOwner: entry.owner == activeId && activeId != null
+          ? null
+          : steamOwnerOf(entry, others),
       name: entry.name,
       store: 'Steam',
       steamAppId: entry.appid,
@@ -42,12 +63,35 @@ List<Game> _steamLibrary(
       art: steamStoreArt(entry.appid),
       description: '',
       genres: [],
+      playtime: formatPlaytime(played[entry.appid]?.minutes ?? 0),
+      lastPlayed: formatLastPlayed(played[entry.appid]?.lastPlayedAt),
       size: entry.sizeBytes == null
           ? null
           : formatSizeBytes(entry.sizeBytes!),
     ));
   }
+  for (final (:account, games: library) in others) {
+    for (final entry in library) {
+      if (seen.add(entry.appid)) games.add(steamGame(entry, owner: account));
+    }
+  }
   return games;
+}
+
+/// Whose game this is when the account Steam uses has no record of it.
+SteamAccount? steamOwnerOf(
+  InstalledSteamGame game,
+  List<SteamAccountLibrary> others,
+) {
+  for (final other in others) {
+    if (other.account.id == game.owner) return other.account;
+  }
+  for (final other in others) {
+    if (other.games.any((entry) => entry.appid == game.appid)) {
+      return other.account;
+    }
+  }
+  return null;
 }
 
 String _titleKey(String title) => steamTitleKey(title);
@@ -143,11 +187,10 @@ List<Game> _combine(
   final saved = {for (final item in base.saved) item.id: item};
   return [
     ...base.local,
-    for (final game in combineStores(
-      steam,
-      epic,
-      useSteamArtForEpic: useSteamArtForEpic,
-    ))
+    for (final game in [
+      ...base.shortcuts,
+      ...combineStores(steam, epic, useSteamArtForEpic: useSteamArtForEpic),
+    ])
       if ((saved[game.id] ?? saved[game.epic?.id]) case final record?)
         game.copyWith(
           name: record.name,

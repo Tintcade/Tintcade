@@ -87,7 +87,7 @@ class _AccountCard extends StatelessWidget {
                 color: fg,
                 duration: const Duration(milliseconds: 200),
                 child: Text(
-                  name == 'Epic' ? 'Epic Games' : connected ? '$name connected' : 'Sign in with $name',
+                  name == 'Epic' ? 'Epic Games' : connected ? '$name connected' : 'Connect $name',
                   style: gs(16, weight: 700),
                 ),
               ),
@@ -97,8 +97,8 @@ class _AccountCard extends StatelessWidget {
                 duration: const Duration(milliseconds: 200),
                 child: Text(
                   name == 'Epic' ? (connected ? 'Library sync enabled' : 'Enable library sync') : connected
-                      ? 'Disconnect demo account'
-                      : 'Connect demo account',
+                      ? 'Uses the account in your Steam'
+                      : 'No login in Tintcade',
                   style: gs(13.33),
                 ),
               ),

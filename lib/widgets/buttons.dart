@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../tokens.dart';
 import 'icons.dart';
+import 'motion.dart';
 import 'pressable.dart';
 
 enum MDButtonKind { filled, tonal, outlined, text }
@@ -229,33 +230,36 @@ class CssButton extends StatelessWidget {
         final cursor = enabled ? SystemMouseCursors.click : MouseCursor.defer;
         return MouseRegion(
           cursor: cursor,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            curve: M.emphasized,
-            constraints: BoxConstraints(minHeight: height),
-            padding: EdgeInsets.symmetric(horizontal: pad),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(borderRadius),
-              border: border == null ? null : Border.all(color: border, width: 1),
-            ),
-            child: TweenColor(
-              color: fg,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (icon != null)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: SymbolIcon(icon!, size: iconSize),
+          child: Springy(
+            scale: state.pressed && enabled ? 0.95 : 1,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              curve: M.emphasized,
+              constraints: BoxConstraints(minHeight: height),
+              padding: EdgeInsets.symmetric(horizontal: pad),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(borderRadius),
+                border: border == null ? null : Border.all(color: border, width: 1),
+              ),
+              child: TweenColor(
+                color: fg,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (icon != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: SymbolIcon(icon!, size: iconSize),
+                      ),
+                    Text(
+                      label,
+                      style: gs(textSize,
+                          weight: 600, lineHeight: 20 / textSize),
                     ),
-                  Text(
-                    label,
-                    style: gs(textSize,
-                        weight: 600, lineHeight: 20 / textSize),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

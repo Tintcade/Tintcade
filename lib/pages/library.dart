@@ -32,8 +32,13 @@ class LibraryView extends StatefulWidget {
     required this.onOpen,
     required this.scrollController,
     this.showProton = false,
+    this.allAccounts,
+    this.onAllAccounts,
   });
 
+  /// Whether games of the other Steam accounts are shown; null hides the chip.
+  final bool? allAccounts;
+  final ValueChanged<bool>? onAllAccounts;
   final List<Game> games;
   final bool loaded;
   final String filter;
@@ -166,6 +171,12 @@ class _LibraryViewState extends State<LibraryView> {
                             selected: widget.filter == name,
                             onTap: () => widget.setFilter(name),
                           ),
+                        if (widget.allAccounts case final all?)
+                          ChipButton(
+                            label: 'All accounts',
+                            selected: all,
+                            onTap: () => widget.onAllAccounts?.call(!all),
+                          ),
                       ],
                     ),
                   ),
@@ -269,6 +280,16 @@ class _LibraryItem extends StatelessWidget {
                         borderRadius: BorderRadius.circular(S.m)),
                     child: Row(mainAxisSize: MainAxisSize.min, spacing: 4, children: [
                       for (final store in game.stores) StoreIcon(store, size: 20),
+                      if (game.steamOwner case final owner?)
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 88),
+                          child: Text(
+                            owner.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: gs(12, weight: 500, color: C.onSurface),
+                          ),
+                        ),
                     ]),
                   )),
                 if (showProton && game.steamId != null)

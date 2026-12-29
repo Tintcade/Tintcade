@@ -12,6 +12,8 @@ enum UninstallMethod {
 }
 
 UninstallMethod? uninstallMethod(Game game) {
+  // It would come back as long as Steam has it.
+  if (game.shortcut != null) return null;
   if (game.store == 'Local') return UninstallMethod.local;
   if (game.store == 'Steam' && game.steamId != null && game.installPath != null) {
     return Platform.isLinux ? UninstallMethod.steam : null;

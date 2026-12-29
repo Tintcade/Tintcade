@@ -24,7 +24,7 @@ const steamSilentFlags = [
 
 bool _steamGameProcessRunning({int? appid}) {
   if (!Platform.isLinux) return false;
-  final pattern = RegExp(r'SteamLaunch\s+AppId=(\d+)');
+  final pattern = RegExp(r'(?:SteamLaunch\s+AppId=|aurelia\S* play )(\d+)');
   try {
     for (final entity in Directory('/proc').listSync()) {
       final pid = int.tryParse(entity.path.split('/').last);
@@ -45,7 +45,8 @@ bool _steamGameProcessRunning({int? appid}) {
 
 List<int> _steamGamePids(int appid) {
   if (!Platform.isLinux) return const [];
-  final pattern = RegExp('SteamLaunch\\s+AppId=$appid(?![0-9])');
+  final pattern =
+      RegExp('(?:SteamLaunch\\s+AppId=|aurelia\\S* play )$appid(?![0-9])');
   final pids = <int>[];
   try {
     for (final entity in Directory('/proc').listSync()) {
@@ -61,44 +62,10 @@ List<int> _steamGamePids(int appid) {
   return pids;
 }
 
-List<int> _processTree(Iterable<int> roots) {
-  final children = <int, List<int>>{};
-  try {
-    for (final entity in Directory('/proc').listSync()) {
-      final pid = int.tryParse(entity.path.split('/').last);
-      if (pid == null) continue;
-      try {
-        final stat = File('${entity.path}/stat').readAsStringSync();
-        final fields = stat.substring(stat.lastIndexOf(')') + 2).split(' ');
-        final parent = int.tryParse(fields[1]);
-        if (parent != null) children.putIfAbsent(parent, () => []).add(pid);
-      } catch (_) {}
-    }
-  } catch (_) {}
-  final tree = <int>[];
-  final queue = [...roots];
-  final seen = <int>{};
-  while (queue.isNotEmpty) {
-    final pid = queue.removeLast();
-    if (!seen.add(pid)) continue;
-    tree.add(pid);
-    queue.addAll(children[pid] ?? const []);
-  }
-  return tree;
-}
-
 bool _signalSteamGame(int appid, bool force) {
   final roots = _steamGamePids(appid);
   if (roots.isEmpty) return true;
-  final signal = force ? ProcessSignal.sigkill : ProcessSignal.sigterm;
-  var killed = false;
-  for (final target in _processTree(roots).reversed) {
-    if (target == pid) continue;
-    try {
-      if (Process.killPid(target, signal)) killed = true;
-    } catch (_) {}
-  }
-  return killed;
+  return signalProcessTree(roots, force: force);
 }
 
 class SteamLaunchLog {
@@ -137,8 +104,10 @@ class SteamLaunchLog {
 }
 
 class SteamRestartRequired extends PlatformExceptionText {
-  SteamRestartRequired(this.closeSteam)
-      : super('Restart Steam to load the newly installed game.');
+  SteamRestartRequired(
+    this.closeSteam, [
+    super.message = 'Restart Steam to load the newly installed game.',
+  ]);
 
   final Future<void> Function() closeSteam;
 }
@@ -210,7 +179,9 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
       bool Function() cancelled,
     )? installer,
     bool Function()? processRunning,
+    bool Function()? gameRunning,
     Directory? stateDir,
+    Future<bool> Function()? browserOff,
   })  : home = home ??
             Directory('${tintcadeAppsDir().absolute.path}/Steam'),
         _existingRoot = existingRoot ?? (() => findExistingSteamRoot()),
@@ -222,7 +193,9 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
                   cancelled: cancelled,
                 )),
         _processRunning = processRunning ?? _steamProcessRunning,
+        _gameRunning = gameRunning ?? _steamGameProcessRunning,
         stateDir = stateDir ?? configDir(),
+        _browserOff = browserOff ?? (() async => false),
         super(const SteamClientStatus());
 
   final Directory home;
@@ -235,6 +208,8 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
     bool Function() cancelled,
   ) _installer;
   final bool Function() _processRunning;
+  final bool Function() _gameRunning;
+  final Future<bool> Function() _browserOff;
 
   bool _enabled = false;
   String _source = 'integrated';
@@ -366,6 +341,73 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
   Future<bool> openUninstall(int appid, {String? source}) =>
       _openIn(source, 'steam://uninstall/$appid', appid);
 
+  /// Starts Steam, or shows it. Logging in only works in there, so [login]
+  /// also opens it without its web helper allowed, which is taken away again
+  /// once someone is logged in.
+  Future<void> openWindow({
+    required String source,
+    bool silent = false,
+    bool login = false,
+  }) async {
+    if (source != steamSourceExisting) await ensureInstalled();
+    final root = source == steamSourceExisting ? _existingRoot() : home.path;
+    if (root == null) {
+      throw PlatformExceptionText('Installed Steam was not found.');
+    }
+    final browserOff = await _browserOff();
+    if (!silent && !login && browserOff) throw PlatformExceptionText(_browserOffMessage);
+    if (!silent) await setSteamWebHelperRunning(true);
+    if (!_processRunning()) await _turnOffSteamOverlay(root);
+    if (browserOff && !_processRunning()) {
+      if (silent) await minimizeSteamNotices(root);
+      await removeSteamWebHelperAfterStart();
+    }
+    await Process.start(
+      '$root/steam.sh',
+      [
+        if (silent) ...steamSilentFlags,
+        if (!_processRunning()) ...steamUiFlags(await pickSteamUiPort()),
+      ],
+      workingDirectory: root,
+      mode: ProcessStartMode.detached,
+    );
+  }
+
+  /// Closes Steam and waits for it. Returns whether it was running.
+  Future<bool> shutdown(String root) async {
+    if (!_processRunning()) return false;
+    await _closeForRefresh(File('$root/steam.sh'));
+    return true;
+  }
+
+  int _restarts = 0;
+  Future<void> _restarting = Future.value();
+
+  /// Restarts an open Steam in the background. Never closes a game: that is
+  /// waited for, after [onWaiting]. Only the last of several calls counts.
+  Future<void> restart({
+    required String source,
+    Future<void> Function()? onWaiting,
+    Duration poll = const Duration(seconds: 3),
+  }) {
+    final number = ++_restarts;
+    final previous = _restarting;
+    final next = () async {
+      await previous;
+      final root =
+          source == steamSourceExisting ? _existingRoot() : home.path;
+      if (root == null || number != _restarts || !_processRunning()) return;
+      if (_gameRunning()) await onWaiting?.call();
+      while (_gameRunning()) {
+        await Future<void>.delayed(poll);
+        if (number != _restarts) return;
+      }
+      if (await shutdown(root)) await openWindow(source: source, silent: true);
+    }();
+    _restarting = next.catchError((_) {});
+    return next;
+  }
+
   Future<bool> _openIn(String? source, String url, int appid) async {
     if (!Platform.isLinux) return false;
     final selected = source ?? _source;
@@ -408,7 +450,7 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
 
   Future<void> _closeForRefresh(File script) async {
     if (!_processRunning()) return;
-    if (_steamGameProcessRunning()) {
+    if (_gameRunning()) {
       throw PlatformExceptionText('Close your running Steam game first.');
     }
     await Process.start(
@@ -430,6 +472,21 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
   /// needed.
   /// Steam is never closed or restarted from here: it outlives the game and
   /// Tintcade.
+  /// Steam only reads this while starting, and it may stay open for other games
+  /// later.
+  Future<void> _turnOffSteamOverlay(String root, [Set<int> also = const {}]) async {
+    try {
+      final games = scanInstalledSteamGames(
+        libraryRoots: steamLibraryRoots(installRoots: [root]),
+      );
+      await setSteamOverlayEnabled(
+        {...also, for (final game in games) game.appid},
+        false,
+        root: root,
+      );
+    } catch (_) {}
+  }
+
   Future<void> _open(String root, String url, int appid) async {
     final script = File('$root/steam.sh');
     if (!await script.exists()) {
@@ -441,22 +498,17 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
     }
     if (!running) {
       await _restoreSessionSettings();
-      // Steam only reads this while starting, and it may stay open for other
-      // games later.
-      final games = scanInstalledSteamGames(
-        libraryRoots: steamLibraryRoots(installRoots: [root]),
-      );
-      try {
-        await setSteamOverlayEnabled(
-          {appid, for (final game in games) game.appid},
-          false,
-          root: root,
-        );
-      } catch (_) {}
+      await _turnOffSteamOverlay(root, {appid});
     }
     await Process.start(
       script.path,
-      [if (!running) ...steamSilentFlags, url],
+      [
+        if (!running) ...[
+          ...steamSilentFlags,
+          ...steamUiFlags(await pickSteamUiPort()),
+        ],
+        url,
+      ],
       workingDirectory: root,
       environment: {
         'MILLENNIUM_RUNTIME_PATH_X64': '/nonexistent/tintcade-millennium',
@@ -466,4 +518,4 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
   }
 }
 
-final steamClient = SteamClient();
+final steamClient = SteamClient(browserOff: steamBrowserOff);

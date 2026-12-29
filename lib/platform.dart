@@ -5,6 +5,16 @@ import 'package:flutter/services.dart';
 
 const _channel = MethodChannel('tintcade/platform');
 
+/// Gives memory that is not used any more back to the system.
+Future<void> trimMemory() async {
+  if (!Platform.isLinux) return;
+  try {
+    await _channel.invokeMethod<void>('trimMemory');
+  } on MissingPluginException {
+    // Tests have no runner.
+  }
+}
+
 class PlatformExceptionText implements Exception {
   PlatformExceptionText(this.message);
   final String message;

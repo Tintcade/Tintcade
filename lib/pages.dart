@@ -1,8 +1,10 @@
 export 'pages/add_game.dart';
 export 'pages/downloads.dart';
+export 'pages/friends.dart';
 export 'pages/home.dart';
 export 'pages/library.dart';
 export 'pages/pages_section.dart';
 export 'pages/settings.dart';
 export 'pages/shell_backdrop.dart';
+export 'pages/store_page.dart';
 export 'pages/stores.dart';

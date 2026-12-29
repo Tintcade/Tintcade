@@ -30,9 +30,15 @@ pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
 pkg_check_modules(XI REQUIRED IMPORTED_TARGET xi)
 pkg_check_modules(JSONGLIB REQUIRED IMPORTED_TARGET json-glib-1.0)
 pkg_check_modules(SQLITE REQUIRED IMPORTED_TARGET sqlite3)
+pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
+# Counts the frames of a game; without it the overlay shows no FPS.
+pkg_check_modules(XCB_PRESENT IMPORTED_TARGET xcb xcb-present)
 add_executable(tintcade-game-overlay "game_overlay.cc" "overlay_ui.cc"
-  "steam_events.cc" "steam_web_helper.cc")
+  "overlay_panels.cc" "overlay_notes.cc" "overlay_widgets.cc"
+  "overlay_system.cc" "steam_events.cc" "steam_web_helper.cc"
+  "steam_windows.cc")
 apply_standard_settings(tintcade-game-overlay)
+target_compile_features(tintcade-game-overlay PRIVATE cxx_std_17)
 target_link_libraries(tintcade-game-overlay PRIVATE
   PkgConfig::GTK
   PkgConfig::SOUP
@@ -40,10 +46,15 @@ target_link_libraries(tintcade-game-overlay PRIVATE
   PkgConfig::X11
   PkgConfig::XI
   PkgConfig::SQLITE
+  PkgConfig::FONTCONFIG
   ${CMAKE_DL_LIBS})
 if(LAYER_SHELL_FOUND)
   target_link_libraries(tintcade-game-overlay PRIVATE PkgConfig::LAYER_SHELL)
   target_compile_definitions(tintcade-game-overlay PRIVATE HAVE_LAYER_SHELL)
+endif()
+if(XCB_PRESENT_FOUND)
+  target_link_libraries(tintcade-game-overlay PRIVATE PkgConfig::XCB_PRESENT)
+  target_compile_definitions(tintcade-game-overlay PRIVATE HAVE_XCB_PRESENT)
 endif()
 target_include_directories(tintcade-game-overlay PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 add_dependencies(${BINARY_NAME} tintcade-game-overlay)

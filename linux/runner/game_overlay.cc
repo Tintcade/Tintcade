@@ -8,9 +8,11 @@
 #include "overlay_ui.h"
 #include "steam_events.h"
 #include "steam_web_helper.h"
+#include "steam_windows.h"
 #include <X11/Xatom.h>
 #include <X11/XKBlib.h>
 #include <X11/extensions/XInput2.h>
+#include <malloc.h>
 #include <sqlite3.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -36,18 +38,26 @@ struct ProfileWatch {
   bool returning = false;
 };
 
+// How long nothing may have the focus before the game counts as left.
+constexpr gint64 kUnfocusedTime = 250 * G_USEC_PER_SEC / 1000;
+
 struct Overlay {
   GtkWindow* popup = nullptr;
   OverlayUi* ui = nullptr;
   GdkDisplay* x11 = nullptr;
   bool layer = false;
+  // Closed, the window can still be there with what is pinned over the game.
+  bool open = false;
   Display* display = nullptr;
   Window root = None;
   Window overlay_xid = None;
   unsigned long appid = 0;
+  bool not_on_steam = false;
   int keycode = 0;
   unsigned int modifiers = 0;
   Atom steam_id = None;
+  Atom net_desktop = None, net_current_desktop = None;
+  Atom net_active_window = None;
   Atom net_pid = None;
   bool held = false;
   int xi_opcode = 0;
@@ -65,8 +75,27 @@ struct Overlay {
   gint64 root_retry_at = 0;
   gint64 window_retry_at = 0;
   gint64 focus_grace_until = 0;
-  int focus_retries = 0;
+  gint64 unfocused_since = 0;  // 0 while the game or the overlay has it.
+  // Taking the keyboard and mouse from the game while open.
+  guint input_timer = 0;
+  int input_tries = 0;
+  bool pointer_taken = false;
+  bool focus_taken = false;
+  Window left_open = None;
+  gint64 left_at = 0;
+  Window last_game = None;
+  gint64 active_changed_at = 0;
   Time last_event_time = CurrentTime;
+  Time toggled_at = CurrentTime;
+
+  // The other shortcuts, by KeyId. They are only followed through raw events,
+  // so the game keeps seeing these keys.
+  struct Shortcut {
+    int keycode = 0;
+    unsigned int modifiers = 0;
+    bool held = false;
+  };
+  Shortcut shortcuts[2];
 
   ProfileWatch profile;
 
@@ -113,39 +142,13 @@ static void send_action(const char* action) {
   g_free(message);
 }
 
-static void send_ui_action(const char* action, const char* id, const char* url) {
-  JsonBuilder* builder = json_builder_new();
-  json_builder_begin_object(builder);
-  json_builder_set_member_name(builder, "type");
-  json_builder_add_string_value(builder, "action");
-  json_builder_set_member_name(builder, "action");
-  json_builder_add_string_value(builder, action);
-  if (id != nullptr) {
-    json_builder_set_member_name(builder, "id");
-    json_builder_add_string_value(builder, id);
-  }
-  if (url != nullptr) {
-    json_builder_set_member_name(builder, "url");
-    json_builder_add_string_value(builder, url);
-  }
-  json_builder_end_object(builder);
-  JsonNode* root = json_builder_get_root(builder);
-  JsonGenerator* generator = json_generator_new();
-  json_generator_set_root(generator, root);
-  gchar* payload = json_generator_to_data(generator, nullptr);
-  if (payload != nullptr) send_raw(payload);
-  g_free(payload);
-  json_node_free(root);
-  g_object_unref(generator);
-  g_object_unref(builder);
-}
-
-static unsigned long cardinal(Display* d, Window w, Atom property) {
+static unsigned long cardinal(Display* d, Window w, Atom property,
+                              unsigned long fallback = 0) {
   Atom type;
   int format;
   unsigned long count, remaining;
   unsigned char* bytes = nullptr;
-  unsigned long value = 0;
+  unsigned long value = fallback;
   if (XGetWindowProperty(d, w, property, 0, 1, False, XA_CARDINAL, &type,
                          &format, &count, &remaining, &bytes) == Success &&
       format == 32 && count == 1) {
@@ -153,6 +156,35 @@ static unsigned long cardinal(Display* d, Window w, Atom property) {
   }
   if (bytes) XFree(bytes);
   return value;
+}
+
+// The window the window manager calls active: None for one that is not an X11
+// window. False when it does not say.
+static bool active_window(Overlay* o, Window* active) {
+  Atom type = None;
+  int format = 0;
+  unsigned long count = 0, remaining = 0;
+  unsigned char* bytes = nullptr;
+  *active = None;
+  const bool known =
+      XGetWindowProperty(o->display, o->root, o->net_active_window, 0, 1, False,
+                         XA_WINDOW, &type, &format, &count, &remaining,
+                         &bytes) == Success &&
+      format == 32 && count == 1;
+  if (known) *active = *reinterpret_cast<unsigned long*>(bytes);
+  if (bytes) XFree(bytes);
+  return known;
+}
+
+// Unmanaged windows are on every workspace, so the overlay follows the game's.
+static bool on_current_workspace(Overlay* o, Window window) {
+  constexpr unsigned long kEvery = 0xFFFFFFFF;
+  constexpr unsigned long kUnknown = kEvery - 1;
+  const auto wanted = cardinal(o->display, window, o->net_desktop, kUnknown);
+  const auto current =
+      cardinal(o->display, o->root, o->net_current_desktop, kUnknown);
+  return (wanted & kEvery) == kEvery || wanted == kUnknown ||
+         current == kUnknown || wanted == current;
 }
 
 static bool steam_window(Display* display, Window w) {
@@ -179,7 +211,8 @@ static bool environ_matches(pid_t pid, unsigned long appid) {
   const std::string wanted = std::to_string(appid);
   std::string entry;
   while (std::getline(env, entry, '\0')) {
-    for (const char* key : {"SteamAppId=", "SteamGameId=", "STEAM_COMPAT_APP_ID="}) {
+    for (const char* key : {"SteamAppId=", "SteamGameId=", "STEAM_COMPAT_APP_ID=",
+                            "TINTCADE_GAME_ID="}) {
       const size_t length = std::strlen(key);
       if (entry.compare(0, length, key) == 0 && entry.substr(length) == wanted) {
         return true;
@@ -214,7 +247,21 @@ static bool pid_matches_game(pid_t pid, unsigned long appid) {
   return false;
 }
 
-static FocusKind classify_focus(Overlay* o, Window* game, Window* steam) {
+// The program a window belongs to. Never its title, which can be private.
+static gchar* window_class(Display* display, Window window) {
+  XClassHint hint{};
+  if (!XGetClassHint(display, window, &hint)) return nullptr;
+  gchar* name = hint.res_class != nullptr && *hint.res_class != '\0'
+                    ? g_strdup(hint.res_class)
+                    : nullptr;
+  if (hint.res_name != nullptr) XFree(hint.res_name);
+  if (hint.res_class != nullptr) XFree(hint.res_class);
+  return name;
+}
+
+// Sets other to the class of the X11 program that has the focus instead.
+static FocusKind classify_focus(Overlay* o, Window* game, Window* steam,
+                                gchar** other_class) {
   *game = None;
   *steam = None;
   Window w;
@@ -235,18 +282,15 @@ static FocusKind classify_focus(Overlay* o, Window* game, Window* steam) {
       return FocusKind::steam;
     }
     const auto id = cardinal(o->display, w, o->steam_id);
-    if (id) {
-      if (id == o->appid) {
-        *game = w;
-        return FocusKind::game;
-      }
-    } else {
-      const auto pid = cardinal(o->display, w, o->net_pid);
-      if (pid && pid_matches_game(static_cast<pid_t>(pid), o->appid)) {
-        *game = w;
-        return FocusKind::game;
-      }
+    // Proton gives games that are not on Steam an id of its own.
+    const bool other = id != 0 && id != o->appid && !o->not_on_steam;
+    const auto pid = id == o->appid || other ? 0 : cardinal(o->display, w, o->net_pid);
+    if (id == o->appid ||
+        (pid && pid_matches_game(static_cast<pid_t>(pid), o->appid))) {
+      *game = w;
+      return FocusKind::game;
     }
+    if (*other_class == nullptr) *other_class = window_class(o->display, w);
     Window root, parent, *children = nullptr;
     unsigned int count;
     if (!XQueryTree(o->display, w, &root, &parent, &children, &count)) break;
@@ -308,10 +352,6 @@ static bool profile_opened(const ProfileWatch& profile, char id[18]) {
   return found && !stat(profile.history, &after) && before.st_ino == after.st_ino &&
          before.st_mtim.tv_sec == after.st_mtim.tv_sec &&
          before.st_mtim.tv_nsec == after.st_mtim.tv_nsec;
-}
-
-static bool overlay_visible(Overlay* o) {
-  return o->popup != nullptr && gtk_widget_get_visible(GTK_WIDGET(o->popup));
 }
 
 static guint32 event_time(Overlay* o) {
@@ -415,15 +455,18 @@ static bool grab_window(Overlay* o, Window window) {
   return true;
 }
 
+static void release_window_grab(Overlay* o) {
+  if (o->window_grabbed == None) return;
+  XUngrabKey(o->display, o->keycode, AnyModifier, o->window_grabbed);
+  o->window_grabbed = None;
+}
+
 static void release_grabs(Overlay* o) {
   if (o->root_grabbed) {
     XUngrabKey(o->display, o->keycode, AnyModifier, o->root);
     o->root_grabbed = false;
   }
-  if (o->window_grabbed != None) {
-    XUngrabKey(o->display, o->keycode, AnyModifier, o->window_grabbed);
-    o->window_grabbed = None;
-  }
+  release_window_grab(o);
   XSync(o->display, False);
 }
 
@@ -463,42 +506,143 @@ static void send_visibility(Overlay* o, bool visible) {
   send_action(visible ? "opened" : "closed");
 }
 
-static void focus_popup(Overlay* o) {
-  if (o->layer) return;
+// The window manager never hears of the overlay, as with Steam's own. The game
+// stays the active window, so nothing else on the desktop reacts, and only its
+// keys and clicks go to the overlay instead.
+static bool grab_input(Overlay* o, GdkSeatCapabilities input) {
   GdkWindow* popup = gtk_widget_get_window(GTK_WIDGET(o->popup));
-  if (popup == nullptr) return;
-  const guint32 time = event_time(o);
-  gdk_window_raise(popup);
-  gdk_x11_window_set_user_time(popup, time);
-  gtk_window_present_with_time(o->popup, time);
-  gdk_window_focus(popup, time);
+  return popup != nullptr &&
+         gdk_seat_grab(gdk_display_get_default_seat(o->x11), popup, input, TRUE,
+                       nullptr, nullptr, nullptr, nullptr) == GDK_GRAB_SUCCESS;
 }
 
-static void show_overlay(Overlay* o) {
-  if (o->game == None || overlay_visible(o)) return;
+// Whether the shortcut is still pressed, and whether a mouse button is.
+static void pressed_input(Overlay* o, bool* keys, bool* buttons) {
+  char down[32];
+  XQueryKeymap(o->display, down);
+  const auto pressed = [&down](int key) {
+    return (down[key / 8] & (1 << (key % 8))) != 0;
+  };
+  *keys = pressed(o->keycode);
+  for (int key = 0; key < 256; ++key) {
+    if ((o->modifier_keys[key] & o->modifiers) != 0 && pressed(key)) *keys = true;
+  }
+  Window root, child;
+  int rx, ry, wx, wy;
+  unsigned int state = 0;
+  XQueryPointer(o->display, o->root, &root, &child, &rx, &ry, &wx, &wy, &state);
+  *buttons = (state & (Button1Mask | Button2Mask | Button3Mask)) != 0;
+}
+
+static gboolean take_input(gpointer data) {
+  auto* o = static_cast<Overlay*>(data);
+  ++o->input_tries;
+  gdk_x11_display_error_trap_push(o->x11);
+  bool keys = false, buttons = false;
+  pressed_input(o, &keys, &buttons);
+  if (!o->pointer_taken) {
+    o->pointer_taken = grab_input(o, GDK_SEAT_CAPABILITY_ALL_POINTING);
+  }
+  // The game has to see the shortcut's keys go up, or it keeps running with
+  // Shift down.
+  bool done = false;
+  if (o->pointer_taken && (!keys || o->input_tries > 60)) {
+    done = grab_input(o, GDK_SEAT_CAPABILITY_ALL);
+  }
+  // The game holds the mouse or keyboard itself, which it only lets go of when
+  // it loses the focus.
+  if (!done && !o->focus_taken && !keys && !buttons && o->input_tries > 4) {
+    o->focus_taken = true;
+    XSetInputFocus(o->display, o->overlay_xid, RevertToParent, event_time(o));
+  }
+  gdk_x11_display_error_trap_pop_ignored(o->x11);
+  if (!done && o->input_tries < 250) return G_SOURCE_CONTINUE;
+  if (!done) overlay_log("the game does not let go of the mouse or keyboard");
+  o->input_timer = 0;
+  return G_SOURCE_REMOVE;
+}
+
+static void start_input(Overlay* o) {
+  if (o->layer) return;
+  gdk_window_raise(gtk_widget_get_window(GTK_WIDGET(o->popup)));
+  // The shortcut's own grab would keep the keys from the game.
+  XUngrabKeyboard(o->display, CurrentTime);
+  o->input_tries = 0;
+  o->pointer_taken = false;
+  o->focus_taken = false;
+  if (o->input_timer == 0) o->input_timer = g_timeout_add(20, take_input, o);
+}
+
+static void stop_input(Overlay* o) {
+  if (o->layer) return;
+  if (o->input_timer != 0) g_source_remove(o->input_timer);
+  o->input_timer = 0;
+  gdk_seat_ungrab(gdk_display_get_default_seat(o->x11));
+}
+
+// Shows the window when there is something to see. While the overlay is closed
+// the game keeps the keyboard and every click outside pinned panels.
+static void update_popup(Overlay* o) {
+  GtkWidget* popup = GTK_WIDGET(o->popup);
+  if (o->game == None || (!o->open && !overlay_ui_has_pinned(o->ui))) {
+    gtk_widget_hide(popup);
+    return;
+  }
+#ifdef HAVE_LAYER_SHELL
+  if (o->layer) {
+    gtk_layer_set_keyboard_mode(
+        o->popup, o->open ? GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE
+                          : GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
+  }
+#endif
+  gtk_window_set_accept_focus(o->popup, o->open);
+  gtk_window_set_focus_on_map(o->popup, o->open);
   position_popup(o);
-  gtk_widget_show(GTK_WIDGET(o->popup));
-  focus_popup(o);
-  o->focus_retries = 10;
+  gtk_widget_show(popup);
+  // Set last, because showing the window for the first time resets it.
+  cairo_region_t* region = o->open ? nullptr : overlay_ui_input_region(o->ui);
+  gtk_widget_input_shape_combine_region(popup, region);
+  if (region != nullptr) cairo_region_destroy(region);
+}
+
+static void show_overlay(Overlay* o, bool returning = false) {
+  if (o->game == None || o->open) return;
+  o->open = true;
+  position_popup(o);
+  overlay_ui_set_open(o->ui, true, returning);
+  update_popup(o);
+  // GTK would highlight the first button.
+  gtk_window_set_focus(o->popup, nullptr);
+  start_input(o);
   o->focus_grace_until = g_get_monotonic_time() + 900 * G_USEC_PER_SEC / 1000;
+  overlay_log("opened");
   send_visibility(o, true);
 }
 
-static void hide_overlay(Overlay* o, bool refocus) {
-  if (!overlay_visible(o)) return;
-  gtk_widget_hide(GTK_WIDGET(o->popup));
+static void hide_overlay(Overlay* o, bool refocus, bool leaving = false) {
+  if (!o->open) return;
+  o->open = false;
+  if (leaving) {
+    // Before anything else: it is over the window the user went to.
+    gtk_widget_hide(GTK_WIDGET(o->popup));
+    XFlush(o->display);
+  }
+  overlay_ui_set_open(o->ui, false, leaving);
+  stop_input(o);
+  update_popup(o);
   if (o->layer) {
     o->held = false;
     o->raw_modifiers = 0;
-  } else if (refocus) {
+  } else if (refocus && o->focus_taken) {
     focus_window(o, o->game);
   }
   o->focus_grace_until = g_get_monotonic_time() + 900 * G_USEC_PER_SEC / 1000;
+  overlay_log("closed");
   send_visibility(o, false);
 }
 
 static void toggle_overlay(Overlay* o) {
-  if (overlay_visible(o)) {
+  if (o->open) {
     hide_overlay(o, true);
   } else {
     show_overlay(o);
@@ -518,15 +662,19 @@ static void load_modifier_keys(Overlay* o) {
   XFreeModifiermap(map);
 }
 
-static void detach_game(Overlay* o) {
+static void detach_game(Overlay* o, const char* reason) {
+  if (o->game != None) overlay_log("left the game: %s", reason);
   o->raw_modifiers = 0;
-  if (overlay_visible(o)) hide_overlay(o, false);
-  o->game = None;
-  o->overlay_focus = None;
-  if (o->window_grabbed != None) {
-    XUngrabKey(o->display, o->keycode, AnyModifier, o->window_grabbed);
-    o->window_grabbed = None;
+  if (o->open) {
+    hide_overlay(o, false, true);
+    o->left_open = o->game;
+    o->left_at = g_get_monotonic_time();
   }
+  o->game = None;
+  overlay_ui_set_game(o->ui, None);
+  update_popup(o);
+  o->overlay_focus = None;
+  release_window_grab(o);
 }
 
 static void watch_profile(Overlay* o) {
@@ -622,6 +770,7 @@ static void need_steam_browser(Overlay* o, int seconds) {
 }
 
 static void follow_steam_requests(Overlay* o);
+static void send_steam_chat(Overlay* o, JsonObject* message);
 
 static void refresh(Overlay* o) {
   GdkDisplay* gdk = o->x11;
@@ -630,10 +779,18 @@ static void refresh(Overlay* o) {
 
   Window focused_game = None;
   Window focused_steam = None;
-  FocusKind kind = classify_focus(o, &focused_game, &focused_steam);
-  if (overlay_visible(o) && (o->layer ||
-      (kind == FocusKind::none && gtk_window_is_active(o->popup)))) {
-    kind = FocusKind::overlay;
+  g_autofree gchar* other_class = nullptr;
+  FocusKind kind =
+      classify_focus(o, &focused_game, &focused_steam, &other_class);
+  if (o->open && o->layer) kind = FocusKind::overlay;
+  Window active = None;
+  const bool active_known = active_window(o, &active);
+  // The window manager names the next window before the focus gets there.
+  if (kind == FocusKind::none && active != None &&
+      active == (o->game != None ? o->game : o->last_game) &&
+      now - o->active_changed_at < kUnfocusedTime) {
+    kind = FocusKind::game;
+    focused_game = active;
   }
 
   // CS2 runs natively, so there is no Proton trace to announce the request;
@@ -643,48 +800,93 @@ static void refresh(Overlay* o) {
     watch_profile(o);
   }
 
+  const bool elsewhere = o->game != None && !on_current_workspace(o, o->game);
+  if (elsewhere) {
+    kind = FocusKind::none;
+    o->focus_grace_until = 0;
+  }
+  const bool switched = active_known && active != o->game;
+  const bool visible = gtk_widget_get_visible(GTK_WIDGET(o->popup));
+  if (kind != FocusKind::none) {
+    o->unfocused_since = 0;
+  } else if (o->unfocused_since == 0) {
+    o->unfocused_since = now;
+  }
+
   switch (kind) {
     case FocusKind::game:
       o->focus_grace_until = 0;
       if (o->game != focused_game) {
-        detach_game(o);
+        // A game that goes on in another window keeps the overlay open.
+        const bool stays = o->open;
+        if (stays) {
+          release_window_grab(o);
+        } else {
+          detach_game(o, "it has another window");
+        }
         o->game = focused_game;
         o->window_retry_at = 0;
         load_modifier_keys(o);
+        overlay_ui_set_game(o->ui, o->game);
+        update_popup(o);
         overlay_log("attached to game window 0x%lx", o->game);
+        // It was open when the user left the game, or when the game closed one
+        // window to go on in the next.
+        if (!stays && o->left_open != None &&
+            (o->left_open == o->game || now - o->left_at < 2 * G_USEC_PER_SEC)) {
+          show_overlay(o, true);
+        }
+        o->left_open = None;
         // Steam is certainly running by now.
         follow_steam_requests(o);
-        if (o->steam_browser_unwanted) remove_steam_browser();
+        if (o->steam_browser_unwanted && o->last_game != o->game) {
+          remove_steam_browser();
+        }
+        o->last_game = o->game;
       }
       break;
     case FocusKind::overlay:
       break;
     case FocusKind::steam:
       o->steam_held = false;
-      detach_game(o);
+      detach_game(o, "Steam has the focus");
       break;
     case FocusKind::none:
-      if (now >= o->focus_grace_until) detach_game(o);
+      if (elsewhere) {
+        detach_game(o, "it is on another workspace");
+      } else if ((o->open && switched) ||
+                 (now >= o->focus_grace_until &&
+                  (other_class != nullptr || (visible && switched) ||
+                   now - o->unfocused_since >= kUnfocusedTime))) {
+        // What can be seen has to go at once. Otherwise there is time to wait:
+        // focus can be nowhere for a moment, such as when a game changes its
+        // resolution.
+        g_autofree gchar* reason =
+            other_class != nullptr
+                ? g_strdup_printf("%s has the focus", other_class)
+                : g_strdup("no X11 window has the focus");
+        detach_game(o, reason);
+      }
       break;
   }
 
-  if (check_profile(o, kind, focused_game, now)) show_overlay(o);
-  if (overlay_visible(o)) {
-    position_popup(o);
-    if (kind == FocusKind::overlay) {
-      o->focus_retries = 0;
-    } else if (kind == FocusKind::game && o->focus_retries > 0) {
-      // Activating the game just before can overtake our own request.
-      --o->focus_retries;
-      focus_popup(o);
-    }
+  if (o->held && !o->layer &&
+      XEventsQueued(o->display, QueuedAfterReading) == 0) {
+    // Its release can go to the game instead.
+    bool keys = false, buttons = false;
+    pressed_input(o, &keys, &buttons);
+    o->held = keys;
   }
-  const bool want_grab = o->game != None && (kind == FocusKind::game ||
-                                             kind == FocusKind::overlay ||
-                                             now < o->focus_grace_until);
-  update_grabs(o, want_grab, now);
+  if (check_profile(o, kind, focused_game, now)) show_overlay(o);
+  if (gtk_widget_get_visible(GTK_WIDGET(o->popup))) position_popup(o);
+  update_grabs(o, o->game != None, now);
   update_steam_browser(o, now);
   gdk_x11_display_error_trap_pop_ignored(gdk);
+}
+
+static gboolean refresh_once(gpointer data) {
+  refresh(static_cast<Overlay*>(data));
+  return G_SOURCE_REMOVE;
 }
 
 static gboolean refresh_tick(gpointer data) {
@@ -692,9 +894,49 @@ static gboolean refresh_tick(gpointer data) {
   return G_SOURCE_CONTINUE;
 }
 
+// Steam takes screenshots with F12 itself where its own overlay runs.
+static bool steam_overlay_runs() {
+  GDir* processes = g_dir_open("/proc", 0, nullptr);
+  if (processes == nullptr) return false;
+  bool found = false;
+  while (const gchar* name = found ? nullptr : g_dir_read_name(processes)) {
+    if (!g_ascii_isdigit(name[0])) continue;
+    gchar* path = g_strdup_printf("/proc/%s/comm", name);
+    gchar* comm = nullptr;
+    if (g_file_get_contents(path, &comm, nullptr, nullptr)) {
+      found = g_str_has_prefix(comm, "gameoverlayui");
+    }
+    g_free(comm);
+    g_free(path);
+  }
+  g_dir_close(processes);
+  return found;
+}
+
+static void on_other_shortcut(Overlay* o, int keycode, bool press) {
+  for (int id = 0; id < 2; ++id) {
+    Overlay::Shortcut& shortcut = o->shortcuts[id];
+    if (shortcut.keycode == 0 || shortcut.keycode != keycode) continue;
+    const bool repeated = press && shortcut.held;
+    shortcut.held = press;
+    if (!press || repeated ||
+        !modifiers_match(o->raw_modifiers, shortcut.modifiers)) {
+      continue;
+    }
+    refresh(o);
+    if (o->game == None) return;
+    if (id == 0 && shortcut.modifiers == 0 &&
+        keycode == XKeysymToKeycode(o->display, GDK_KEY_F12) && steam_overlay_runs()) {
+      return;
+    }
+    overlay_ui_shortcut(o->ui, id);
+    return;
+  }
+}
+
 static gboolean on_shortcut_event(Overlay* o, XEvent* e, bool* handled) {
   *handled = false;
-  if (o->layer && overlay_visible(o)) return false;
+  if (o->layer && o->open) return false;
   if (e->type == GenericEvent && o->xi_opcode != 0 &&
       e->xgeneric.extension == o->xi_opcode) {
     // Games that grab the keyboard starve our passive grab, but raw events
@@ -706,6 +948,10 @@ static gboolean on_shortcut_event(Overlay* o, XEvent* e, bool* handled) {
       o->raw_modifiers |= modifier;
     } else if (e->xcookie.evtype == XI_RawKeyRelease) {
       o->raw_modifiers &= ~modifier;
+    }
+    if (e->xcookie.evtype == XI_RawKeyPress ||
+        e->xcookie.evtype == XI_RawKeyRelease) {
+      on_other_shortcut(o, raw->detail, e->xcookie.evtype == XI_RawKeyPress);
     }
     if (raw->detail != o->keycode) return false;
     if (e->xcookie.evtype == XI_RawKeyRelease) {
@@ -725,7 +971,8 @@ static gboolean on_shortcut_event(Overlay* o, XEvent* e, bool* handled) {
       refresh(o);
       if (o->game == None) return false;
       o->held = true;
-      o->last_event_time = raw->time;
+      if (raw->time == o->toggled_at) return false;
+      o->last_event_time = o->toggled_at = raw->time;
       toggle_overlay(o);
     }
     return false;
@@ -735,8 +982,9 @@ static gboolean on_shortcut_event(Overlay* o, XEvent* e, bool* handled) {
   if (e->xkey.keycode == o->keycode &&
       modifiers_match(e->xkey.state, o->modifiers)) {
     *handled = true;
-    if (press && !o->held) {
-      o->last_event_time = e->xkey.time;
+    // The same press also arrives as a raw event.
+    if (press && !o->held && e->xkey.time != o->toggled_at) {
+      o->last_event_time = o->toggled_at = e->xkey.time;
       toggle_overlay(o);
     }
     o->held = press;
@@ -748,6 +996,19 @@ static gboolean on_shortcut_event(Overlay* o, XEvent* e, bool* handled) {
 static GdkFilterReturn event_filter(GdkXEvent* raw, GdkEvent*, gpointer data) {
   auto* o = static_cast<Overlay*>(data);
   auto* event = static_cast<XEvent*>(raw);
+  if (event->type == PropertyNotify && event->xproperty.window == o->root &&
+      event->xproperty.atom == o->net_current_desktop) {
+    refresh(o);
+    return GDK_FILTER_CONTINUE;
+  }
+  if (event->type == PropertyNotify && event->xproperty.window == o->root &&
+      event->xproperty.atom == o->net_active_window) {
+    o->active_changed_at = g_get_monotonic_time();
+    refresh(o);
+    // The focus itself can follow a moment later.
+    for (const guint wait : {8, 30}) g_timeout_add(wait, refresh_once, o);
+    return GDK_FILTER_CONTINUE;
+  }
   bool handled = false;
   on_shortcut_event(o, event, &handled);
   return handled ? GDK_FILTER_REMOVE : GDK_FILTER_CONTINUE;
@@ -755,9 +1016,11 @@ static GdkFilterReturn event_filter(GdkXEvent* raw, GdkEvent*, gpointer data) {
 
 static gboolean on_popup_key(GtkWidget*, GdkEventKey* event, gpointer data) {
   auto* o = static_cast<Overlay*>(data);
+  if (overlay_ui_key(o->ui, event)) return TRUE;
   if (event->hardware_keycode == o->keycode &&
       modifiers_match(event->state, o->modifiers)) {
-    if (o->layer) hide_overlay(o, true);
+    // Otherwise the raw events do it.
+    if (o->layer || o->xi_opcode == 0) hide_overlay(o, true);
     return TRUE;  // The shortcut itself must not move keyboard focus.
   }
   if (event->keyval != GDK_KEY_Escape) return FALSE;
@@ -840,6 +1103,11 @@ static void process_message(Overlay* o, const char* line) {
       return;
     }
   }
+  if (g_strcmp0(type, "steam_chat") == 0) {
+    send_steam_chat(o, object);
+    g_object_unref(parser);
+    return;
+  }
   // init / profile / toast / commands are handled by the native GTK UI.
   if (o->ui != nullptr) overlay_ui_receive(o->ui, object);
   g_object_unref(parser);
@@ -907,6 +1175,45 @@ static void on_steam_request(Overlay* o, guint64 steam_id, guint64 appid,
   show_overlay(o);
 }
 
+// Tells Tintcade about Steam's chat.
+static void report_chat(const char* event, const std::string& id,
+                        const std::string& text) {
+  JsonObject* object = json_object_new();
+  json_object_set_string_member(object, "type", "action");
+  json_object_set_string_member(object, "action", "steam_chat");
+  json_object_set_string_member(object, "event", event);
+  json_object_set_string_member(object, "id", id.c_str());
+  json_object_set_string_member(object, "text", text.c_str());
+  JsonNode* node = json_node_init_object(json_node_alloc(), object);
+  json_object_unref(object);
+  gchar* line = json_to_string(node, FALSE);
+  send_raw(line);
+  g_free(line);
+  json_node_unref(node);
+}
+
+static void send_steam_chat(Overlay* o, JsonObject* message) {
+  const char* number = json_object_get_string_member_with_default(message, "number", "");
+  const char* id = json_object_get_string_member_with_default(message, "id", "");
+  const char* text = json_object_get_string_member_with_default(message, "text", "");
+  // Without a text it is an invite to the game.
+  const bool invite = *text == '\0';
+  bool written = false;
+  if (o->events != nullptr && o->events_ready &&
+      g_subprocess_get_stdin_pipe(o->events) != nullptr) {
+    gchar* encoded = g_base64_encode(reinterpret_cast<const guchar*>(text),
+                                     std::strlen(text));
+    const std::string line =
+        invite ? std::string("invite ") + number + " " + id + "\n"
+               : std::string("send ") + number + " " + id + " " + encoded + "\n";
+    g_free(encoded);
+    written = g_output_stream_write_all(g_subprocess_get_stdin_pipe(o->events),
+                                        line.data(), line.size(), nullptr,
+                                        nullptr, nullptr);
+  }
+  if (!written) report_chat("sent", number, "0");
+}
+
 static void on_events_line(GObject* source, GAsyncResult* result, gpointer data) {
   GError* error = nullptr;
   gchar* line = g_data_input_stream_read_line_finish(
@@ -917,6 +1224,7 @@ static void on_events_line(GObject* source, GAsyncResult* result, gpointer data)
     auto* o = static_cast<Overlay*>(data);
     if (o->events_ready) overlay_log("Steam's requests ended");
     o->events_ready = false;
+    report_chat("off", "", "");
     g_clear_object(&o->events_output);
     g_clear_object(&o->events);
     return;
@@ -930,6 +1238,28 @@ static void on_events_line(GObject* source, GAsyncResult* result, gpointer data)
     const guint64 id = g_ascii_strtoull(line + std::strlen("request "), &rest, 10);
     const guint64 appid = g_ascii_strtoull(rest, &rest, 10);
     if (*rest == ' ') on_steam_request(o, id, appid, rest + 1);
+  } else if (g_strcmp0(line, "chat") == 0) {
+    report_chat("on", "", "");
+  } else if (g_str_has_prefix(line, "friends ")) {
+    report_chat("friends", "", line + std::strlen("friends "));
+  } else if (g_strcmp0(line, "reading") == 0) {
+    report_chat("reading", "", "");
+  } else if (g_str_has_prefix(line, "message ")) {
+    gchar** parts = g_strsplit(line, " ", 3);
+    if (g_strv_length(parts) == 3) {
+      gsize length = 0;
+      guchar* text = g_base64_decode(parts[2], &length);
+      gchar* valid =
+          g_utf8_make_valid(reinterpret_cast<const char*>(text), length);
+      report_chat("message", parts[1], valid);
+      g_free(valid);
+      g_free(text);
+    }
+    g_strfreev(parts);
+  } else if (g_str_has_prefix(line, "sent ")) {
+    gchar** parts = g_strsplit(line, " ", 3);
+    if (g_strv_length(parts) == 3) report_chat("sent", parts[1], parts[2]);
+    g_strfreev(parts);
   } else if (g_strcmp0(line, "closing") == 0) {
     // Steam waits for its browser before it exits.
     need_steam_browser(o, 20);
@@ -942,11 +1272,14 @@ static void on_events_line(GObject* source, GAsyncResult* result, gpointer data)
 static void follow_steam_requests(Overlay* o) {
   if (o->steam_root == nullptr || o->events != nullptr) return;
   GError* error = nullptr;
+  // With its browser Steam shows the messages itself.
   o->events = g_subprocess_new(
-      static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+      static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDIN_PIPE |
+                                    G_SUBPROCESS_FLAGS_STDOUT_PIPE |
                                     G_SUBPROCESS_FLAGS_STDERR_SILENCE),
       &error, "/proc/self/exe", "--steam-events", o->steam_root,
-      nullptr);
+      o->steam_browser_unwanted ? "chat" : nullptr,
+      g_getenv("TINTCADE_STEAM_CHAT_APP"), nullptr);
   if (o->events == nullptr) {
     overlay_log("could not follow Steam: %s", error->message);
     g_clear_error(&error);
@@ -988,17 +1321,78 @@ static gboolean on_stdin(GIOChannel*, GIOCondition, gpointer data) {
   return G_SOURCE_CONTINUE;
 }
 
-static void ui_request_profile_cb(const char* id, gpointer) {
-  send_ui_action("request_profile", id != nullptr ? id : "", nullptr);
+static void ui_send_cb(const char* json, gpointer) { send_raw(json); }
+
+static void ui_open_cb(gpointer data) { show_overlay(static_cast<Overlay*>(data)); }
+
+static void ui_close_cb(bool refocus, gpointer data) {
+  hide_overlay(static_cast<Overlay*>(data), refocus);
 }
 
-static void ui_open_url_cb(const char* url, gpointer) {
-  send_ui_action("open_url", nullptr, url != nullptr ? url : "");
+static void ui_need_steam_cb(gpointer data) {
+  need_steam_browser(static_cast<Overlay*>(data), 60);
 }
 
-static void ui_close_cb(gpointer data) {
+static void ui_pinned_changed_cb(gpointer data) {
   auto* o = static_cast<Overlay*>(data);
-  if (o != nullptr) hide_overlay(o, true);
+  if (!o->open && o->ui != nullptr) update_popup(o);
+}
+
+static unsigned int x11_modifiers(GdkModifierType modifiers) {
+  unsigned int out = 0;
+  if (modifiers & GDK_SHIFT_MASK) out |= ShiftMask;
+  if (modifiers & GDK_CONTROL_MASK) out |= ControlMask;
+  if (modifiers & GDK_MOD1_MASK) out |= Mod1Mask;
+  if (modifiers & GDK_MOD4_MASK) out |= Mod4Mask;
+  if (modifiers & GDK_SUPER_MASK) out |= Mod4Mask;
+  if (modifiers & GDK_MOD5_MASK) out |= Mod5Mask;
+  return out;
+}
+
+static bool ui_set_shortcut_cb(guint key, GdkModifierType modifiers,
+                               gpointer data) {
+  auto* o = static_cast<Overlay*>(data);
+  const int keycode = XKeysymToKeycode(o->display, key);
+  if (keycode == 0) return false;
+  release_grabs(o);
+  o->keycode = keycode;
+  o->modifiers = x11_modifiers(modifiers);
+  // It is still pressed and would close the overlay right away.
+  o->held = true;
+  return true;
+}
+
+static bool ui_set_key_cb(int id, guint key, GdkModifierType modifiers,
+                          gpointer data) {
+  auto* o = static_cast<Overlay*>(data);
+  const int keycode = key != 0 ? XKeysymToKeycode(o->display, key) : 0;
+  // It can still be pressed.
+  o->shortcuts[id] = {keycode, x11_modifiers(modifiers), o->open};
+  return keycode != 0;
+}
+
+// The game's own window, without the overlay in front of it.
+static cairo_surface_t* ui_picture_cb(gpointer data) {
+  auto* o = static_cast<Overlay*>(data);
+  if (o->game == None) return nullptr;
+  GdkWindow* game = gdk_x11_window_foreign_new_for_display(o->x11, o->game);
+  if (game == nullptr) return nullptr;
+  const int width = gdk_window_get_width(game), height = gdk_window_get_height(game);
+  gdk_x11_display_error_trap_push(o->x11);
+  // Whatever the game leaves in its alpha channel does not matter.
+  cairo_surface_t* surface =
+      cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
+  cairo_t* cr = cairo_create(surface);
+  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+  gdk_cairo_set_source_window(cr, game, 0, 0);
+  cairo_paint(cr);
+  const bool failed = cairo_status(cr) != CAIRO_STATUS_SUCCESS;
+  cairo_destroy(cr);
+  const bool error = gdk_x11_display_error_trap_pop(o->x11) != 0;
+  g_object_unref(game);
+  if (!failed && !error) return surface;
+  cairo_surface_destroy(surface);
+  return nullptr;
 }
 
 static void ui_log_cb(const char* message, gpointer) {
@@ -1012,15 +1406,19 @@ static bool setup_ui(Overlay* o) {
   if (visual != nullptr) gtk_widget_set_visual(popup_widget, visual);
   gtk_widget_set_app_paintable(popup_widget, TRUE);
   OverlayUiCallbacks callbacks;
-  callbacks.request_profile = ui_request_profile_cb;
-  callbacks.open_url = ui_open_url_cb;
+  callbacks.send = ui_send_cb;
+  callbacks.open = ui_open_cb;
   callbacks.close = ui_close_cb;
+  callbacks.need_steam = ui_need_steam_cb;
+  callbacks.pinned_changed = ui_pinned_changed_cb;
+  callbacks.set_shortcut = ui_set_shortcut_cb;
+  callbacks.set_key = ui_set_key_cb;
+  callbacks.picture = ui_picture_cb;
   callbacks.log = ui_log_cb;
   o->ui = overlay_ui_new(&callbacks, o);
   if (o->ui == nullptr) return false;
   GtkWidget* widget = overlay_ui_widget(o->ui);
   if (widget == nullptr) return false;
-  gtk_widget_show_all(widget);
   gtk_container_add(GTK_CONTAINER(o->popup), widget);
   g_signal_connect(o->popup, "key-press-event", G_CALLBACK(on_popup_key), o);
   g_signal_connect(o->popup, "delete-event", G_CALLBACK(on_popup_delete), o);
@@ -1075,19 +1473,39 @@ int main(int argc, char** argv) {
       steam_web_helper_turn_on();
       return 0;
     }
+    if (std::strcmp(argv[2], "off-after-start") == 0) {
+      return steam_web_helper_turn_off_after_start() ? 0 : 1;
+    }
     return steam_web_helper_turn_off() ? 0 : 1;
   }
-  if (argc == 3 && std::strcmp(argv[1], "--steam-events") == 0) {
-    return steam_events_run(argv[2]);
+  if (argc > 2 && std::strcmp(argv[1], "--minimize-steam-windows") == 0) {
+    return steam_windows_minimize(argc - 2, argv + 2);
+  }
+  if (argc == 3 && std::strcmp(argv[1], "--steam-service") == 0) {
+    return steam_service_run(argv[2]);
+  }
+  if (argc == 3 && std::strcmp(argv[1], "--steam-friends") == 0) {
+    return steam_friends_print(argv[2]);
+  }
+  if (argc >= 3 && argc <= 5 && std::strcmp(argv[1], "--steam-events") == 0) {
+    return steam_events_run(argv[2], argc >= 4, argc == 5 ? argv[4] : nullptr);
   }
 #ifdef HAVE_LAYER_SHELL
   g_setenv("GDK_BACKEND", g_getenv("WAYLAND_DISPLAY") ? "wayland,x11" : "x11", TRUE);
 #else
   g_setenv("GDK_BACKEND", "x11", TRUE);
 #endif
+  // Steam's listener can be gone when a message is passed to it.
+  std::signal(SIGPIPE, SIG_IGN);
   if (argc < 3 || argc > 5 || !gtk_init_check(&argc, &argv)) {
     return 1;
   }
+#ifdef __GLIBC__
+  // Freed memory goes back to the game instead of being kept for later.
+  mallopt(M_ARENA_MAX, 2);
+  mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+  mallopt(M_TRIM_THRESHOLD, 128 * 1024);
+#endif
   Overlay o;
   o.x11 = gdk_display_get_default();
 #ifdef HAVE_LAYER_SHELL
@@ -1106,6 +1524,8 @@ int main(int argc, char** argv) {
   o.display = GDK_DISPLAY_XDISPLAY(o.x11);
   o.root = DefaultRootWindow(o.display);
   o.appid = g_ascii_strtoull(argv[1], nullptr, 10);
+  // Tintcade's own numbers, and those Steam gives to shortcuts.
+  o.not_on_steam = o.appid >= 0x40000000UL;
   guint key = 0;
   GdkModifierType gdk_modifiers = static_cast<GdkModifierType>(0);
   gtk_accelerator_parse(argv[2], &key, &gdk_modifiers);
@@ -1114,21 +1534,24 @@ int main(int argc, char** argv) {
     overlay_log("usage: tintcade-game-overlay <appid> <shortcut> [history] [steam]");
     return 1;
   }
-  if (gdk_modifiers & GDK_SHIFT_MASK) o.modifiers |= ShiftMask;
-  if (gdk_modifiers & GDK_CONTROL_MASK) o.modifiers |= ControlMask;
-  if (gdk_modifiers & GDK_MOD1_MASK) o.modifiers |= Mod1Mask;
-  if (gdk_modifiers & GDK_MOD4_MASK) o.modifiers |= Mod4Mask;
-  if (gdk_modifiers & GDK_SUPER_MASK) o.modifiers |= Mod4Mask;
-  if (gdk_modifiers & GDK_MOD5_MASK) o.modifiers |= Mod5Mask;
+  o.modifiers = x11_modifiers(gdk_modifiers);
   o.steam_id = XInternAtom(o.display, "STEAM_GAME", False);
   o.net_pid = XInternAtom(o.display, "_NET_WM_PID", False);
+  o.net_desktop = XInternAtom(o.display, "_NET_WM_DESKTOP", False);
+  o.net_current_desktop = XInternAtom(o.display, "_NET_CURRENT_DESKTOP", False);
+  o.net_active_window = XInternAtom(o.display, "_NET_ACTIVE_WINDOW", False);
+  GdkWindow* root = gdk_screen_get_root_window(gdk_display_get_default_screen(o.x11));
+  gdk_window_set_events(root, static_cast<GdkEventMask>(
+                                  gdk_window_get_events(root) |
+                                  GDK_PROPERTY_CHANGE_MASK));
   if (argc >= 4 && *argv[3] != '\0') o.profile.history = argv[3];
-  if (argc == 5) o.steam_root = argv[4];
+  if (argc == 5 && *argv[4] != '\0') o.steam_root = argv[4];
   o.steam_browser_unwanted =
       g_strcmp0(g_getenv("TINTCADE_STEAM_BROWSER"), "off") == 0;
   o.input = g_string_new(nullptr);
 
-  o.popup = GTK_WINDOW(gtk_window_new(GTK_WINDOW_TOPLEVEL));
+  o.popup = GTK_WINDOW(
+      gtk_window_new(o.layer ? GTK_WINDOW_TOPLEVEL : GTK_WINDOW_POPUP));
   GtkWidget* popup_widget = GTK_WIDGET(o.popup);
 #ifdef HAVE_LAYER_SHELL
   if (o.layer) {

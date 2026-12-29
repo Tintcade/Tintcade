@@ -8,12 +8,21 @@ Future<Game?> pickGame() async {
 }
 
 Future<GameProcess> startGame(Game game) async {
-  if (game.store == 'Local') return _launchLocalGame(game.id);
+  if (game.store == 'Local') {
+    final shortcut = game.shortcut;
+    return playWithOverlay(
+      steamOverlayGameInfo(game),
+      (environment) => shortcut == null
+          ? _launchLocalGame(game.id, environment)
+          : launchSteamShortcut(shortcut, extra: environment),
+    );
+  }
   final steamId = game.steamId;
   if (game.store == 'Steam' &&
       steamId != null &&
       ((game.installed && game.epic?.installPath == null) ||
           (game.installPath != null && game.installPath!.isNotEmpty))) {
+    if (game.steamOwner case final owner?) await useSteamAccount(owner);
     return launchSteamGame(steamId, gameInfo: steamOverlayGameInfo(game));
   }
   final epic = game.epic;
@@ -50,7 +59,7 @@ Future<void> openTintcadeAppsFolder() async {
 }
 
 Future<void> saveGame(Game game) async {
-  if (game.store == 'Local') {
+  if (game.store == 'Local' && game.shortcut == null) {
     final updated = await _updateLocalGame(
       game.id,
       game.name,
@@ -77,6 +86,9 @@ Future<String?> pickImagePath() => pickFile(
       extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'],
     );
 
+/// Far from the ids of Steam's games, which the overlay keeps notes for too.
+const _localOverlayIds = 0x40000000;
+
 SteamOverlayGameInfo steamOverlayGameInfo(Game game) {
   final set = game.achievementSets['Steam'];
   final items = set?.items ?? const <GameAchievement>[];
@@ -96,7 +108,10 @@ SteamOverlayGameInfo steamOverlayGameInfo(Game game) {
     unlocked = unlocked.clamp(0, total);
   }
   return SteamOverlayGameInfo(
-    appid: game.steamId ?? (game.id < 0 ? -game.id : 0),
+    appid: game.steamId ??
+        (game.id < 0 ? -game.id : _localOverlayIds + game.id),
+    onSteam: game.store != 'Local',
+    lastPlayedAt: game.shortcut?.lastPlayedAt ?? 0,
     name: game.name,
     playtime: game.playtime ?? '',
     achievementsUnlocked: unlocked ?? (total > 0 ? 0 : -1),

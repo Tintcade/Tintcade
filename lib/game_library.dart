@@ -112,6 +112,8 @@ class Game {
     required this.genres,
     this.epic,
     this.steamAppId,
+    this.steamOwner,
+    this.shortcut,
     this.installPath,
     this.lastPlayed,
     this.playtime,
@@ -127,6 +129,13 @@ class Game {
   final String store;
   final EpicEntry? epic;
   final int? steamAppId;
+
+  /// Set when Steam has to switch to another account for this game.
+  final SteamAccount? steamOwner;
+
+  /// Set when the game was added to Steam by hand.
+  final SteamShortcut? shortcut;
+  bool get elsewhere => steamOwner != null && !installed && epic == null;
   final String? installPath;
   int? get steamId =>
       steamAppId ?? (store == 'Steam' && id < 0 ? -id : null);
@@ -165,6 +174,8 @@ class Game {
       store: store,
       epic: epic ?? this.epic,
       steamAppId: steamAppId ?? this.steamAppId,
+      steamOwner: steamOwner,
+      shortcut: shortcut,
       installPath: installPath ?? this.installPath,
       installed:
           installed ?? (this.installed || epic?.installPath != null),

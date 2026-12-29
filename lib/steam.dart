@@ -1,27 +1,38 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data' show BytesBuilder;
+import 'dart:isolate';
+import 'dart:math' show max;
+import 'dart:typed_data' show ByteData, BytesBuilder, Endian, Uint8List;
 
-import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter/foundation.dart' show ValueNotifier, listEquals;
 
 import 'achievements.dart';
 import 'config.dart';
 import 'game_mode.dart';
 import 'game_process.dart';
 import 'paths.dart';
+import 'notifications/center.dart' show notificationAge;
 import 'platform.dart' show PlatformExceptionText, errorText, openExternalUrl;
 import 'steam/installer.dart';
+import 'steam/steam_ui.dart';
 
 part 'steam/text.dart';
 part 'steam/store_match.dart';
 part 'steam/parse_games.dart';
 part 'steam/http.dart';
+part 'steam/local_accounts.dart';
+part 'steam/local_library.dart';
+part 'steam/local_stats.dart';
 part 'steam/logos.dart';
 part 'steam/installed.dart';
+part 'steam/chat.dart';
 part 'steam/cleanup.dart';
 part 'steam/steam_client_installer.dart';
 part 'steam/steam_client.dart';
+part 'steam/no_browser.dart';
+part 'steam/shortcuts.dart';
+part 'steam/steam_session.dart';
 part 'steam/settings.dart';
 part 'steam/integrated.dart';
 part 'steam/aurelia.dart';
@@ -30,6 +41,11 @@ part 'steam/achievements.dart';
 part 'steam/cache.dart';
 part 'steam/accounts.dart';
 part 'steam/overlay.dart';
+part 'steam/people.dart';
+part 'steam/service.dart';
+part 'steam/overlay_data.dart';
+part 'steam/overlay_web.dart';
+part 'steam/wallet.dart';
 
 const steamAchievementIcons =
     'https://shared.akamai.steamstatic.com/community_assets/images/apps';

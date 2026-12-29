@@ -6,6 +6,7 @@ class InstalledSteamGame {
     required this.name,
     required this.installPath,
     this.sizeBytes,
+    this.owner,
   });
 
   final int appid;
@@ -13,11 +14,15 @@ class InstalledSteamGame {
   final String installPath;
   final int? sizeBytes;
 
+  /// SteamID64 of the account that installed it.
+  final String? owner;
+
   Map<String, dynamic> toJson() => {
         'appid': appid,
         'name': name,
         'installPath': installPath,
         'sizeBytes': sizeBytes,
+        'owner': owner,
       };
 
   factory InstalledSteamGame.fromJson(dynamic raw) {
@@ -27,6 +32,7 @@ class InstalledSteamGame {
       name: map['name'] is String ? map['name'] as String : '',
       installPath: map['installPath'] is String ? map['installPath'] as String : '',
       sizeBytes: _asInt(map['sizeBytes']),
+      owner: _nonEmpty(map['owner']),
     );
   }
 }
@@ -130,6 +136,7 @@ List<InstalledSteamGame> scanInstalledSteamGames({List<String>? libraryRoots}) {
               name: name,
               installPath: installPath,
               sizeBytes: size != null && size > 0 ? size : null,
+              owner: _nonEmpty(data['LastOwner']),
             ),
           );
         } catch (_) {}
@@ -174,7 +181,11 @@ Future<List<InstalledSteamGame>> installedSteamGames({
   List<String>? libraryRoots,
 }) async {
   final file = steamInstalledFile();
-  if (!refresh && await file.exists()) return _readInstalledSteam();
+  if (!refresh && await file.exists()) {
+    final saved = await _readInstalledSteam();
+    // Lists from before owners were kept are read again.
+    if (saved.isEmpty || saved.any((game) => game.owner != null)) return saved;
+  }
   final games = scanInstalledSteamGames(libraryRoots: libraryRoots);
   await _writeInstalledSteam(games);
   return games;
@@ -222,43 +233,72 @@ Future<GameProcess> launchSteamGame(
       ? findExistingSteamRoot()
       : steamClient.home.path;
   final log = root == null ? null : SteamLaunchLog(File('$root/logs/console_log.txt'));
-  // Steam may need its own windows to start a game.
-  await setSteamWebHelperRunning(true);
+  final browserOff = config.startup.steamWebHelperOff;
+  final Future<GameProcess> gameFuture;
+  final withoutVac = browserOff &&
+      root != null &&
+      (await steamAppInfo(root, appid))?.vac == false;
+  if (withoutVac) {
+    GameProcess? game;
+    try {
+      game = await _playWithAurelia(appid, root);
+    } on NoAureliaSession {
+      // An Aurelia that cannot start games as Steam's account.
+    }
+    gameFuture =
+        game == null ? _playWithSteam(appid, config, log, root) : Future.value(game);
+  } else {
+    gameFuture = _playWithSteam(appid, config, log, root);
+  }
+  if (root == null) return gameFuture;
+  return _withOverlay(
+    gameFuture,
+    appid: appid,
+    root: root,
+    gameInfo: gameInfo,
+    webHelperOff: browserOff,
+    // Steam passes messages on only to a game. Games with VAC are left alone.
+    chatAsGame: withoutVac,
+  );
+}
+
+Future<GameProcess> _playWithSteam(
+  int appid,
+  Config config,
+  SteamLaunchLog? log,
+  String? root,
+) async {
+  // Steam does not start a game before its browser agreed.
+  _browserUsers++;
   try {
-    if (!await steamClient.launchGame(appid, source: config.startup.steamSource)) {
+    if (config.startup.steamWebHelperOff && root != null) {
+      await minimizeSteamNotices(root);
+    }
+    await setSteamWebHelperRunning(true);
+    if (!await steamClient.launchGame(
+      appid,
+      source: config.startup.steamSource,
+    )) {
       throw PlatformExceptionText('Steam is not ready. Try again.');
     }
-  } catch (_) {
+    final game = await followSteamGame(appid, log: log);
+    // The last step comes just after the game's process.
+    if (config.startup.steamWebHelperOff) {
+      await Future.wait<void>([
+        Future<void>.delayed(const Duration(seconds: 3)),
+        // The balance can only be read while the browser is there.
+        steamWallet()
+            .timeout(const Duration(seconds: 5))
+            .then<void>((_) {}, onError: (_) {}),
+      ]);
+    }
+    return game;
+  } finally {
+    _browserUsers--;
     if (config.startup.steamWebHelperOff) {
       unawaited(setSteamWebHelperRunning(false));
     }
-    rethrow;
   }
-  final gameFuture = followSteamGame(appid, log: log);
-  // It may fail while the overlay is still starting; it is awaited below.
-  gameFuture.ignore();
-  SteamOverlaySession? overlay;
-  if (root != null) {
-    try {
-      overlay = await SteamOverlaySession.start(
-        appid: appid,
-        root: root,
-        gameInfo: gameInfo,
-        webHelperOff: config.startup.steamWebHelperOff,
-      );
-    } catch (error) {
-      logOverlay('could not attach overlay: $error');
-    }
-  }
-  GameProcess game;
-  try {
-    game = await gameFuture;
-  } catch (error) {
-    await overlay?.close();
-    rethrow;
-  }
-  if (overlay != null) unawaited(overlay.run(game.exited));
-  return game;
 }
 
 /// Lets Steam uninstall the game, which includes asking for confirmation, and
@@ -287,9 +327,17 @@ Future<bool> uninstallSteamGame(
   });
   final config = await loadConfig();
   final source = config.startup.steamSource;
+  if (open == null && config.startup.steamWebHelperOff) {
+    await watch.cancel();
+    final root = await _currentSteamRoot();
+    if (root == null) throw PlatformExceptionText('Steam was not found.');
+    await _uninstallWithAurelia(appid, root);
+    await rescan();
+    return true;
+  }
   try {
     // The confirmation is one of Steam's own windows.
-    await setSteamWebHelperRunning(true);
+    if (open == null) await setSteamWebHelperRunning(true);
     final opened = open != null
         ? await open(appid)
         : await steamClient.openUninstall(appid, source: source);
@@ -299,8 +347,5 @@ Future<bool> uninstallSteamGame(
     return done;
   } finally {
     await watch.cancel();
-    if (config.startup.steamWebHelperOff) {
-      unawaited(setSteamWebHelperRunning(false));
-    }
   }
 }

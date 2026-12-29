@@ -8,6 +8,7 @@ import 'package:tintcade/download_queue.dart';
 import 'package:tintcade/epic.dart';
 import 'package:tintcade/game_library.dart';
 import 'package:tintcade/pages.dart';
+import 'package:tintcade/steam.dart';
 import 'package:tintcade/store_install.dart';
 import 'package:tintcade/tokens.dart';
 
@@ -71,20 +72,37 @@ void main() {
     }
   });
 
-  test('Aurelia reports bytes, speed, time and errors', () {
+  test('Steam progress is worded for people', () {
+    SteamInstallProgress at({
+      bool active = true,
+      bool paused = false,
+      int received = 0,
+      int total = 0,
+      bool needsUser = false,
+    }) =>
+        (
+          active: active,
+          paused: paused,
+          received: received,
+          total: total,
+          bytesPerSecond: 2.0 * 1024 * 1024,
+          seconds: 90,
+          state: '',
+          needsUser: needsUser,
+        );
     final progress = InstallProgress();
-    progress.aurelia(
-      '{"event":"progress","state":"downloading","bytes_downloaded":128,"total_bytes":512,"speed_bps":1048576,"eta_seconds":90}',
-    );
-    expect(progress.fraction, .25);
-    expect(progress.speed, 1);
-    expect(progress.seconds, 90);
-    progress.aurelia(
-      '{"event":"error","error":"Steam is open","hint":"Close Steam."}',
-    );
-    expect(progress.failure, 'Steam is open Close Steam.');
-    progress.aurelia('{"event":"result","status":"installed","app_id":42}');
-    expect(progress.installedApp, 42);
+    for (final (now, phase, fraction) in [
+      (at(active: false), 'Queued in Steam', null),
+      (at(), 'Preparing', null),
+      (at(received: 128, total: 512), 'Downloading', .25),
+      (at(received: 128, total: 512, paused: true), 'Paused in Steam', .25),
+      (at(received: 512, total: 512), 'Installing', 1.0),
+      (at(needsUser: true), 'Waiting for you in Steam', null),
+    ]) {
+      progress.steam(now);
+      expect((progress.phase, progress.fraction), (phase, fraction));
+    }
+    expect((progress.speed, progress.seconds), (2, 90));
   });
 
   testWidgets('empty queue and keyboard retry', (tester) async {
@@ -136,7 +154,7 @@ void main() {
       queue = DownloadQueue(
         onInstalled: installed.add,
         prepare: (game, store) async =>
-            StoreInstall(game, store, launcher.path, folder, folder),
+            EpicInstall(game, launcher.path, folder, folder),
       );
     });
     tearDown(() async {
@@ -144,45 +162,81 @@ void main() {
       await folder.delete(recursive: true);
     });
 
-    test('Steam pause, resume and stop use the same account', () async {
-      await launcher.writeAsString(r'''#!/bin/sh
-set -eu
-cd "$AURELIA_CONFIG_DIR"
-echo "$*" >> calls
-case "$2" in
-  list) if test -f paused; then echo '[{"app_id":42,"state":"paused"}]'; else echo '[]'; fi ;;
-  pause) echo '{"event":"pausing","app_id":42}'; touch paused signal ;;
-  stop) echo '{"event":"stopping","app_id":42}'; touch signal ;;
-  42|resume)
-    echo '{"event":"progress","bytes_downloaded":256,"total_bytes":512}' >&2
-    while ! test -f signal; do sleep .02; done
-    mv signal received
-    exit 83 ;;
-  *) exit 1 ;;
-esac
-''');
-      queue.install(sample(), 'Steam');
-      await until(queue, () => queue.active?.progress.fraction == .5);
-      queue.toggle();
-      await until(queue, () => queue.active?.state == DownloadState.paused);
-      queue.toggle();
-      await until(
-        queue,
-        () =>
-            queue.active?.state == DownloadState.running &&
-            queue.active?.progress.fraction == .5,
-      );
-      queue.remove(queue.active!);
-      await until(queue, () => queue.active == null);
-      expect(installed, isEmpty);
-      expect(await File('${folder.path}/calls').readAsLines(), [
-        'install list --json',
-        'install 42 --json',
-        'install pause 42 --json',
-        'install list --json',
-        'install resume 42 --json',
-        'install stop 42 --json',
-      ]);
+    group('Steam', () {
+      late File manifest;
+      late List<String> asked;
+      late Map<String, Object?> answer, start;
+      setUp(() async {
+        manifest = File('${folder.path}/steamapps/appmanifest_42.acf');
+        await manifest.parent.create();
+        asked = [];
+        start = {'result': 'started'};
+        answer = {'active': true, 'received': 256, 'total': 512};
+        final steam = SteamInstaller((body, {arguments = const {}}) async {
+          expect(arguments, {'appid': 42});
+          for (final (call, name) in [
+            ('OpenInstallWizard', 'start'),
+            ('ResumeAppUpdate', 'resume'),
+            ('PauseAppUpdate', 'pause'),
+            ('OpenUninstallWizard', 'cancel'),
+          ]) {
+            if (!body.contains(call)) continue;
+            asked.add(name);
+            if (name == 'start') {
+              if (start['result'] == 'started') {
+                await manifest.writeAsString('"StateFlags" "1026"');
+              }
+              return start;
+            }
+            return null;
+          }
+          return answer;
+        });
+        queue = DownloadQueue(
+          onInstalled: installed.add,
+          prepare: (game, _) async => SteamInstall(
+            game,
+            folder,
+            connect: () async => steam,
+            libraries: () => [folder.path],
+            interval: const Duration(milliseconds: 10),
+          ),
+        );
+      });
+
+      test('pauses, resumes and cancels from Tintcade', () async {
+        queue.install(sample(), 'Steam');
+        await until(queue, () => queue.active?.progress.fraction == .5);
+        queue.toggle();
+        await until(queue, () => queue.active?.state == DownloadState.paused);
+        queue.toggle();
+        await until(
+          queue,
+          () =>
+              queue.active?.state == DownloadState.running &&
+              queue.active?.progress.fraction == .5,
+        );
+        queue.remove(queue.active!);
+        await until(queue, () => queue.active == null);
+        expect(asked, ['start', 'pause', 'resume', 'cancel']);
+        expect(installed, isEmpty);
+      });
+
+      test('a full disk is explained', () async {
+        const gb = 1024 * 1024 * 1024;
+        start = {'result': 'space', 'required': 20 * gb, 'available': 5 * gb};
+        queue.install(sample(), 'Steam');
+        await until(queue, () => queue.active?.state == DownloadState.error);
+        expect(queue.active!.error, startsWith('Not enough space: 20'));
+      });
+
+      test('cancelling in Steam ends it here too', () async {
+        queue.install(sample(), 'Steam');
+        await until(queue, () => queue.active?.progress.fraction == .5);
+        await manifest.delete();
+        await until(queue, () => queue.active?.state == DownloadState.error);
+        expect(queue.active!.error, 'The install was cancelled in Steam.');
+      });
     });
 
     test('Epic interrupts workers and verifies the resumed install', () async {

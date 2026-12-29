@@ -8,6 +8,9 @@ import 'paths.dart';
 import 'platform.dart' show PlatformExceptionText;
 import 'steam.dart';
 
+part 'aurelia_install.dart';
+part 'steam_queue_install.dart';
+
 const _mib = 1024 * 1024;
 
 class InstallProgress {
@@ -18,40 +21,50 @@ class InstallProgress {
   int? seconds;
   String phase = 'Preparing';
   String? failure;
-  int? installedApp;
 
-  void aurelia(String line) {
-    line = line.trim();
-    if (!line.startsWith('{')) return;
-    dynamic event;
+  void steam(SteamInstallProgress now) {
+    received = now.received;
+    total = now.total;
+    fraction = total > 0 ? (received / total).clamp(0, 1) : null;
+    speed = now.bytesPerSecond / _mib;
+    seconds = now.seconds > 0 ? now.seconds : null;
+    phase = now.needsUser
+        ? 'Waiting for you in Steam'
+        : now.paused
+            ? 'Paused in Steam'
+            : !now.active
+                ? 'Queued in Steam'
+                : total == 0
+                    ? 'Preparing'
+                    : received >= total
+                        ? 'Installing'
+                        : 'Downloading';
+  }
+
+  /// Takes one of Aurelia's progress lines; false when it is something else.
+  bool aurelia(String line) {
+    if (!line.startsWith('{')) return false;
+    final Map<String, dynamic> raw;
     try {
-      event = jsonDecode(line);
+      raw = jsonDecode(line) as Map<String, dynamic>;
     } on FormatException {
-      return;
+      return false;
     }
-    if (event is! Map) return;
-    switch (event['event']) {
-      case 'progress':
-        phase = switch (event['state']) {
-          'moving' => 'Moving files',
-          'verifying' => 'Verifying',
-          'queued' => 'Preparing',
-          _ => 'Downloading',
-        };
-        int? number(String key) =>
-            (event[key] is num) ? (event[key] as num).toInt() : null;
-        received = number('bytes_downloaded') ?? received;
-        total = number('total_bytes') ?? total;
-        speed = (number('speed_bps') ?? 0) / _mib;
-        seconds = number('eta_seconds');
-        if (total > 0) fraction = (received / total).clamp(0, 1);
-      case 'result':
-        if (event['status'] == 'installed' && event['app_id'] is int) {
-          installedApp = event['app_id'];
-        }
-      case 'error':
-        failure = aureliaErrorText(line) ?? failure;
-    }
+    if (raw['event'] != 'progress') return false;
+    int number(String key) => raw[key] is num ? (raw[key] as num).toInt() : 0;
+    received = number('bytes_downloaded');
+    total = number('total_bytes');
+    fraction = total > 0 ? (received / total).clamp(0, 1) : null;
+    speed = number('speed_bps') / _mib;
+    seconds = raw['eta_seconds'] is num ? number('eta_seconds') : null;
+    phase = switch (raw['state']) {
+      'verifying' => 'Checking files',
+      'moving' => 'Installing',
+      'queued' => 'Preparing',
+      _ when total > 0 && received >= total => 'Installing',
+      _ => 'Downloading',
+    };
+    return true;
   }
 
   static final _size = RegExp(r'Download size: ([\d.]+) MiB');
@@ -95,138 +108,212 @@ List<String> installStores(Game game) => [
   if (game.epic?.launcher == 'legendary') 'Epic',
 ];
 
-/// One launcher invocation, bound to the same account directory for control commands.
-class StoreInstall {
-  StoreInstall(this.game, this.store, this.binary, this.root, this.destination);
+/// One install, handed to the launcher that owns the game.
+abstract class StoreInstall {
+  StoreInstall(this.game, this.destination);
 
   final Game game;
-  final String store;
-  final String binary;
-  final Directory root;
   final Directory destination;
-  bool get steam => store == 'Steam';
-  String get app => steam ? game.steamId.toString() : game.epic!.app;
   final progress = InstallProgress();
-  Process? _process;
 
   static Future<StoreInstall> prepare(Game game, String store) async {
     if (game.installed || !installStores(game).contains(store)) {
       throw PlatformExceptionText('This game is unavailable for installation.');
     }
-    if (store == 'Steam') {
-      final account = await activeAureliaDirectory();
-      final binary = await integratedSteam.ensureBinary();
-      final library = await aureliaLibrary(account);
-      return StoreInstall(game, store, binary, account, library);
-    }
+    if (store == 'Steam') return SteamInstall.prepare(game);
     final folder = tintcadeAppsDir();
     await folder.create(recursive: true);
-    return StoreInstall(
+    return EpicInstall(
       game,
-      store,
       legendaryExecutable,
       Directory(legendaryRoot()),
       folder,
     );
   }
 
-  Map<String, String> get _environment => {
-    ...Platform.environment,
-    if (steam)
-      'AURELIA_CONFIG_DIR': root.path
-    else
-      'LEGENDARY_CONFIG_PATH': root.path,
-  }..remove('AURELIA_NO_DAEMON');
+  /// Runs until the store is done. Returns the installed game, or null when
+  /// [stop] ended it first.
+  Future<Game?> run(void Function() onProgress);
 
-  Future<String> _control(String action) async {
-    final result = await Process.run(
-      binary,
-      ['install', action, if (action != 'list') app, '--json'],
-      environment: _environment,
-      includeParentEnvironment: false,
-    ).timeout(const Duration(seconds: 15));
-    if (result.exitCode != 0) {
-      throw PlatformExceptionText(
-        aureliaErrorText(result.stderr as String) ??
-            aureliaErrorText(result.stdout as String) ??
-            'Aurelia could not $action this download.',
-      );
-    }
-    return result.stdout as String;
-  }
+  Future<void> stop({required bool pause});
 
-  Future<bool> _resumeSteam() async {
-    final entries = jsonDecode(await _control('list'));
-    for (final entry in (entries as List).whereType<Map>()) {
-      if (entry['app_id'] != game.steamId) continue;
-      if (entry['state'] == 'running') {
-        throw PlatformExceptionText('Aurelia is already installing this game.');
+  /// Tintcade is closing.
+  Future<void> leave();
+}
+
+/// Steam does the downloading in the background; Tintcade tells it what to do
+/// and shows how far it is.
+class SteamInstall extends StoreInstall {
+  SteamInstall(
+    super.game,
+    super.destination, {
+    required this.connect,
+    this.libraries = steamLibraryRoots,
+    this.interval = const Duration(seconds: 1),
+    this.answerTimeout = const Duration(minutes: 10),
+  });
+
+  static Future<StoreInstall> prepare(Game game) async {
+    final library =
+        Directory(steamLibraryRoots().firstOrNull ?? tintcadeAppsDir().path);
+    if (await steamBrowserOff()) {
+      try {
+        return await AureliaInstall.prepare(game, library);
+      } on NoAureliaSession {
+        return SteamQueueInstall.prepare(game, library);
       }
-      return true;
     }
-    return false;
+    return SteamInstall(
+      game,
+      library,
+      connect: () async => SteamInstaller.on(await openSteamUi()),
+    );
   }
 
-  Future<Process> start() async {
-    if (!installStores(game).contains(store) ||
-        game.installed ||
-        app.isEmpty ||
+  final Future<SteamInstaller> Function() connect;
+  final List<String> Function() libraries;
+  final Duration interval;
+  final Duration answerTimeout;
+  SteamInstaller? _steam;
+  bool _stopped = false;
+
+  int get _appid => game.steamId!;
+
+  File? _manifest() {
+    for (final root in libraries()) {
+      final file = File('$root/steamapps/appmanifest_$_appid.acf');
+      if (file.existsSync()) return file;
+    }
+    return null;
+  }
+
+  @override
+  Future<Game?> run(void Function() onProgress) async {
+    progress.phase = 'Starting Steam';
+    onProgress();
+    final steam = _steam = await connect();
+    try {
+      return await _follow(steam, onProgress);
+    } on SocketException {
+      throw PlatformExceptionText('Steam closed before the install finished.');
+    } finally {
+      _steam = null;
+      unawaited(steam.close());
+    }
+  }
+
+  Future<Game?> _follow(SteamInstaller steam, void Function() onProgress) async {
+    if (_stopped) return null;
+    var seen = _manifest() != null;
+    if (seen) {
+      await steam.resume(_appid);
+    } else {
+      final start = await steam.start(_appid);
+      switch (start.result) {
+        case 'started' || 'window':
+          break;
+        case 'space':
+          throw PlatformExceptionText(
+            'Not enough space: ${formatSizeBytes(start.required)} needed, '
+            '${formatSizeBytes(start.available)} free.',
+          );
+        default:
+          throw PlatformExceptionText('Steam could not install this game.');
+      }
+    }
+    final waiting = Stopwatch()..start();
+    while (!_stopped) {
+      final file = _manifest();
+      if (file == null) {
+        if (seen) {
+          throw PlatformExceptionText('The install was cancelled in Steam.');
+        }
+        if (waiting.elapsed >= answerTimeout) {
+          throw PlatformExceptionText('Steam did not start the install.');
+        }
+      } else {
+        seen = true;
+        const installed = '4';
+        final manifest = parseSteamManifest(await file.readAsString());
+        if (manifest['StateFlags'] == installed) {
+          final entry = await recordSteamInstall(_appid, file.parent.parent);
+          return game.copyWith(installed: true, installPath: entry.installPath);
+        }
+      }
+      progress.steam(await steam.progress(_appid));
+      onProgress();
+      await Future<void>.delayed(interval);
+    }
+    return null;
+  }
+
+  @override
+  Future<void> stop({required bool pause}) async {
+    final steam = _steam;
+    if (steam != null) {
+      await (pause ? steam.pause(_appid) : steam.cancel(_appid));
+    }
+    _stopped = true;
+  }
+
+  // Steam carries on by itself.
+  @override
+  Future<void> leave() async => _stopped = true;
+}
+
+class EpicInstall extends StoreInstall {
+  EpicInstall(super.game, this.binary, this.root, super.destination);
+
+  final String binary;
+  final Directory root;
+  Process? _process;
+  bool _stopped = false;
+
+  @override
+  Future<Game?> run(void Function() onProgress) async {
+    final app = game.epic?.app ?? '';
+    if (app.isEmpty ||
         app.startsWith('-') ||
         app.contains(RegExp(r'[/\\]'))) {
       throw PlatformExceptionText('Invalid game or store.');
     }
-    final args = steam
-        ? ['install', if (await _resumeSteam()) 'resume', app, '--json']
-        : [
-            '-y',
-            'install',
-            app,
-            '--base-path',
-            destination.path,
-            '--skip-dlcs',
-          ];
-    final grouped = !steam && Platform.isLinux;
+    final grouped = Platform.isLinux;
     final process = await Process.start(
       grouped ? 'setsid' : binary,
-      [if (grouped) binary, ...args],
-      environment: _environment,
-      includeParentEnvironment: false,
+      [
+        if (grouped) binary,
+        '-y',
+        'install',
+        app,
+        '--base-path',
+        destination.path,
+        '--skip-dlcs',
+      ],
+      environment: {'LEGENDARY_CONFIG_PATH': root.path},
     );
     _process = process;
-    return process;
-  }
+    if (_stopped) _interrupt();
+    unawaited(process.stdin.close());
 
-  Future<void> stop({required bool pause}) async {
-    if (steam) {
-      final result = await _control(pause ? 'pause' : 'stop');
-      final event = jsonDecode(result);
-      if (event['event'] != (pause ? 'pausing' : 'stopping') ||
-          event['app_id'] != game.steamId) {
-        throw PlatformExceptionText(
-          'Aurelia is still preparing the download. Try again.',
-        );
+    Future<void> drain(Stream<List<int>> stream) async {
+      await for (final line in stream
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())) {
+        progress.legendary(line);
+        onProgress();
       }
-    } else {
-      final process = _process!;
-      final sent = Platform.isLinux
-          ? Process.killPid(-process.pid, ProcessSignal.sigint)
-          : process.kill(ProcessSignal.sigint);
-      if (!sent) throw PlatformExceptionText('Could not interrupt Legendary.');
     }
-  }
 
-  Future<Game> verify(int code) async {
+    final exitCode = process.exitCode;
+    await Future.wait([drain(process.stdout), drain(process.stderr)]);
+    final code = await exitCode;
+    if (_stopped && code != 0) return null;
+    progress.phase = 'Finishing';
+    onProgress();
     if (code != 0 || progress.failure != null) {
       throw PlatformExceptionText(
-        progress.failure ?? '$store installation failed (exit $code).',
+        progress.failure ?? 'Epic installation failed (exit $code).',
       );
-    }
-    if (steam) {
-      if (progress.installedApp != game.steamId) {
-        throw PlatformExceptionText('Aurelia did not confirm installation.');
-      }
-      final entry = await recordSteamInstall(game.steamId!, destination);
-      return game.copyWith(installed: true, installPath: entry.installPath);
     }
     final installed = (await legendaryLibrary(root))
         .where((entry) => entry.app == app)
@@ -239,4 +326,24 @@ class StoreInstall {
     }
     return game.copyWith(installed: true, epic: installed);
   }
+
+  void _interrupt() {
+    final process = _process!;
+    final sent = Platform.isLinux
+        ? Process.killPid(-process.pid, ProcessSignal.sigint)
+        : process.kill(ProcessSignal.sigint);
+    if (!sent) {
+      _stopped = false;
+      throw PlatformExceptionText('Could not interrupt Legendary.');
+    }
+  }
+
+  @override
+  Future<void> stop({required bool pause}) async {
+    _stopped = true;
+    if (_process != null) _interrupt();
+  }
+
+  @override
+  Future<void> leave() => stop(pause: true);
 }

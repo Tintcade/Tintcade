@@ -57,6 +57,13 @@ class GameAction extends StatelessWidget {
     if (_sessions.value.containsKey(_key)) return;
     final session = _Session();
     _sessions.value = {..._sessions.value, _key: session};
+    if (game.steamOwner case final owner?) {
+      notifications.notify(
+        title: game.name,
+        body: 'Switching Steam to ${owner.name}…',
+        icon: 'play_arrow',
+      );
+    }
     try {
       GameProcess process;
       try {

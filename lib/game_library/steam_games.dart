@@ -1,12 +1,46 @@
 part of '../game_library.dart';
 
-Game steamGame(SteamGame entry, {InstalledSteamGame? installed}) {
+Game shortcutGame(SteamShortcut entry) {
+  String? art(String slot) {
+    final path = entry.art[slot];
+    return path == null ? null : '${Uri.file(path)}';
+  }
+
+  return Game(
+    // Steam's numbers for these are above those of its own games.
+    id: -entry.appid,
+    name: entry.name,
+    store: 'Local',
+    shortcut: entry,
+    installPath: entry.folder,
+    installed: true,
+    favorite: false,
+    art: GameArt(
+      cover: art('cover'),
+      wide: art('wide'),
+      background: art('background'),
+      logo: art('logo'),
+      icon: art('icon'),
+    ),
+    description: '',
+    genres: [],
+    lastPlayed: formatLastPlayed(entry.lastPlayedAt),
+  );
+}
+
+Game steamGame(
+  SteamGame entry, {
+  InstalledSteamGame? installed,
+  SteamPlayed? played,
+  SteamAccount? owner,
+}) {
   final installPath = installed?.installPath ?? entry.installPath;
   return Game(
     id: -entry.appid,
     name: entry.name,
     store: 'Steam',
     steamAppId: entry.appid,
+    steamOwner: owner,
     installPath: installPath,
     installed: installed != null || entry.installed,
     favorite: false,
@@ -17,8 +51,10 @@ Game steamGame(SteamGame entry, {InstalledSteamGame? installed}) {
     ),
     description: '',
     genres: [],
-    playtime: formatPlaytime(entry.playtimeMinutes),
-    lastPlayed: formatLastPlayed(entry.lastPlayedAt),
+    playtime: formatPlaytime(
+      entry.playtimeMinutes > 0 ? entry.playtimeMinutes : played?.minutes ?? 0,
+    ),
+    lastPlayed: formatLastPlayed(entry.lastPlayedAt ?? played?.lastPlayedAt),
     size: installed?.sizeBytes == null
         ? null
         : formatSizeBytes(installed!.sizeBytes!),

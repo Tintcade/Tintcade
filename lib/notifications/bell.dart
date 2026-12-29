@@ -243,7 +243,9 @@ class _NotificationPanel extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'No notifications yet.',
+                    notifications.enabled
+                        ? 'No notifications yet.'
+                        : 'Notifications are off.',
                     style: gs(15,
                         weight: 500,
                         lineHeight: 20 / 15,
@@ -251,7 +253,9 @@ class _NotificationPanel extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Game and store updates show up here.',
+                    notifications.enabled
+                        ? 'Game and store updates show up here.'
+                        : 'Turn them on in Settings to see updates here.',
                     textAlign: TextAlign.center,
                     style: gs(13,
                         lineHeight: 18 / 13, color: C.onSurfaceVariant),

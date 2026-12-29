@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -8,7 +9,10 @@ import '../epic.dart';
 import '../game_library.dart';
 import '../notifications.dart';
 import '../platform.dart' show errorText, openExternalUrl;
+import '../pages/friends.dart' show showFriendMenu;
+import '../pages/stores.dart';
 import '../steam.dart';
+import '../steam_wallet.dart';
 import '../tokens.dart';
 import 'data.dart';
 import 'parts.dart';
@@ -23,8 +27,16 @@ class ProfileSidebar extends StatefulWidget {
     required this.onChange,
     required this.onReloadLibrary,
     required this.onFavorites,
+    required this.onChat,
     required this.onSettings,
+    required this.wallet,
+    required this.onWallet,
+    required this.libraryVersion,
   });
+
+  final SteamWalletModel wallet;
+  final VoidCallback onWallet;
+  final int libraryVersion;
 
   final bool open;
   final VoidCallback onClose;
@@ -33,6 +45,9 @@ class ProfileSidebar extends StatefulWidget {
   final ValueChanged<Config> onChange;
   final VoidCallback onReloadLibrary;
   final VoidCallback onFavorites;
+
+  /// Opens the conversation with a friend.
+  final ValueChanged<String> onChat;
   final VoidCallback onSettings;
 
   @override
@@ -49,6 +64,7 @@ class _ProfileSidebarState extends State<ProfileSidebar>
   final FocusNode _panelFocus = FocusNode();
   ProfileSidebarData? _data;
   bool _signingOut = false;
+  final _answering = <String>{};
   int _loadToken = 0;
 
   @override
@@ -61,6 +77,7 @@ class _ProfileSidebarState extends State<ProfileSidebar>
   @override
   void didUpdateWidget(covariant ProfileSidebar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.libraryVersion != oldWidget.libraryVersion) _load();
     if (widget.open == oldWidget.open) return;
     if (widget.open) {
       _load();
@@ -85,7 +102,20 @@ class _ProfileSidebarState extends State<ProfileSidebar>
     try {
       final data = await loadProfileSidebarData(widget.config);
       if (!mounted || token != _loadToken) return;
-      setState(() => _data = data);
+      // Keep the people shown before until Steam has answered again.
+      setState(
+        () => _data = ProfileSidebarData(
+          steam: data.steam,
+          epic: data.epic,
+          social: data.social,
+          requests: _data?.requests ?? const [],
+          friends: _data?.friends ?? const [],
+        ),
+      );
+      if (!widget.open) return;
+      final full = await withSteamPeople(data, widget.config);
+      if (!mounted || token != _loadToken) return;
+      setState(() => _data = full);
     } catch (_) {}
   }
 
@@ -100,17 +130,78 @@ class _ProfileSidebarState extends State<ProfileSidebar>
     if (url.isEmpty) {
       notifications.notify(
         title: 'Profile',
-        body: 'Sign in to Steam to view your profile.',
+        body: 'Log in once in Steam to view your profile.',
         icon: 'error',
       );
       return;
     }
+    await _openPage(url);
+  }
+
+  Future<void> _answer(ProfilePerson person, {required bool accept}) async {
+    if (!_answering.add(person.id)) return;
+    try {
+      if (accept) {
+        await addSteamFriend(person.id);
+      } else {
+        await ignoreSteamRequest(person.id);
+      }
+      if (!mounted) return;
+      final data = _data;
+      setState(
+        () => _data = ProfileSidebarData(
+          steam: data?.steam,
+          epic: data?.epic,
+          social: data?.social,
+          friends: data?.friends ?? const [],
+          requests: [
+            for (final other in data?.requests ?? const <ProfilePerson>[])
+              if (other.id != person.id) other,
+          ],
+        ),
+      );
+    } catch (error) {
+      notifications.notify(
+        title: accept ? 'Could not accept' : 'Could not ignore',
+        body: errorText(error),
+        icon: 'error',
+      );
+    } finally {
+      _answering.remove(person.id);
+    }
+  }
+
+  Widget _person(
+    ProfilePerson person, {
+    VoidCallback? onAccept,
+    VoidCallback? onIgnore,
+  }) =>
+      ProfileFriendRow(
+        onAccept: onAccept,
+        onIgnore: onIgnore,
+        name: person.name,
+        status: person.status,
+        avatar: person.avatar,
+        onTap: onAccept == null
+            ? () => widget.onChat(person.id)
+            : () => _openPage(steamProfileUrl(person.id)),
+        onMenu: (at) => unawaited(showFriendMenu(
+          context,
+          at,
+          id: person.id,
+          onMessage: onAccept == null ? () => widget.onChat(person.id) : null,
+          onAccept: onAccept,
+          onIgnore: onIgnore,
+        )),
+      );
+
+  Future<void> _openPage(String url) async {
     final opened = await openExternalUrl(url);
     if (!mounted) return;
     if (!opened) {
       notifications.notify(
         title: 'Profile',
-        body: 'Could not open the profile in your browser.',
+        body: 'Could not open the page in your browser.',
         icon: 'error',
       );
       return;
@@ -129,8 +220,8 @@ class _ProfileSidebarState extends State<ProfileSidebar>
         backgroundColor: C.surfaceContainerHigh,
         title: const Text('Sign out?'),
         content: const Text(
-          'Steam and Epic Games will disconnect on this computer. '
-          'You can sign in again from Stores.',
+          'Tintcade disconnects from Steam and signs out of Epic Games. '
+          'Steam itself stays logged in. You can connect again from Stores.',
         ),
         actions: [
           TextButton(
@@ -152,7 +243,7 @@ class _ProfileSidebarState extends State<ProfileSidebar>
       var any = false;
       if (widget.config.stores.contains('Steam') ||
           data?.displaySteam != null) {
-        await steamLogout();
+        await forgetSteamSignIn();
         any = true;
       }
       if (widget.config.stores.contains('Epic') || data?.epic != null) {
@@ -240,12 +331,10 @@ class _ProfileSidebarState extends State<ProfileSidebar>
 
   Widget _panel(BuildContext context) {
     final data = _data;
-    final steam = data?.displaySteam;
-    final epic = data?.epic;
     final name = data?.displayName ?? 'Player';
     final online = data?.online ?? false;
-    final friends = data?.friends ?? const <SteamOverlayFriend>[];
-    final friendsShown = friends.take(2).toList();
+    final requests = data?.requests ?? const <ProfilePerson>[];
+    final friends = data?.friends ?? const <ProfilePerson>[];
 
     return Container(
       decoration: BoxDecoration(
@@ -319,22 +408,47 @@ class _ProfileSidebarState extends State<ProfileSidebar>
                   ),
                   const SizedBox(height: 20),
                   const ProfileSectionLabel('Accounts'),
-                  ProfileAccountRow(
-                    label: 'Steam',
-                    name: steam?.name ?? 'Not connected',
-                    connected: steam != null,
+                  StoresView(
+                    compact: true,
+                    config: widget.config,
+                    onChange: widget.onChange,
+                    onLibraryChange: widget.onReloadLibrary,
+                    libraryVersion: widget.libraryVersion,
                   ),
-                  const SizedBox(height: 6),
-                  ProfileAccountRow(
-                    label: 'Epic Games',
-                    name: epic?.name ?? 'Not connected',
-                    connected: epic != null,
+                  ValueListenableBuilder(
+                    valueListenable: widget.wallet,
+                    builder: (context, status, _) =>
+                        status.state == WalletState.signedOut
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: ProfileAccountRow(
+                                  label: 'Steam Wallet',
+                                  name: switch (status.state) {
+                                    WalletState.locked =>
+                                      'Open Steam to see it',
+                                    WalletState.failed => 'Try again',
+                                    _ => status.wallet?.balance ?? 'Loading…',
+                                  },
+                                  connected: false,
+                                  onTap: widget.onWallet,
+                                ),
+                              ),
                   ),
-                  if (friendsShown.isNotEmpty) ...[
+                  if (requests.isNotEmpty) ...[
                     const SizedBox(height: 18),
-                    const ProfileSectionLabel('Friends'),
-                    for (final friend in friendsShown)
-                      ProfileFriendRow(friend: friend),
+                    ProfileSectionLabel('Friend requests · ${requests.length}'),
+                    for (final person in requests)
+                      _person(
+                        person,
+                        onAccept: () => _answer(person, accept: true),
+                        onIgnore: () => _answer(person, accept: false),
+                      ),
+                  ],
+                  if (friends.isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    const ProfileSectionLabel('Friends online'),
+                    for (final person in friends) _person(person),
                   ],
                 ],
               ),

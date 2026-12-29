@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../art_cache.dart';
 import '../config.dart';
+import '../friends.dart';
 import '../game_library.dart';
 import '../logo.dart';
 import '../notifications.dart';
 import '../pages.dart';
 import '../profile_sidebar.dart';
+import '../steam_wallet.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 
@@ -31,7 +35,12 @@ class Shell extends StatefulWidget {
     required this.libraryVersion,
     required this.onReloadLibrary,
     this.onProfileOpenChanged,
+    this.wallet,
+    this.friends,
+    this.otherAccounts = false,
   });
+
+  final bool otherAccounts;
 
   final Config config;
   final List<Game> games;
@@ -52,6 +61,10 @@ class Shell extends StatefulWidget {
   final VoidCallback onReloadLibrary;
   final ValueChanged<bool>? onProfileOpenChanged;
 
+  /// Created and owned here when absent.
+  final SteamWalletModel? wallet;
+  final FriendsModel? friends;
+
   @override
   State<Shell> createState() => _ShellState();
 }
@@ -63,16 +76,42 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   );
   final FocusNode _profileButtonFocus = FocusNode();
   final ValueNotifier<String> _libraryFilter = ValueNotifier('All');
+  late final SteamWalletModel _wallet = widget.wallet ?? SteamWalletModel();
+  late final ValueNotifier<bool> _storeAccounts =
+      ValueNotifier(widget.config.stores.isEmpty);
+  late final FriendsModel _friends = widget.friends ?? FriendsModel();
   bool _profileOpen = false;
+
+  void _watchFriends() => _friends.watch(
+        shown: pageLabels[widget.activeIndex] == 'Friends',
+        connected: widget.config.stores.contains('Steam'),
+        // With its web helper Steam tells about them itself.
+        notify: widget.config.startup.steamWebHelperOff,
+      );
 
   @override
   void initState() {
     super.initState();
+    _watchFriends();
+    unawaited(_wallet.refresh());
     _enter.forward();
   }
 
   @override
+  void didUpdateWidget(covariant Shell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _watchFriends();
+    // Every login, logout and account switch reloads the library.
+    if (oldWidget.libraryVersion != widget.libraryVersion) {
+      unawaited(_wallet.refresh());
+    }
+  }
+
+  @override
   void dispose() {
+    if (widget.wallet == null) _wallet.dispose();
+    if (widget.friends == null) _friends.dispose();
+    _storeAccounts.dispose();
     _enter.dispose();
     _profileButtonFocus.dispose();
     _libraryFilter.dispose();
@@ -94,10 +133,20 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
     });
   }
 
+  Future<void> _onWallet() async {
+    await _wallet.refresh();
+  }
+
   void _openFavorites() {
     _libraryFilter.value = 'Favorites';
     _closeProfile();
     widget.onNavigate('Library');
+  }
+
+  void _openChat(String friend) {
+    _friends.open(friend);
+    _closeProfile();
+    widget.onNavigate('Friends');
   }
 
   void _openSettings() {
@@ -155,9 +204,10 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
                   child: SizedBox(
                     height: 56,
                     child: _Header(
-                      showBell: widget.config.soundNotifications,
                       games: widget.games,
                       onOpenGame: widget.onOpenGame,
+                      wallet: _wallet,
+                      onWallet: _onWallet,
                       onProfile: _openProfile,
                       profileFocus: _profileButtonFocus,
                     ),
@@ -194,6 +244,10 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
                       libraryVersion: widget.libraryVersion,
                       onReloadLibrary: widget.onReloadLibrary,
                       libraryFilter: _libraryFilter,
+                      wallet: _wallet,
+                      storeAccounts: _storeAccounts,
+                      friends: _friends,
+                      otherAccounts: widget.otherAccounts,
                     ),
                   ),
                 ),
@@ -224,6 +278,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
                   child: _Dock(
                     activeIndex: widget.activeIndex,
                     onSelect: widget.onSelectDock,
+                    friends: _friends,
                   ),
                 ),
               ),
@@ -235,9 +290,13 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
           onClose: _closeProfile,
           config: widget.config,
           games: widget.games,
+          wallet: _wallet,
+          onWallet: _onWallet,
+          libraryVersion: widget.libraryVersion,
           onChange: widget.onChange,
           onReloadLibrary: widget.onReloadLibrary,
           onFavorites: _openFavorites,
+          onChat: _openChat,
           onSettings: _openSettings,
         ),
       ],
@@ -247,16 +306,18 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
 
 class _Header extends StatelessWidget {
   const _Header({
-    required this.showBell,
     required this.games,
     required this.onOpenGame,
+    required this.wallet,
+    required this.onWallet,
     required this.onProfile,
     required this.profileFocus,
   });
 
-  final bool showBell;
   final List<Game> games;
   final void Function(int id, String trigger) onOpenGame;
+  final SteamWalletModel wallet;
+  final VoidCallback onWallet;
   final VoidCallback onProfile;
   final FocusNode profileFocus;
 
@@ -291,35 +352,39 @@ class _Header extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (showBell) ...const [
-                  NotificationBell(),
-                  SizedBox(width: 12),
-                ],
-                Pressable(
-                  onTap: onProfile,
-                  focusNode: profileFocus,
-                  focusRadius: S.full,
-                  semanticLabel: 'Open profile',
-                  builder: (context, state) {
-                    final bg = state.pressed
-                        ? mix(C.onPrimaryContainer, 0.14, C.primaryContainer)
-                        : state.hovered
-                            ? mix(C.onPrimaryContainer, 0.08, C.primaryContainer)
-                            : C.primaryContainer;
-                    return AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      curve: M.emphasized,
-                      width: 40,
-                      height: 40,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: bg,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const SymbolIcon('person',
-                          size: 22, color: C.onPrimaryContainer),
-                    );
-                  },
+                const NotificationBell(),
+                const SizedBox(width: 12),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Pressable(
+                      onTap: onProfile,
+                      focusNode: profileFocus,
+                      focusRadius: S.full,
+                      semanticLabel: 'Open profile',
+                      builder: (context, state) {
+                        final bg = state.pressed
+                            ? mix(C.onPrimaryContainer, 0.14, C.primaryContainer)
+                            : state.hovered
+                                ? mix(C.onPrimaryContainer, 0.08, C.primaryContainer)
+                                : C.primaryContainer;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          curve: M.emphasized,
+                          width: 40,
+                          height: 40,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: bg,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const SymbolIcon('person',
+                              size: 22, color: C.onPrimaryContainer),
+                        );
+                      },
+                    ),
+                    WalletLabel(wallet: wallet, onTap: onWallet),
+                  ],
                 ),
               ],
             ),
@@ -666,8 +731,13 @@ class _RingPainter extends CustomPainter {
 }
 
 class _Dock extends StatelessWidget {
-  const _Dock({required this.activeIndex, required this.onSelect});
+  const _Dock({
+    required this.activeIndex,
+    required this.onSelect,
+    required this.friends,
+  });
 
+  final FriendsModel friends;
   final int activeIndex;
   final ValueChanged<String> onSelect;
 
@@ -686,10 +756,13 @@ class _Dock extends StatelessWidget {
         children: [
           TweenAnimationBuilder<double>(
             tween: Tween(end: 6.0 + 56.0 * activeIndex),
-            duration: M.pageSwipe,
-            curve: M.emphasized,
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 460),
+            curve: M.dock,
             builder: (context, left, _) => Positioned(
-              left: left,
+              // It must not swing out of the dock.
+              left: left.clamp(0.0, 12.0 + 56.0 * (pageLabels.length - 1)),
               top: 0,
               width: L.dockItem,
               height: L.dockItem,
@@ -708,11 +781,15 @@ class _Dock extends StatelessWidget {
                   width: 56,
                   height: L.dockItem,
                   child: Center(
-                    child: _DockItem(
-                      label: pageLabels[i],
-                      icon: pageIcons[i],
-                      active: i == activeIndex,
-                      onTap: () => onSelect(pageLabels[i]),
+                    child: ListenableBuilder(
+                      listenable: friends,
+                      builder: (context, _) => _DockItem(
+                        label: pageLabels[i],
+                        icon: pageIcons[i],
+                        active: i == activeIndex,
+                        dot: pageLabels[i] == 'Friends' && friends.hasUnread,
+                        onTap: () => onSelect(pageLabels[i]),
+                      ),
                     ),
                   ),
                 ),
@@ -730,8 +807,11 @@ class _DockItem extends StatelessWidget {
     required this.icon,
     required this.active,
     required this.onTap,
+    this.dot = false,
   });
 
+  /// Something new is waiting there.
+  final bool dot;
   final String label;
   final String icon;
   final bool active;
@@ -745,7 +825,7 @@ class _DockItem extends StatelessWidget {
       child: Pressable(
         onTap: onTap,
         focusRadius: L.dockItemRadius,
-        semanticLabel: label,
+        semanticLabel: dot ? '$label, new messages' : label,
         builder: (context, state) {
           final Color bg;
           if (active) {
@@ -777,7 +857,19 @@ class _DockItem extends StatelessWidget {
             child: TweenColor(
               color: fg,
               duration: const Duration(milliseconds: 180),
-              child: SymbolIcon(icon, size: 24),
+              child: Springy(
+                scale: state.pressed
+                    ? 0.88
+                    : active
+                        ? 1.08
+                        : 1,
+                child: Badge(
+                  isLabelVisible: dot,
+                  backgroundColor: C.tertiary,
+                  smallSize: 8,
+                  child: SymbolIcon(icon, size: 24),
+                ),
+              ),
             ),
           );
         },

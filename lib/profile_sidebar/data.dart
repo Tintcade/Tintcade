@@ -6,7 +6,13 @@ import '../game_library.dart';
 import '../steam.dart';
 
 class ProfileSidebarData {
-  const ProfileSidebarData({this.steam, this.epic, this.social});
+  const ProfileSidebarData({
+    this.steam,
+    this.epic,
+    this.social,
+    this.requests = const [],
+    this.friends = const [],
+  });
 
   final SteamAccount? steam;
   final EpicAccount? epic;
@@ -36,9 +42,13 @@ class ProfileSidebarData {
 
   bool get online => displaySteam != null || epic != null;
 
-  List<SteamOverlayFriend> get friends =>
-      social?.friends ?? const <SteamOverlayFriend>[];
+  final List<ProfilePerson> requests;
+
+  /// Those who are online, players first.
+  final List<ProfilePerson> friends;
 }
+
+typedef ProfilePerson = ({String id, String name, String avatar, String status});
 
 Future<ProfileSidebarData> loadProfileSidebarData(Config config) async {
   SteamAccount? steam;
@@ -63,6 +73,54 @@ Future<ProfileSidebarData> loadProfileSidebarData(Config config) async {
     }
   } catch (_) {}
   return ProfileSidebarData(steam: steam, epic: epic, social: social);
+}
+
+/// Adds what the running Steam knows, which takes a moment longer.
+Future<ProfileSidebarData> withSteamPeople(
+  ProfileSidebarData data,
+  Config config,
+) async {
+  final people =
+      config.stores.contains('Steam') ? await steamPeople() : null;
+  if (people == null) return data;
+  final games = await steamAppNames({
+    for (final friend in people.friends) ?friend.app,
+  });
+  final online = people.friends
+      .where((friend) => friend.playing || friend.status != 'Offline')
+      .toList();
+  final shown = [
+    ...online.where((friend) => friend.playing),
+    ...online.where((friend) => !friend.playing),
+  ].take(6);
+  final avatars = {
+    for (final person in people.requests.followedBy(shown))
+      if (data.social?.find(person.id)?.avatar case final url?
+          when url.isNotEmpty)
+        person.id: url,
+  };
+  avatars.addAll(await steamAvatars([
+    for (final person in people.requests.followedBy(shown))
+      if (!avatars.containsKey(person.id)) person.id,
+  ]));
+  ProfilePerson row(SteamPerson person, String status) => (
+        id: person.id,
+        name: person.nickname.isEmpty ? person.name : person.nickname,
+        avatar: avatars[person.id] ?? '',
+        status: status,
+      );
+  return ProfileSidebarData(
+    steam: data.steam,
+    epic: data.epic,
+    social: data.social,
+    requests: [
+      for (final person in people.requests)
+        row(person, 'Wants to be your friend'),
+    ],
+    friends: [
+      for (final person in shown) row(person, steamPersonStatus(person, games)),
+    ],
+  );
 }
 
 int playtimeMinutes(String? text) {

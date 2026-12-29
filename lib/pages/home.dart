@@ -78,7 +78,7 @@ class _HomeViewState extends State<HomeView> {
         meta: 'Connect Steam or enable Epic library sync in Stores, or add a game.',
         actions: [
           CssButton(
-            label: 'Log in to Steam',
+            label: 'Connect Steam',
             kind: CssButtonKind.filled,
             onTap: () => widget.onNavigate('Stores'),
           ),
@@ -134,14 +134,16 @@ class _HomeViewState extends State<HomeView> {
               color: C.onSurface),
         ),
         const SizedBox(height: 20),
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: heroCard),
-              const SizedBox(width: 24),
-              SizedBox(width: 320, child: storesCard),
-            ],
+        RiseIn(
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: heroCard),
+                const SizedBox(width: 24),
+                SizedBox(width: 320, child: storesCard),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 24),
@@ -167,13 +169,16 @@ class _HomeViewState extends State<HomeView> {
               for (var i = 0; i < recent.length; i++) ...[
                 if (i > 0) const SizedBox(width: 16),
                 Expanded(
-                  child: _GameCard(
-                    game: recent[i],
-                    keyId: 'recent-${recent[i].id}',
-                    wide: true,
-                    onTap: () =>
-                        widget.onOpen(recent[i].id, 'recent-${recent[i].id}'),
-                    semanticLabel: 'Details for ${recent[i].name}',
+                  child: RiseIn(
+                    order: i + 1,
+                    child: _GameCard(
+                      game: recent[i],
+                      keyId: 'recent-${recent[i].id}',
+                      wide: true,
+                      onTap: () => widget.onOpen(
+                          recent[i].id, 'recent-${recent[i].id}'),
+                      semanticLabel: 'Details for ${recent[i].name}',
+                    ),
                   ),
                 ),
               ],

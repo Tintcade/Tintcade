@@ -194,14 +194,19 @@ Future<String> _findExecutable(int id) async {
   throw PlatformExceptionText('Unknown game.');
 }
 
-Future<GameProcess> _launchLocalGame(int id) async {
+Future<GameProcess> _launchLocalGame(
+  int id,
+  Map<String, String> environment,
+) async {
   final exe = await _findExecutable(id);
   final runtime = await _runtime(exe);
   final dir = File(exe).parent.path;
   try {
     final child = runtime == _Runtime.native
-        ? await GameMode.start(exe, [], workingDirectory: dir)
-        : await GameMode.start('wine', [exe], workingDirectory: dir);
+        ? await GameMode.start(exe, [],
+            workingDirectory: dir, environment: environment)
+        : await GameMode.start('wine', [exe],
+            workingDirectory: dir, environment: environment);
     return GameProcess.child(child);
   } on ProcessException catch (e) {
     if (runtime == _Runtime.wine && e.errorCode == 2) {

@@ -37,6 +37,9 @@ String? _resizeEpic(String? url, int width) {
   return uri.replace(queryParameters: query).toString();
 }
 
+/// An Epic image scaled to [width], or null when [value] is not an https URL.
+String? epicArt(dynamic value, int width) => _resizeEpic(_image(value), width);
+
 Future<({int code, String out, String err})> _runLegendary(
   List<String> args, {
   Duration timeout = const Duration(minutes: 2),

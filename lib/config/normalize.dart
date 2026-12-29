@@ -80,6 +80,9 @@ Config normalizeConfig(dynamic raw) {
     version: 1,
     firstSetupCompleted: _bool(root['firstSetupCompleted'], false),
     stores: stores,
+    storeCountry: RegExp(r'^[A-Z]{2}$').hasMatch('${accounts['country']}')
+        ? accounts['country'] as String
+        : d.storeCountry,
     library: LibraryConfig(
       hideUninstalled:
           _bool(library['hideUninstalled'], d.library.hideUninstalled),
@@ -87,6 +90,10 @@ Config normalizeConfig(dynamic raw) {
       steamArtForEpic:
           _bool(library['steamArtForEpic'], d.library.steamArtForEpic),
       protonDb: _bool(library['protonDb'], d.library.protonDb),
+      allSteamAccounts: _bool(
+        library['allSteamAccounts'],
+        d.library.allSteamAccounts,
+      ),
       ignoreTintcadeSystem: _bool(
         library['ignoreTintcadeSystem'],
         d.library.ignoreTintcadeSystem,
@@ -144,6 +151,10 @@ Config normalizeConfig(dynamic raw) {
       steamWebHelperOff: _bool(
         startup['steamWebHelperOff'],
         d.startup.steamWebHelperOff,
+      ),
+      steamAutoStart: _bool(
+        startup['steamAutoStart'],
+        d.startup.steamAutoStart,
       ),
       openAtLogin: _bool(startup['openAtLogin'], d.startup.openAtLogin),
       minimizeToTray: _bool(startup['minimizeToTray'], d.startup.minimizeToTray),
