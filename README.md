@@ -163,6 +163,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [x] Steam friends list
 - [x] Steam chats
 - [x] Steam friend requests and game invites
+- [ ] Steam accept/send game invites
 - [ ] Epic friends list
 - [ ] Epic chats
 - [ ] Tintcade account
