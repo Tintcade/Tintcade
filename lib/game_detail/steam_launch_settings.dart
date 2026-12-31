@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../notifications.dart';
 import '../platform.dart' show errorText;
 import '../steam.dart';
@@ -138,7 +139,7 @@ class _SteamLaunchSettingsState extends State<SteamLaunchSettings> {
     if (_loading) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-        child: Text(
+        child: CssText(
           'Loading Steam settings…',
           style: gs(14, color: C.onSurfaceVariant),
         ),
@@ -174,13 +175,14 @@ class _SteamLaunchSettingsState extends State<SteamLaunchSettings> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
+              CssText(
                 'Launch options',
                 style: gs(16, weight: 500, lineHeight: 22 / 16),
               ),
               const SizedBox(height: 2),
-              Text(
-                'Steam launch options for this game. Use %command% to wrap the game command.',
+              CssText(
+                'Steam launch options for this game. Use %command% to wrap the game '
+                'command. If Steam is open, it restarts when you save.',
                 style: gs(14, lineHeight: 20 / 14, color: C.onSurfaceVariant),
               ),
               const SizedBox(height: 10),
@@ -204,12 +206,12 @@ class _SteamLaunchSettingsState extends State<SteamLaunchSettings> {
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(S.s),
                           borderSide:
-                              const BorderSide(color: C.outline, width: 1),
+                              BorderSide(color: C.outline, width: 1),
                         ),
                         focusedBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(S.s),
                           borderSide:
-                              const BorderSide(color: C.primary, width: 2),
+                              BorderSide(color: C.primary, width: 2),
                         ),
                       ),
                       onChanged: (_) => setState(() {}),

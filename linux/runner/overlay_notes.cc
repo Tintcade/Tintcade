@@ -45,7 +45,7 @@ NoteEditor::NoteEditor(double scale, int picture_width,
       view_(gtk_text_view_new()),
       buffer_(gtk_text_view_get_buffer(GTK_TEXT_VIEW(view_))) {
   add_class(title_, "note-title");
-  gtk_entry_set_placeholder_text(GTK_ENTRY(title_), "Untitled note");
+  set_placeholder(title_, "Untitled note");
   gtk_entry_set_width_chars(GTK_ENTRY(title_), 1);
   gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(view_), GTK_WRAP_WORD_CHAR);
   gtk_text_view_set_pixels_below_lines(GTK_TEXT_VIEW(view_),
@@ -185,9 +185,17 @@ void NoteEditor::insert_line(GtkTextIter* at, const std::string& line) {
     } else if (line.compare(i, 4, "![](") == 0 &&
                line.find(')', i) != std::string::npos) {
       flush();
-      const size_t end = line.rfind(')');
-      // A picture that was deleted stays in the note as text.
-      if (!picture_at(at, line.substr(i + 4, end - i - 4))) {
+      // The name of the file, or the text after it, can have one of these too.
+      size_t end = line.find(')', i);
+      bool shown = false;
+      while (!shown && end != std::string::npos) {
+        const std::string path = line.substr(i + 4, end - i - 4);
+        shown = g_file_test(path.c_str(), G_FILE_TEST_IS_REGULAR) && picture_at(at, path);
+        if (!shown) end = line.find(')', end + 1);
+      }
+      if (!shown) {
+        // A picture that was deleted stays in the note as text.
+        end = line.find(')', i);
         run = line.substr(i, end - i + 1);
       }
       i = end + 1;

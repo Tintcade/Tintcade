@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../tokens.dart';
 
 class PressState {
@@ -24,7 +25,7 @@ class Pressable extends StatefulWidget {
     this.cursor,
     this.focusOutlineWidth = 3,
     this.focusOutlineOffset = 2,
-    this.focusRadius = S.full,
+    this._focusRadius,
     this.focusInside = false,
     this.semanticLabel,
     this.semanticButton = true,
@@ -41,7 +42,8 @@ class Pressable extends StatefulWidget {
   final MouseCursor? cursor;
   final double focusOutlineWidth;
   final double focusOutlineOffset;
-  final double focusRadius;
+  final double? _focusRadius;
+  double get focusRadius => _focusRadius ?? S.full;
   final bool focusInside;
   final String? semanticLabel;
   final bool semanticButton;
@@ -75,6 +77,18 @@ class _PressableState extends State<Pressable> {
       ),
     );
 
+    if (css.active) {
+      child = CssPress(
+        states: {
+          if (_hovered && enabled) 'hover',
+          if (_pressed && enabled) 'active',
+          if (_focused && focusEnabled) 'focus',
+          if (!enabled) 'disabled',
+        },
+        child: child,
+      );
+    }
+
     if (_focused && focusEnabled) {
       child = CustomPaint(
         foregroundPainter: FocusRingPainter(
@@ -87,10 +101,10 @@ class _PressableState extends State<Pressable> {
       );
     }
 
-    if (widget.semanticLabel != null) {
+    if (widget.semanticLabel case final label?) {
       child = Semantics(
         button: widget.semanticButton,
-        label: widget.semanticLabel,
+        label: tr(label),
         child: child,
       );
     }

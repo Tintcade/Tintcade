@@ -3,6 +3,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../logo.dart';
 import '../tokens.dart';
 import 'brand.dart';
@@ -191,7 +192,7 @@ class _BrandIntroState extends State<BrandIntro> with TickerProviderStateMixin {
                                 height: size,
                                 child: Padding(
                                   padding: EdgeInsets.only(left: P),
-                                  child: Text(
+                                  child: CssText(
                                     'Tintcade',
                                     maxLines: 1,
                                     softWrap: false,

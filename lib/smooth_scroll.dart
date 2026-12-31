@@ -2,7 +2,11 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:material_ui/material_ui.dart';
 
 class SmoothScrollController extends ScrollController {
-  SmoothScrollController({super.keepScrollOffset, super.debugLabel});
+  SmoothScrollController({
+    super.initialScrollOffset,
+    super.keepScrollOffset,
+    super.debugLabel,
+  });
 
   @override
   ScrollPosition createScrollPosition(

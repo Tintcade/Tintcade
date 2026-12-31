@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../art_cache.dart';
 import '../tokens.dart';
 import '../widgets.dart';
@@ -10,19 +11,21 @@ class ProfileAvatar extends StatelessWidget {
     required this.url,
     required this.size,
     required this.iconSize,
-    this.background = C.primaryContainer,
-    this.foreground = C.onPrimaryContainer,
+    this.background,
+    this.foreground,
   });
 
   final String url;
   final double size;
   final double iconSize;
-  final Color background;
-  final Color foreground;
+  final Color? background;
+  final Color? foreground;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final background = this.background ?? C.primaryContainer;
+    final foreground = this.foreground ?? C.onPrimaryContainer;
+    return CssBox('avatar',
       width: size,
       height: size,
       clipBehavior: Clip.antiAlias,
@@ -33,10 +36,8 @@ class ProfileAvatar extends StatelessWidget {
           Center(
             child: SymbolIcon('person', size: iconSize, color: foreground),
           ),
-          if (url.isNotEmpty)
-            ClipOval(
-              child: ArtImage(url: url, fit: BoxFit.cover),
-            ),
+          // The box around it decides on the shape.
+          if (url.isNotEmpty) ArtImage(url: url, fit: BoxFit.cover),
         ],
       ),
     );
@@ -57,7 +58,7 @@ class ProfileIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
+    return CssTip(
       message: label,
       excludeFromSemantics: true,
       child: Pressable(
@@ -70,7 +71,7 @@ class ProfileIconButton extends StatelessWidget {
               : state.hovered
                   ? fade(C.onSurface, 0.08)
                   : Colors.transparent;
-          return AnimatedContainer(
+          return CssBox('icon-button',
             duration: const Duration(milliseconds: 160),
             curve: M.emphasized,
             width: 40,
@@ -125,7 +126,7 @@ class _StatCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return CssBox('stat-card',
       height: 68,
       alignment: Alignment.center,
       padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -136,7 +137,7 @@ class _StatCard extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
+          CssText(
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -147,7 +148,7 @@ class _StatCard extends StatelessWidget {
                 color: C.primary),
           ),
           const SizedBox(height: 2),
-          Text(
+          CssText(
             label,
             maxLines: 1,
             style: gs(12, lineHeight: 16 / 12, color: C.onSurfaceVariant),
@@ -167,7 +168,7 @@ class ProfileSectionLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(left: 4, bottom: 8),
-      child: Text(
+      child: CssText(
         label,
         style: gs(13, weight: 500, lineHeight: 18 / 13, color: C.onSurfaceVariant),
       ),
@@ -199,7 +200,7 @@ class ProfileAccountRow extends StatelessWidget {
       onTap: onTap,
       focusRadius: S.l,
       semanticLabel: '$label, $name',
-      builder: (context, state) => Container(
+      builder: (context, state) => CssBox('account',
         height: 58,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         decoration: BoxDecoration(
@@ -213,7 +214,7 @@ class ProfileAccountRow extends StatelessWidget {
             if (store case final store?)
               StoreIcon(store, size: 24)
             else
-              const SymbolIcon(
+              SymbolIcon(
                 'account_balance_wallet',
                 size: 24,
                 color: C.onSurfaceVariant,
@@ -225,13 +226,13 @@ class ProfileAccountRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
+                  CssText(
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: gs(15, lineHeight: 20 / 15, color: C.onSurface),
                   ),
-                  Text(
+                  CssText.raw(
                     name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -242,7 +243,7 @@ class ProfileAccountRow extends StatelessWidget {
               ),
             ),
             if (connected)
-              const Padding(
+              Padding(
                 padding: EdgeInsets.only(left: 10),
                 child: SymbolIcon('check_circle', size: 20, color: C.online),
               ),
@@ -293,7 +294,8 @@ class ProfileFriendRow extends StatelessWidget {
           null => null,
         },
         borderRadius: BorderRadius.circular(S.m),
-        child: Container(
+        child: CssBox('friend',
+          checked: selected,
           height: 48,
           decoration: BoxDecoration(
             color: selected ? fade(C.primary, 0.16) : null,
@@ -316,13 +318,13 @@ class ProfileFriendRow extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      CssText.raw(
                         name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: gs(14, lineHeight: 18 / 14, color: C.onSurface),
                       ),
-                      Text(
+                      CssText(
                         status,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -337,12 +339,12 @@ class ProfileFriendRow extends StatelessWidget {
                 ),
                 if (unread)
                   Semantics(
-                    label: 'New messages',
-                    child: Container(
+                    label: tr('New messages'),
+                    child: CssBox('unread',
                       width: 10,
                       height: 10,
                       margin: const EdgeInsets.symmetric(horizontal: 8),
-                      decoration: const BoxDecoration(
+                      decoration: BoxDecoration(
                         color: C.tertiary,
                         shape: BoxShape.circle,
                       ),
@@ -402,7 +404,7 @@ class ProfileActionRow extends StatelessWidget {
                 : state.hovered
                     ? fade(C.onSurface, 0.08)
                     : Colors.transparent;
-        return AnimatedContainer(
+        return CssBox('action',
           duration: const Duration(milliseconds: 160),
           curve: M.emphasized,
           height: 40,
@@ -420,7 +422,7 @@ class ProfileActionRow extends StatelessWidget {
               ),
               const SizedBox(width: 16),
               Expanded(
-                child: Text(
+                child: CssText(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

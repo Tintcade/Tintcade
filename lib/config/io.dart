@@ -28,10 +28,7 @@ Future<Config> loadConfig() async {
 Future<Config> saveConfig(Config config) async {
   final normalized = normalizeConfig(config.toJson());
   final path = configFile();
-  await path.parent.create(recursive: true);
   final json = const JsonEncoder.withIndent('  ').convert(normalized.toJson());
-  final temp = File(path.path.replaceFirst(RegExp(r'\.json$'), '.json.tmp'));
-  await temp.writeAsString('$json\n');
-  await temp.rename(path.path);
+  await inTurn(path.path, () => replaceFile(path, '$json\n'));
   return normalized;
 }

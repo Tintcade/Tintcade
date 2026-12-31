@@ -1,7 +1,7 @@
 part of '../game_library.dart';
 
 Future<LibraryLoad> loadGames({
-  List<EpicEntry> epic = const [],
+  FutureOr<List<EpicEntry>> epic = const [],
   bool useSteamArtForEpic = true,
   bool ignoreTintcadeSystem = false,
   bool ownedSteamGames = true,
@@ -20,22 +20,26 @@ Future<LibraryLoad> loadGames({
   } catch (e) {
     steamError = errorText(e);
   }
-  final steam = _steamLibrary(
+  final steam = steamLibrary(
     owned,
     installed,
     await localSteamPlayed(),
     activeId: (await steamAccount())?.id,
     others: ownedSteamGames ? await otherSteamLibraries() : const [],
+    family: ownedSteamGames ? await steamFamilyGamesCached() : const [],
   );
   return LibraryLoad(
-    games: _combine(base, steam, epic, useSteamArtForEpic),
+    games: await notePlaytimes(
+      _combine(base, steam, await epic, useSteamArtForEpic),
+      account: (await steamAccount())?.id,
+    ),
     steamError: steamError,
     steamCount: steam.length,
   );
 }
 
 Future<LibraryLoad?> refreshSteamGames({
-  List<EpicEntry> epic = const [],
+  FutureOr<List<EpicEntry>> epic = const [],
   bool useSteamArtForEpic = true,
   bool ignoreTintcadeSystem = false,
   bool ownedSteamGames = true,
@@ -45,18 +49,21 @@ Future<LibraryLoad?> refreshSteamGames({
     ignoreTintcadeSystem: ignoreTintcadeSystem,
     steam: ownedSteamGames,
   );
-  final installed = _installedMap(await installedSteamGames(
-    refresh: ignoreTintcadeSystem,
-  ));
-  final steam = _steamLibrary(
+  final installed = _installedMap(await installedSteamGames(refresh: true));
+  final steam = steamLibrary(
     await steamGames(),
     installed,
     await localSteamPlayed(),
     activeId: (await steamAccount())?.id,
     others: await otherSteamLibraries(fresh: true),
+    family: await steamFamilyGames(),
   );
   return LibraryLoad(
-    games: _combine(base, steam, epic, useSteamArtForEpic),
+    games: await notePlaytimes(
+      _combine(base, steam, await epic, useSteamArtForEpic),
+      account: (await steamAccount())?.id,
+      complete: true,
+    ),
     steamError: '',
     steamCount: steam.length,
   );

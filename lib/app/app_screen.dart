@@ -1,21 +1,40 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, AppExitType;
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyDownEvent, KeyEvent, LogicalKeyboardKey,
+        ServicesBinding;
 import 'package:material_ui/material_ui.dart';
 
+import '../playtime/log.dart' show playtimeStore;
+import '../playtime/tracker.dart' show withPlaytimes;
+import '../plugins/games.dart' show pluginGamesChanged;
+import '../plugins/plugins.dart' show plugins;
+import '../updates/updates.dart' show appUpdates;
+import '../app_history.dart';
+import '../css.dart';
 import '../art_cache.dart';
+import '../autostart.dart';
+import '../background.dart';
+import '../big_picture/pad.dart' show setFullscreen;
+import '../big_picture/scale.dart' show bigPicture;
 import '../config.dart';
 import '../epic.dart';
 import '../game_library.dart';
 import '../game_mode.dart';
 import '../notifications.dart';
 import '../pages.dart';
-import '../platform.dart' show errorText, trimMemory;
+import '../pages/reader.dart';
+import '../play_request.dart';
+import '../platform.dart'
+    show errorText, listenToWindow, setTray, trimMemory;
 import '../setup.dart';
+import '../speed_limit.dart';
 import '../steam.dart';
+import '../theme/access.dart';
 import '../tokens.dart';
 import 'brand.dart';
 import 'brand_intro.dart';
@@ -25,6 +44,24 @@ import 'mark_view.dart';
 import 'shell.dart';
 import 'sound_button.dart';
 import 'welcome_intro.dart';
+
+/// What is shown: a page, a game's own page, or a page over them.
+class _Where {
+  const _Where(this.page, [this.detail, this.inside]);
+  final String page;
+  final _Detail? detail;
+  final InsideEntry? inside;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _Where &&
+      other.page == page &&
+      other.detail == detail &&
+      other.inside == inside;
+
+  @override
+  int get hashCode => Object.hash(page, detail, inside);
+}
 
 class _Detail {
   const _Detail({required this.id, required this.origin, required this.trigger});
@@ -45,6 +82,7 @@ class _AppScreenState extends State<AppScreen> {
   String _page = 'Home';
   String? _previousPage;
   _Detail? _detail;
+  InsideEntry? _inside;
   Config? _config;
   List<Game> _games = [];
   bool _gamesLoaded = false;
@@ -71,8 +109,12 @@ class _AppScreenState extends State<AppScreen> {
   late final AppLifecycleListener _lifecycle;
   Timer? _steamWatch;
   DateTime? _requestsAt;
+  late final VoidCallback _stopPlaying;
   Timer? _idleTimer;
   Timer? _trimTimer;
+
+  /// Whether only the tray icon is left of the window.
+  Timer? _quitTimer;
   String? _steamStamp;
   bool _steamPromptOpen = false;
   bool _profileOpen = false;
@@ -82,6 +124,7 @@ class _AppScreenState extends State<AppScreen> {
   @override
   void initState() {
     super.initState();
+    insidePages.host = _openInside;
     _lifecycle = AppLifecycleListener(
       onHide: _releaseMemory,
       // Another window, mostly the game, is in use.
@@ -89,8 +132,13 @@ class _AppScreenState extends State<AppScreen> {
         _idleTimer?.cancel();
         _idleTimer = Timer(const Duration(seconds: 10), _releaseMemory);
       },
-      onResume: () => _idleTimer?.cancel(),
+      onResume: () {
+        _idleTimer?.cancel();
+        // The style sheet may just have been changed in an editor.
+        unawaited(css.load());
+      },
       onExitRequested: () async {
+        plugins.stop();
         await Future.wait([
           _saving,
           steamClient.configure(enabled: false, source: steamSourceIntegrated),
@@ -100,7 +148,81 @@ class _AppScreenState extends State<AppScreen> {
     );
     steamClient.addListener(_checkSteamClient);
     _pinProgress();
+    listenToWindow(
+      onClosed: _onWindowClosed,
+      onShown: _onWindowShown,
+      onQuit: _quit,
+    );
+    backgroundWork.addListener(_quitWhenIdle);
+    pluginGamesChanged.addListener(_reloadLibrary);
+    playtimeStore.addListener(_showPlaytimes);
+    otherSound.addListener(_syncMusic);
+    windowClosed.value = false;
+    bigPicture.value = false;
+    HardwareKeyboard.instance.addHandler(_onKey);
+    _stopPlaying = servePlayRequests(
+      context: () => mounted && _phase == Phase.complete ? context : null,
+      games: () => _gamesLoaded ? _games : null,
+    );
     _loadConfig();
+  }
+
+  bool _onKey(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.f11 ||
+        _phase != Phase.complete) {
+      return false;
+    }
+    _setBigPicture(!bigPicture.value);
+    return true;
+  }
+
+  void _setBigPicture(bool on) {
+    if (on == bigPicture.value) return;
+    setState(() {
+      bigPicture.value = on;
+      _previousPage = null;
+      _profileOpen = false;
+    });
+    unawaited(setFullscreen(on));
+    // Everything that was shown until now is gone.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _releaseMemory());
+  }
+
+  Future<void> _setAutostart(bool on) async {
+    try {
+      await setAutostart(on);
+    } catch (error) {
+      notifications.notify(
+        title: 'Start with computer',
+        body: errorText(error),
+        icon: 'error',
+      );
+    }
+  }
+
+  void _onWindowClosed() {
+    windowClosed.value = true;
+    unawaited(_syncMusic());
+    _quitWhenIdle();
+  }
+
+  void _onWindowShown() {
+    windowClosed.value = false;
+    _quitTimer?.cancel();
+    unawaited(_syncMusic());
+  }
+
+  /// Without a window Tintcade only stays for a game or a download. The tray
+  /// icon starts it again.
+  void _quitWhenIdle() {
+    _quitTimer?.cancel();
+    if (!windowClosed.value || backgroundWork.busy) return;
+    _quitTimer = Timer(const Duration(seconds: 2), _quit);
+  }
+
+  Future<void> _quit() async {
+    await ServicesBinding.instance.exitApplication(AppExitType.cancelable);
   }
 
   void _releaseMemory() {
@@ -155,14 +277,21 @@ class _AppScreenState extends State<AppScreen> {
     final config = _config;
     if (config == null || _musicSyncing) return;
     _musicSyncing = true;
+    final other = otherSound.busy;
     try {
       try {
         await _player?.setVolume(_volume);
       } catch (_) {
         _audioOk = false;
       }
-      if (!config.home.backgroundMusic) {
-        _userPaused = false;
+      if (windowClosed.value || !config.home.backgroundMusic) {
+        if (!windowClosed.value) _userPaused = false;
+        try {
+          await _player?.pause();
+        } catch (_) {}
+        return;
+      }
+      if (otherSound.busy) {
         try {
           await _player?.pause();
         } catch (_) {}
@@ -174,6 +303,8 @@ class _AppScreenState extends State<AppScreen> {
       }
     } finally {
       _musicSyncing = false;
+      // It may have begun or ended meanwhile.
+      if (other != otherSound.busy) unawaited(_syncMusic());
     }
   }
 
@@ -195,8 +326,17 @@ class _AppScreenState extends State<AppScreen> {
       loaded = Config.defaultConfig;
     }
     notifications.enabled = loaded.soundNotifications;
+    epicSpeedLimit = loaded.epicLimit;
     if (!mounted) return;
     setState(() => _config = loaded);
+    appUpdates.begin(enabled: loaded.checkUpdates);
+    if (loaded.firstSetupCompleted) {
+      if (loaded.startInBigPicture) _setBigPicture(true);
+      // Tintcade may have moved since.
+      if (loaded.startup.openAtLogin) unawaited(_setAutostart(true));
+    }
+    unawaited(_loadLibrary());
+    _checkLoadingDone();
     final ready = await GameMode.setup(() {
       _installingGameMode = true;
       _pinProgress();
@@ -211,8 +351,6 @@ class _AppScreenState extends State<AppScreen> {
         icon: 'error',
       );
     }
-    _loadLibrary();
-    _checkLoadingDone();
   }
 
   void _pinProgress() {
@@ -332,18 +470,18 @@ class _AppScreenState extends State<AppScreen> {
         shadowColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         backgroundColor: C.surfaceContainerHigh,
-        title: const Text('Use your installed Steam?'),
-        content: Text(
+        title: const CssText('Use your installed Steam?'),
+        content: CssText(
           'Tintcade found Steam at $root. Use your Steam instead of downloading Tintcade Steam into Apps?',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Download Tintcade Steam'),
+            child: const CssText('Download Tintcade Steam'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Use installed Steam'),
+            child: const CssText('Use installed Steam'),
           ),
         ],
       ),
@@ -360,20 +498,20 @@ class _AppScreenState extends State<AppScreen> {
         shadowColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         backgroundColor: C.surfaceContainerHigh,
-        title: const Text('Log in to Steam once'),
-        content: const Text(
+        title: const CssText('Log in to Steam once'),
+        content: const CssText(
           'Steam opens so you can log in there. Tintcade then reads your games '
           'from it and never asks for your password.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Later'),
+            child: const CssText('Later'),
           ),
           FilledButton(
             autofocus: true,
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Open Steam'),
+            child: const CssText('Open Steam'),
           ),
         ],
       ),
@@ -442,15 +580,14 @@ class _AppScreenState extends State<AppScreen> {
     if (mounted && before != null && before != stamp) _reloadLibrary();
   }
 
-  void _preloadArt(List<Game> games, int token) {
-    ArtCache.preloadAll(artUrls(games)).then((_) {
-      if (!mounted || token != _loadToken) return;
-      setState(() => _gamesLoaded = true);
-      _checkLoadingDone();
-    });
+  void _preloadArt(List<Game> games) {
+    // Nobody waits for them. They arrive during the intro.
+    unawaited(ArtCache.preloadAll(artUrls(games)));
+    setState(() => _gamesLoaded = true);
+    _checkLoadingDone();
   }
 
-  Future<void> _loadLibrary() async {
+  Future<void> _loadLibrary({bool again = false}) async {
     final token = ++_loadToken;
     if (mounted) {
       setState(() {
@@ -459,21 +596,26 @@ class _AppScreenState extends State<AppScreen> {
     }
     try {
       final config = _config;
-      final epic = config?.stores.contains('Epic') == true
-          ? await loadEpicLibrary() : <EpicEntry>[];
+      final epicSoon = config?.stores.contains('Epic') == true
+          ? loadEpicLibrary() : Future.value(<EpicEntry>[]);
+      // It is waited for below, unless something else fails first.
+      epicSoon.ignore();
       final steamArtForEpic = config?.library.steamArtForEpic ?? true;
       final ignoreTintcadeSystem =
           config?.library.ignoreTintcadeSystem ?? false;
       final ownedSteamGames = config?.stores.contains('Steam') ?? false;
       final result = await loadGames(
-        epic: epic,
+        epic: epicSoon,
         useSteamArtForEpic: steamArtForEpic,
         ignoreTintcadeSystem: ignoreTintcadeSystem,
         ownedSteamGames: ownedSteamGames,
       );
+      final epic = await epicSoon;
       if (!mounted || token != _loadToken) return;
       setState(() {
         _games = result.games;
+        // Only now, since this makes the pages ask for the details of these.
+        if (again) _libraryVersion += 1;
       });
       if (result.steamError.isNotEmpty) {
         notifications.notify(
@@ -482,10 +624,10 @@ class _AppScreenState extends State<AppScreen> {
           icon: 'error',
         );
       }
-      _preloadArt(result.games, token);
+      _preloadArt(result.games);
       unawaited(_resolveEpicSteamMatches(epic, token));
       refreshSteamGames(
-        epic: epic,
+        epic: epicSoon,
         useSteamArtForEpic: steamArtForEpic,
         ignoreTintcadeSystem: ignoreTintcadeSystem,
         ownedSteamGames: ownedSteamGames,
@@ -507,6 +649,7 @@ class _AppScreenState extends State<AppScreen> {
       if (!mounted || token != _loadToken) return;
       final message = errorText(error);
       setState(() {
+        if (again) _libraryVersion += 1;
         _loadError = message;
         _gamesLoaded = true;
       });
@@ -530,41 +673,63 @@ class _AppScreenState extends State<AppScreen> {
           entry,
     ];
     if (queue.isEmpty) return;
-    Future<void> worker() async {
-      while (true) {
-        if (!mounted || token != _loadToken || queue.isEmpty) return;
-        if (_config?.library.steamArtForEpic != true) return;
-        final entry = queue.removeAt(0);
-        final appid = await matchSteamStoreTitle(entry.title);
-        if (appid == null || !mounted || token != _loadToken) continue;
-        List<Game>? updated;
-        setState(() {
-          updated = [
-            for (final game in _games)
-              if (game.epic?.app == entry.app &&
-                  game.store == 'Epic' &&
-                  game.steamAppId == null)
-                game.copyWith(
+    final found = <String, int>{};
+    // Several at once, since each change draws the whole library again.
+    void apply() {
+      if (found.isEmpty || !mounted || token != _loadToken) return;
+      final ids = Map.of(found);
+      found.clear();
+      final changed = <Game>[];
+      setState(() {
+        _games = [
+          for (final game in _games)
+            if (ids[game.epic?.app] case final appid?
+                when game.store == 'Epic' && game.steamAppId == null)
+              () {
+                final next = game.copyWith(
                   steamAppId: appid,
                   art: steamStoreArt(
                     appid,
                     logo: game.epic?.logo,
                     icon: game.art.icon,
                   ),
-                )
-              else
-                game,
-          ];
-          _games = updated!;
-        });
-        ArtCache.preloadAll(artUrls([
-          for (final game in updated!)
-            if (game.epic?.app == entry.app) game,
-        ]));
+                );
+                changed.add(next);
+                return next;
+              }()
+            else
+              game,
+        ];
+      });
+      ArtCache.preloadAll(artUrls(changed));
+    }
+
+    Future<void> worker() async {
+      while (true) {
+        if (!mounted || token != _loadToken || queue.isEmpty) return;
+        if (_config?.library.steamArtForEpic != true) return;
+        final entry = queue.removeAt(0);
+        final appid = await matchSteamStoreTitle(entry.title);
+        if (appid == null) continue;
+        found[entry.app] = appid;
+        if (found.length >= 12) apply();
       }
     }
 
     await Future.wait([for (var i = 0; i < 4; i++) worker()]);
+    apply();
+  }
+
+  (List<Game>, List<Game>)? _ownGames;
+
+  /// The same list every time, as long as the games are the same.
+  List<Game> _shownGames() {
+    if (_config!.library.allSteamAccounts) return _games;
+    final last = _ownGames;
+    if (last != null && identical(last.$1, _games)) return last.$2;
+    final own = _games.where((game) => !game.elsewhere).toList();
+    _ownGames = (_games, own);
+    return own;
   }
 
   void _checkLoadingDone() {
@@ -577,7 +742,10 @@ class _AppScreenState extends State<AppScreen> {
     if (!mounted) return;
     setState(() => _phase = next);
     _pinProgress();
-    if (next == Phase.complete) unawaited(_prepareSteamClient());
+    if (next == Phase.complete) {
+      if (_config?.startup.minimizeToTray ?? false) unawaited(setTray(true));
+      unawaited(_prepareSteamClient());
+    }
     if (next == Phase.loadingFade) {
       _fadeTimer?.cancel();
       _fadeTimer = Timer(const Duration(milliseconds: 420), _afterLoadingFade);
@@ -652,17 +820,67 @@ class _AppScreenState extends State<AppScreen> {
   }
 
   void _openGame(int id, String trigger) {
-    setState(() {
-      _detail = _Detail(id: id, origin: _page, trigger: trigger);
-    });
-    _switchPage('Library');
+    _goTo(_Where(
+      'Library',
+      _Detail(id: id, origin: _page, trigger: trigger),
+    ));
   }
 
   void _back() {
     final detail = _detail;
     if (detail == null) return;
-    setState(() => _detail = null);
-    _switchPage(detail.origin);
+    final origin = _Where(detail.origin);
+    if (appHistory.last?.from == origin && !bigPicture.value) {
+      appHistory.back();
+    } else {
+      _goTo(origin);
+    }
+  }
+
+  _Where get _where => _Where(_page, _detail, _inside);
+
+  void _show(_Where where) {
+    if (!mounted) return;
+    setState(() {
+      _detail = where.detail;
+      _inside = where.inside;
+    });
+    _switchPage(where.page);
+  }
+
+  void _goTo(_Where next) {
+    final from = _where;
+    if (next == from) return;
+    if (!bigPicture.value) {
+      appHistory.add(HistoryStep(
+        owner: this,
+        from: from,
+        back: () => _show(from),
+        forward: () => _show(next),
+      ));
+    }
+    _show(next);
+  }
+
+  /// Another page, with the game that was open in the library left as it is.
+  void _navigate(String page) =>
+      _goTo(_Where(page, page == 'Library' ? null : _detail));
+
+  /// Big Picture has no place for pages of others.
+  bool _openInside(InsideEntry entry) {
+    if (!mounted || _phase != Phase.complete || bigPicture.value) return false;
+    _goTo(_Where(_page, _detail, entry));
+    return true;
+  }
+
+  Future<void> _setTray(bool on) async {
+    if (await setTray(on) || !on || !mounted) return;
+    notifications.notify(
+      title: 'No system tray',
+      body: 'Your desktop does not show tray icons, '
+          'so closing the window quits Tintcade.',
+      icon: 'error',
+    );
   }
 
   void _changeConfig(Config next) {
@@ -678,7 +896,14 @@ class _AppScreenState extends State<AppScreen> {
     final steamAutoStarted = _config?.startup.steamAutoStart == false &&
         next.startup.steamAutoStart;
     notifications.enabled = next.soundNotifications;
+    epicSpeedLimit = next.epicLimit;
     unawaited(_syncSteamClient(next));
+    if (_config?.startup.openAtLogin != next.startup.openAtLogin) {
+      unawaited(_setAutostart(next.startup.openAtLogin));
+    }
+    if (_config?.startup.minimizeToTray != next.startup.minimizeToTray) {
+      unawaited(_setTray(next.startup.minimizeToTray));
+    }
     setState(() => _config = next);
     if (epicChanged || steamChanged || steamArtChanged || ignoreTintcadeChanged) {
       _reloadLibrary();
@@ -722,13 +947,27 @@ class _AppScreenState extends State<AppScreen> {
     }
   }
 
+  /// A game that Tintcade counts was just closed.
+  Future<void> _showPlaytimes() async {
+    try {
+      final log = await playtimeStore.read();
+      if (mounted) {
+        setState(() => _games = withPlaytimes(_games, log, live: true));
+      }
+    } catch (_) {
+      // They are read again with the library.
+    }
+  }
+
   void _reloadLibrary() {
-    setState(() => _libraryVersion += 1);
-    _loadLibrary();
+    _loadLibrary(again: true);
   }
 
   @override
   void dispose() {
+    insidePages.host = null;
+    _stopPlaying();
+    appHistory.leave(this);
     steamClient.removeListener(_checkSteamClient);
     notifications.pinProgress(null);
     _lifecycle.dispose();
@@ -739,6 +978,12 @@ class _AppScreenState extends State<AppScreen> {
     _steamWatch?.cancel();
     _idleTimer?.cancel();
     _trimTimer?.cancel();
+    _quitTimer?.cancel();
+    backgroundWork.removeListener(_quitWhenIdle);
+    pluginGamesChanged.removeListener(_reloadLibrary);
+    playtimeStore.removeListener(_showPlaytimes);
+    otherSound.removeListener(_syncMusic);
+    HardwareKeyboard.instance.removeHandler(_onKey);
     _fadeTimer?.cancel();
     _pageTimer?.cancel();
     _playerSub?.cancel();
@@ -748,6 +993,7 @@ class _AppScreenState extends State<AppScreen> {
 
   @override
   Widget build(BuildContext context) {
+    followConfig(_config);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncMusic();
     });
@@ -808,6 +1054,10 @@ class _AppScreenState extends State<AppScreen> {
                           },
               onFinish: () {
                 _reloadLibrary();
+                if (_config!.startup.openAtLogin) {
+                  unawaited(_setAutostart(true));
+                }
+                if (_config!.startInBigPicture) _setBigPicture(true);
                 _setPhase(Phase.restoring);
               },
             ),
@@ -842,9 +1092,7 @@ class _AppScreenState extends State<AppScreen> {
             key: const ValueKey('shell'),
             child: Shell(
               config: _config!,
-              games: _config!.library.allSteamAccounts
-                  ? _games
-                  : _games.where((game) => !game.elsewhere).toList(),
+              games: _shownGames(),
               otherAccounts: _games.any((game) => game.elsewhere),
               activeIndex: activeIndex,
               previousPage: _previousPage,
@@ -854,11 +1102,9 @@ class _AppScreenState extends State<AppScreen> {
               onOpenGame: _openGame,
               onBack: _back,
               onChange: _changeConfig,
-              onNavigate: _switchPage,
-              onSelectDock: (label) {
-                setState(() => _detail = null);
-                _switchPage(label);
-              },
+              onNavigate: _navigate,
+              onSelectDock: (label) => _goTo(_Where(label)),
+              inside: _inside,
               updateGames: (update) {
                 setState(() => _games = update(_games));
               },
@@ -866,6 +1112,14 @@ class _AppScreenState extends State<AppScreen> {
               loadError: _loadError,
               libraryVersion: _libraryVersion,
               onReloadLibrary: _reloadLibrary,
+              onBigPicture: () => _setBigPicture(true),
+              bigPicture: bigPicture.value
+                  ? (
+                      onSelect: (page) => _goTo(_Where(page)),
+                      onExit: () => _setBigPicture(false),
+                      onQuit: () => unawaited(_quit()),
+                    )
+                  : null,
               onProfileOpenChanged: (open) {
                 if (!mounted || _profileOpen == open) return;
                 setState(() => _profileOpen = open);
@@ -874,6 +1128,7 @@ class _AppScreenState extends State<AppScreen> {
           ));
         }
 
+        final inShell = _phase == Phase.complete;
         final hideSound = _phase == Phase.loading ||
             _phase == Phase.loadingFade ||
             _phase == Phase.expanding ||
@@ -881,7 +1136,7 @@ class _AppScreenState extends State<AppScreen> {
             _phase == Phase.restoring ||
             _phase == Phase.shrinking ||
             _phase == Phase.branding;
-        if (!hideSound && !_profileOpen) {
+        if (!hideSound && !_profileOpen && !(inShell && bigPicture.value)) {
           children.add(Positioned(
             key: const ValueKey('sound'),
             right: 24,
@@ -890,7 +1145,6 @@ class _AppScreenState extends State<AppScreen> {
           ));
         }
 
-        final inShell = _phase == Phase.complete;
         children.add(Positioned(
           key: const ValueKey('notifications'),
           top: inShell ? 100 : 16,
@@ -905,7 +1159,8 @@ class _AppScreenState extends State<AppScreen> {
 
         return SizedBox.expand(
           child: ColoredBox(
-            color: C.surface,
+            // The user's styles may give the window behind it another look.
+            color: css.active ? Colors.transparent : C.surface,
             child: Stack(children: children),
           ),
         );

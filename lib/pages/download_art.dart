@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../art_cache.dart';
 import '../download_queue.dart';
 import '../tokens.dart';
@@ -35,7 +36,7 @@ class DownloadArt extends StatelessWidget {
         child: image,
       );
     }
-    return Container(
+    return CssBox('download-art',
       width: small ? 110 : 256,
       height: small ? 52 : 120,
       clipBehavior: Clip.antiAlias,
@@ -53,7 +54,7 @@ class DownloadArt extends StatelessWidget {
               right: 16,
               bottom: 10,
               child: ExcludeSemantics(
-                child: Text(
+                child: CssText(
                   item.title.toUpperCase(),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

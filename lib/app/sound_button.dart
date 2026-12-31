@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 
@@ -11,25 +12,29 @@ class SoundButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Pressable(
-      onTap: onTap,
-      semanticLabel: playing ? 'Pause music' : 'Play music',
-      builder: (context, state) {
-        return Container(
-          width: 48,
-          height: 48,
-          alignment: Alignment.center,
-          decoration: const BoxDecoration(
-            color: C.secondaryContainer,
-            shape: BoxShape.circle,
-          ),
-          child: SymbolIcon(
-            playing ? 'volume_up' : 'volume_off',
-            size: 22,
-            color: C.onSecondaryContainer,
-          ),
-        );
-      },
+    return CssTip(
+      message: playing ? 'Pause music' : 'Play music',
+      child: Pressable(
+        onTap: onTap,
+        semanticLabel: playing ? 'Pause music' : 'Play music',
+        builder: (context, state) {
+          return CssBox(
+            'sound-button',
+            width: 48,
+            height: 48,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: C.secondaryContainer,
+              shape: BoxShape.circle,
+            ),
+            child: SymbolIcon(
+              playing ? 'volume_up' : 'volume_off',
+              size: 22,
+              color: C.onSecondaryContainer,
+            ),
+          );
+        },
+      ),
     );
   }
 }

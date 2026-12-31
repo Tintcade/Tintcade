@@ -35,14 +35,15 @@ Future<String> _runAurelia(
   Duration timeout = const Duration(seconds: 90),
 }) async {
   final binary = await integratedSteam.ensureBinary();
-  final result = await Process.run(
+  final result = await runFor(
+    timeout,
     binary,
     [...args, '--json'],
     environment: {
       'AURELIA_CONFIG_DIR': configDir.path,
       'AURELIA_NO_DAEMON': '1',
     },
-  ).timeout(timeout);
+  );
   final stdoutText = result.stdout is String ? result.stdout as String : '';
   final stderrText = result.stderr is String ? result.stderr as String : '';
   if (result.exitCode != 0) {

@@ -1,10 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data' show BytesBuilder;
 
 import 'platform.dart' show PlatformExceptionText;
 import 'steam.dart' show steamTitleKey;
+import 'web.dart';
 
 const steamGridDbApi = 'https://www.steamgriddb.com/api/v2';
 
@@ -116,18 +115,14 @@ Future<String> _sgdbGet(
   String apiKey, {
   Duration timeout = const Duration(seconds: 12),
 }) async {
-  final client = HttpClient()..connectionTimeout = timeout;
   try {
-    final request = await client.getUrl(Uri.parse(url)).timeout(timeout);
-    request.headers.set('User-Agent', 'Tintcade/0.1');
-    request.headers.set('Authorization', 'Bearer $apiKey');
-    final response = await request.close().timeout(timeout);
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in response.timeout(timeout)) {
-      builder.add(chunk);
-    }
-    final body = utf8.decode(builder.takeBytes(), allowMalformed: true);
-    final status = response.statusCode;
+    final reply = await webGet(
+      Uri.parse(url),
+      timeout: timeout,
+      headers: {'Authorization': 'Bearer $apiKey'},
+    );
+    final body = reply.text;
+    final status = reply.status;
     if (status == 401 || status == 403) {
       throw PlatformExceptionText(
         'SteamGridDB API key is not valid. Check Settings > Library.',
@@ -155,8 +150,6 @@ Future<String> _sgdbGet(
     throw PlatformExceptionText(
       'Could not reach SteamGridDB. Check your internet connection.',
     );
-  } finally {
-    client.close(force: true);
   }
 }
 

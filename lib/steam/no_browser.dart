@@ -19,19 +19,37 @@ Future<bool> steamBrowserOff() async =>
 /// How many game starts are using the browser right now.
 int _browserUsers = 0;
 
+/// How often each running program was found to be something else. A new one can
+/// still turn into the browser, so once is not enough.
+var _otherPrograms = <String, int>{};
+
 bool _steamBrowserRunning() {
+  final others = <String, int>{};
+  var running = false;
   try {
-    return Directory('/proc').listSync().any((entry) {
-      try {
-        return File('${entry.path}/comm').readAsStringSync().trim() ==
-            'steamwebhelper';
-      } on FileSystemException {
-        return false;
+    for (final entry in Directory('/proc').listSync()) {
+      final path = entry.path;
+      final last = path.codeUnitAt(path.length - 1);
+      if (last < 0x30 || last > 0x39) continue;
+      final seen = _otherPrograms[path] ?? 0;
+      if (seen < 2) {
+        try {
+          if (File('$path/comm').readAsStringSync().trim() ==
+              'steamwebhelper') {
+            running = true;
+            continue;
+          }
+        } on FileSystemException {
+          continue;
+        }
       }
-    });
+      others[path] = seen + 1;
+    }
   } on FileSystemException {
     return false;
   }
+  _otherPrograms = others;
+  return running;
 }
 
 bool _keepingBrowserOff = false;
@@ -77,8 +95,11 @@ typedef AureliaCommand = ({
 /// without a sign-in of its own. Steam confirms the licence then.
 Future<bool> aureliaUsesSteamAccount(String binary) async {
   try {
-    final result = await Process.run(binary, ['accounts', '--help'])
-        .timeout(const Duration(seconds: 10));
+    final result = await runFor(
+      const Duration(seconds: 10),
+      binary,
+      ['accounts', '--help'],
+    );
     return result.exitCode == 0;
   } catch (_) {
     return false;

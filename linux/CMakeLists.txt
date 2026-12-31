@@ -142,4 +142,28 @@ install(PROGRAMS "${LEGENDARY_DIR}/legendary_linux_${LEGENDARY_ARCH}"
 install(FILES "${LEGENDARY_DIR}/LICENSE" "${LEGENDARY_DIR}/README.md"
   DESTINATION data/licenses/legendary COMPONENT Runtime)
 install(PROGRAMS "$<TARGET_FILE:tintcade-game-overlay>"
+  "$<TARGET_FILE:tintcade-tray>"
+  "$<TARGET_FILE:tintcade-servers>"
   DESTINATION libexec COMPONENT Runtime)
+# Only built where GStreamer is.
+if(TARGET tintcade-video)
+  install(PROGRAMS "$<TARGET_FILE:tintcade-video>"
+    DESTINATION libexec COMPONENT Runtime)
+endif()
+if(TARGET tintcade-recorder)
+  install(PROGRAMS "$<TARGET_FILE:tintcade-recorder>"
+    DESTINATION libexec COMPONENT Runtime)
+endif()
+if(TARGET tintcade-nest)
+  install(PROGRAMS "$<TARGET_FILE:tintcade-nest>"
+    DESTINATION libexec COMPONENT Runtime)
+  foreach(name xkbcommon xkbcommon-x11 xcb-xkb)
+    find_library(NEST_LIBRARY_${name} ${name})
+    get_filename_component(real "${NEST_LIBRARY_${name}}" REALPATH)
+    get_filename_component(file "${real}" NAME)
+    string(REGEX REPLACE "(\\.so\\.[0-9]+).*" "\\1" file "${file}")
+    install(FILES "${real}" DESTINATION lib RENAME "${file}" COMPONENT Runtime)
+  endforeach()
+  install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/keyboard/"
+    DESTINATION data/licenses/keyboard COMPONENT Runtime)
+endif()

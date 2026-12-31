@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/l10n.dart' show tr;
 import '../tokens.dart';
 
 class AchievementProgress extends StatelessWidget {
@@ -12,10 +13,10 @@ class AchievementProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final fraction = max <= 0 ? 0.0 : (value / max).clamp(0.0, 1.0);
     return Semantics(
-      label: 'Achievements unlocked',
-      value: '$value of $max',
+      label: tr('Achievements unlocked'),
+      value: tr('$value of $max'),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(S.xs),
         child: SizedBox(
           height: 8,
           child: Stack(
@@ -25,7 +26,7 @@ class AchievementProgress extends StatelessWidget {
               ),
               FractionallySizedBox(
                 widthFactor: fraction,
-                child: const ColoredBox(color: C.primary),
+                child: ColoredBox(color: C.primary),
               ),
             ],
           ),

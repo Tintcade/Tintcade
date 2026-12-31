@@ -156,7 +156,7 @@ void main() {
     final lobby = steamInvite(
       '[lobbyinvite  appid="480" lobbyid="109775241000000001"][/lobbyinvite]',
     );
-    expect(lobby, (appid: 480, lobby: '109775241000000001', connect: ''));
+    expect(lobby, (appid: 480, lobby: '109775241000000001', connect: '', remotePlay: ''));
     expect(
       steamInviteUrl(lobby!, friend),
       'steam://joinlobby/480/109775241000000001/$friend',
@@ -164,12 +164,22 @@ void main() {
     final game = steamInvite(
       r'[gameinvite  appid="480" connect="+connect \"a]b\" /../x"][/gameinvite]',
     );
-    expect(game, (appid: 480, lobby: '', connect: '+connect "a]b" /../x'));
+    expect(game, (appid: 480, lobby: '', connect: '+connect "a]b" /../x', remotePlay: ''));
     expect(
       steamInviteUrl(game!, friend),
       'steam://rungame/480/$friend/%2Bconnect%20%22a%5Db%22%20%2F..%2Fx',
     );
+    final remote = steamInvite(
+      '[gameinvite  appid="480" remoteplay="clientid=-12&auth=a0&transport='
+      'k_EStreamTransportSDR&relay=192.0.2.7:27015"][/gameinvite]',
+    );
+    expect(
+      steamInviteUrl(remote!, friend),
+      'steam://remoteplay/connect/$friend?appid=480&clientid=-12&auth=a0'
+      '&transport=k_EStreamTransportSDR&relay=192.0.2.7:27015',
+    );
     for (final other in [
+      '[gameinvite appid="480" remoteplay="x y"][/gameinvite]',
       'hi [lobbyinvite appid="480" lobbyid="1"]',
       '[gameinvite  appid="0" connect="+x"][/gameinvite]',
       '[lobbyinvite appid="480" lobbyid="1/../2"][/lobbyinvite]',
@@ -178,5 +188,13 @@ void main() {
     ]) {
       expect(steamInvite(other), isNull, reason: other);
     }
+  });
+
+  test('the status is the one of Steam, unless friends are left out', () {
+    const prefs = r'"FriendStoreLocalPrefs_12"  "{\"ePersonaState\":3,'
+        r'\"strNonFriendsAllowedToMsg\":\"\"}"';
+    expect(steamStateInConfig('$prefs\n"SignIntoFriends"  "1"', '12'), 3);
+    expect(steamStateInConfig('$prefs\n"SignIntoFriends"  "0"', '12'), 0);
+    expect(steamStateInConfig(prefs, '1'), 1);
   });
 }

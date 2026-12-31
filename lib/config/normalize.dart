@@ -32,6 +32,9 @@ String _text(dynamic value, String fallback, int maxLength) {
   return String.fromCharCodes(runes.take(maxLength));
 }
 
+int _percent(dynamic value, List<int> sizes) =>
+    sizes.contains(value) ? value as int : 100;
+
 int _number(dynamic value, int fallback) {
   double? n;
   if (value is num) {
@@ -55,6 +58,8 @@ Config normalizeConfig(dynamic raw) {
   final sound = _record(root['sound']);
   final bigPicture = _record(root['bigPicture']);
   final startup = _record(root['startup']);
+  final assistant = _record(root['assistant']);
+  final hours = _record(root['downloadHours']);
   const d = Config.defaultConfig;
 
   final stores = <String>[];
@@ -103,23 +108,67 @@ Config normalizeConfig(dynamic raw) {
         d.library.steamGridDbKey,
         128,
       ),
+      news: _bool(library['news'], d.library.news),
+      filter: _text(library['filter'], d.library.filter, 200),
+      sort: _text(library['sort'], d.library.sort, 40),
+      covers: _oneOf(library['covers'], tileSizes, d.library.covers),
+      opened: [
+        if (library['opened'] case final List<dynamic> opened)
+          for (final filter in opened.take(100))
+            if (filter is String) filter,
+      ],
+      closed: [
+        if (library['closed'] case final List<dynamic> closed)
+          for (final section in closed.take(20))
+            if (section is String) section,
+      ],
+      narrow: _bool(library['narrow'], d.library.narrow),
     ),
+    downloadHours: DownloadHours(
+      on: _bool(hours['on'], d.downloadHours.on),
+      from: _number(hours['from'], d.downloadHours.from).clamp(0, 23),
+      to: _number(hours['to'], d.downloadHours.to).clamp(0, 23),
+    ),
+    checkUpdates: _bool(root['checkUpdates'], d.checkUpdates),
+    language: _oneOf(root['language'], appLanguages.keys.toList(), 'System'),
+    mutedNotices: [
+      if (root['mutedNotices'] case final List<dynamic> muted)
+        for (final kind in noticeKinds.keys)
+          if (muted.contains(kind)) kind,
+    ],
+    epicLimit: switch (root['epicLimit']) {
+      final int limit when limit > 0 => limit.clamp(1000, 10000000),
+      _ => 0,
+    },
+    friendNotices: _bool(root['friendNotices'], d.friendNotices),
+    wishNotices: _bool(root['wishNotices'], d.wishNotices),
     appearance: AppearanceConfig(
       gameBackgroundMode: backgroundModeRaw == true
           ? 'Full window'
           : _oneOf(backgroundModeRaw, gameBackgroundModes, 'Card'),
       theme: _oneOf(appearance['theme'], themeOptions, 'System'),
-      accentSource: _oneOf(appearance['accentSource'], accentSources, 'Wallpaper'),
+      accentSource: _oneOf(
+        appearance['accentSource'],
+        accentSources,
+        accentTintcade,
+      ),
       customColor: _isHexColor(customColorRaw)
           ? customColorRaw
           : d.appearance.customColor,
       wallpaper: WallpaperConfig(
-        name: _text(wallpaper['name'], 'Sample wallpaper', 80),
+        name: _text(wallpaper['name'], desktopWallpaper, 80),
         color: _isHexColor(wallpaperColorRaw) || _isRgbColor(wallpaperColorRaw)
             ? wallpaperColorRaw
             : d.appearance.wallpaper.color,
       ),
       logoOnRight: _bool(appearance['logoOnRight'], d.appearance.logoOnRight),
+      scale: _percent(appearance['scale'], uiScales),
+      bigScale: _percent(appearance['bigScale'], uiScales),
+      textSize: _percent(appearance['textSize'], textSizes),
+      highContrast:
+          _bool(appearance['highContrast'], d.appearance.highContrast),
+      reduceMotion:
+          _bool(appearance['reduceMotion'], d.appearance.reduceMotion),
     ),
     home: HomeConfig(
       tileSize: _oneOf(home['tileSize'], tileSizes, 'Medium'),
@@ -127,6 +176,11 @@ Config normalizeConfig(dynamic raw) {
       favorites: _bool(home['favorites'], d.home.favorites),
       allGames: _bool(home['allGames'], d.home.allGames),
       backgroundMusic: _bool(home['backgroundMusic'], d.home.backgroundMusic),
+      hidden: [
+        if (home['hidden'] case final List<dynamic> hidden)
+          for (final name in hidden)
+            if (name is String && name.length < 40) name,
+      ],
     ),
     soundUiSounds: _bool(sound['uiSounds'], d.soundUiSounds),
     soundNotifications:
@@ -134,6 +188,15 @@ Config normalizeConfig(dynamic raw) {
     volume: _number(bigPicture['volume'], d.volume),
     startInBigPicture:
         _bool(bigPicture['startInBigPicture'], d.startInBigPicture),
+    bigArt: _bool(bigPicture['bigArt'], d.bigArt),
+    screensaver:
+        _number(bigPicture['screensaver'], d.screensaver).clamp(0, 120),
+    assistant: AssistantConfig(
+      service: _oneOf(assistant['service'], assistantServiceIds, 'off'),
+      address: _text(assistant['address'], '', 300),
+      model: _text(assistant['model'], '', 120),
+      key: _text(assistant['key'], '', 300),
+    ),
     startup: StartupConfig(
       integratedSteam: _bool(
         startup['integratedSteam'],

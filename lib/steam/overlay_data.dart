@@ -257,7 +257,8 @@ class OverlayStore {
     }
   }
 
-  Future<void> writeState(Map<String, dynamic> state) =>
+  /// False when it could not be saved.
+  Future<bool> writeState(Map<String, dynamic> state) =>
       _write(_settings, jsonEncode(state));
 
   /// Every note of a game, the one changed last first.
@@ -282,31 +283,36 @@ class OverlayStore {
   }
 
   /// Deletes the note when there is nothing left in it.
-  Future<void> writeNote(int appid, String text, {String id = ''}) {
+  /// False when it could not be saved.
+  Future<bool> writeNote(int appid, String text, {String id = ''}) {
     if (id.isNotEmpty && !RegExp(r'^\d+$').hasMatch(id)) return _pending;
     final file = _note(appid, id);
     if (text.isNotEmpty) return _write(file, text);
     return _pending = _pending.then((_) async {
       try {
         if (await file.exists()) await file.delete();
+        return true;
       } on Exception catch (error) {
         logOverlay('could not delete ${file.uri.pathSegments.last}: $error');
+        return false;
       }
     });
   }
 
-  Future<void> _pending = Future.value();
+  Future<bool> _pending = Future.value(true);
 
   /// Writes one after the other, so an older save cannot overtake a newer one.
-  Future<void> _write(File file, String text) {
+  Future<bool> _write(File file, String text) {
     return _pending = _pending.then((_) async {
       try {
         await file.parent.create(recursive: true);
         final temporary = File('${file.path}.tmp');
         await temporary.writeAsString(text, flush: true);
         await temporary.rename(file.path);
+        return true;
       } on Exception catch (error) {
         logOverlay('could not save ${file.uri.pathSegments.last}: $error');
+        return false;
       }
     });
   }

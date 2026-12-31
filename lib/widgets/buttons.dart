@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../tokens.dart';
 import 'icons.dart';
 import 'motion.dart';
@@ -24,8 +25,8 @@ class MDButton extends StatelessWidget {
     this.trailingSpace = 24,
     this.withLeadingIconLeadingSpace = 20,
     this.withTrailingIconTrailingSpace = 18,
-    this.borderRadius = S.full,
-  });
+    double? borderRadius,
+  }) : _radius = borderRadius;
 
   final String label;
   final MDButtonKind kind;
@@ -41,7 +42,8 @@ class MDButton extends StatelessWidget {
   final double trailingSpace;
   final double withLeadingIconLeadingSpace;
   final double withTrailingIconTrailingSpace;
-  final double borderRadius;
+  final double? _radius;
+  double get borderRadius => _radius ?? S.full;
 
   @override
   Widget build(BuildContext context) {
@@ -86,7 +88,7 @@ class MDButton extends StatelessWidget {
         fg = enabled ? C.primary : fade(C.onSurface, 0.38);
     }
 
-    final labelText = Text(
+    final labelText = CssText(
       label,
       style: gs(textSize, weight: textWeight, lineHeight: 20 / textSize),
     );
@@ -118,7 +120,10 @@ class MDButton extends StatelessWidget {
       builder: (context, state) {
         return Opacity(
           opacity: opacity,
-          child: Container(
+          child: CssBox(
+            'button',
+            classes: {kind.name},
+            disabled: !enabled,
             height: height,
             padding: EdgeInsets.only(
               left: isLeading ? withLeadingIconLeadingSpace : leadingSpace,
@@ -160,9 +165,9 @@ class CssButton extends StatelessWidget {
     this.textSize = 14,
     this.height = 40,
     this.horizontalPadding,
-    this.borderRadius = S.full,
+    double? borderRadius,
     this.focusable,
-  });
+  }) : _radius = borderRadius;
 
   final String label;
   final CssButtonKind kind;
@@ -173,7 +178,8 @@ class CssButton extends StatelessWidget {
   final double textSize;
   final double height;
   final double? horizontalPadding;
-  final double borderRadius;
+  final double? _radius;
+  double get borderRadius => _radius ?? S.full;
   final bool? focusable;
 
   @override
@@ -193,8 +199,10 @@ class CssButton extends StatelessWidget {
         Color? border;
         switch (kind) {
           case CssButtonKind.filled:
-            fg = C.onPrimary;
-            bg = state.pressed
+            fg = enabled ? C.onPrimary : C.onSurfaceVariant;
+            bg = !enabled
+                ? C.surfaceContainerHighest
+                : state.pressed
                 ? mix(C.onPrimary, 0.12, C.primary)
                 : state.hovered
                     ? mix(C.onPrimary, 0.08, C.primary)
@@ -232,7 +240,10 @@ class CssButton extends StatelessWidget {
           cursor: cursor,
           child: Springy(
             scale: state.pressed && enabled ? 0.95 : 1,
-            child: AnimatedContainer(
+            child: CssBox(
+              'button',
+              classes: {kind.name},
+              disabled: !enabled,
               duration: const Duration(milliseconds: 160),
               curve: M.emphasized,
               constraints: BoxConstraints(minHeight: height),
@@ -253,7 +264,7 @@ class CssButton extends StatelessWidget {
                         padding: const EdgeInsets.only(right: 8),
                         child: SymbolIcon(icon!, size: iconSize),
                       ),
-                    Text(
+                    CssText(
                       label,
                       style: gs(textSize,
                           weight: 600, lineHeight: 20 / textSize),
@@ -308,7 +319,10 @@ class ChipButton extends StatelessWidget {
                   : Colors.transparent;
           border = C.outlineVariant;
         }
-        return AnimatedContainer(
+        return CssBox(
+          'chip',
+          checked: selected,
+          disabled: !enabled,
           duration: const Duration(milliseconds: 160),
           curve: M.emphasized,
           constraints: const BoxConstraints(minHeight: 36),
@@ -322,7 +336,7 @@ class ChipButton extends StatelessWidget {
             widthFactor: 1,
             child: TweenColor(
               color: fg,
-              child: Text(label, style: gs(14, weight: 500)),
+              child: CssText(label, style: gs(14, weight: 500)),
             ),
           ),
         );
@@ -341,7 +355,7 @@ class DownloadButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
+    return CssTip(
       message: label,
       excludeFromSemantics: true,
       child: Pressable(
@@ -349,7 +363,9 @@ class DownloadButton extends StatelessWidget {
         focusRadius: L.dockItemRadius,
         enabled: onTap != null,
         onTap: onTap,
-        builder: (context, state) => Container(
+        builder: (context, state) => CssBox(
+          'download-button',
+          disabled: onTap == null,
           width: 44,
           height: 44,
           alignment: Alignment.center,

@@ -399,6 +399,11 @@ class SteamGameLaunchSettings {
 File? findSteamLocalConfig(String root) {
   final userdata = Directory('$root/userdata');
   if (!userdata.existsSync()) return null;
+  final mine = steamLocalUserConfig(root);
+  if (mine != null) {
+    final file = File('${mine.path}/localconfig.vdf');
+    if (file.existsSync()) return file;
+  }
   File? best;
   DateTime? bestTime;
   List<FileSystemEntity> entries;
@@ -613,11 +618,23 @@ Future<void> saveSteamGameLaunchSettings(
   bool checkRunning = true,
 }) async {
   final base = root ?? await selectedSteamRoot();
-  if (checkRunning && _steamProcessRunning()) {
+  Future<void> save() => _saveLaunchSettings(base, appid, proton, launchOptions);
+  if (!checkRunning || !_steamProcessRunning()) return save();
+  if (_steamGameProcessRunning()) {
     throw PlatformExceptionText(
-      'Close Steam first to change Proton or launch options.',
+      'Close the game that is running first. Steam has to start again for this.',
     );
   }
+  // It would write its own version over ours when it closes.
+  await _withSteamClosed(base, save);
+}
+
+Future<void> _saveLaunchSettings(
+  String base,
+  int appid,
+  String? proton,
+  String launchOptions,
+) async {
   final options = launchOptions.trim();
   final local = findSteamLocalConfig(base);
   if (local == null) {

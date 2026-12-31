@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../tokens.dart';
 import 'switch.dart';
 
@@ -52,20 +53,30 @@ class _SettingRowState extends State<SettingRow> {
         onTapUp: clickable ? (_) => setState(() => _pressed = false) : null,
         onTapCancel: clickable ? () => setState(() => _pressed = false) : null,
         onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          curve: M.emphasized,
-          constraints: BoxConstraints(minHeight: widget.minHeight),
-          padding: widget.padding,
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(S.l),
+        child: _press(
+          CssBox(
+            'row',
+            duration: const Duration(milliseconds: 200),
+            curve: M.emphasized,
+            constraints: BoxConstraints(minHeight: widget.minHeight),
+            padding: widget.padding,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(S.l),
+            ),
+            child: widget.child,
           ),
-          child: widget.child,
         ),
       ),
     );
   }
+
+  Widget _press(Widget child) => css.active
+      ? CssPress(
+          states: {if (_hovered) 'hover', if (_pressed) 'active'},
+          child: child,
+        )
+      : child;
 }
 
 class ToggleRow extends StatelessWidget {
@@ -93,19 +104,21 @@ class ToggleRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
+              CssText(
                 title ?? label,
                 style: gs(16, weight: 500, lineHeight: 22 / 16),
               ),
-              const SizedBox(height: 2),
-              Text(
-                detail ?? '',
-                style: gs(14,
-                    lineHeight: 20 / 14, color: C.onSurfaceVariant),
-              ),
+              if (detail case final detail?) ...[
+                const SizedBox(height: 2),
+                CssText(
+                  detail,
+                  style: gs(14,
+                      lineHeight: 20 / 14, color: C.onSurfaceVariant),
+                ),
+              ],
             ],
           )
-        : Text(label, style: gs(16, lineHeight: 1.2));
+        : CssText(label, style: gs(16, lineHeight: 1.2));
 
     return SettingRow(
       onTap: () => onChanged(!checked),

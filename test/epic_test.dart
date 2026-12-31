@@ -46,10 +46,14 @@ void main() {
         ),
       );
       expect(find.byType(Cover), findsOneWidget);
-      final icons = tester.widgetList<StoreIcon>(find.byType(StoreIcon));
+      final badge = find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(StoreIcon),
+      );
+      final icons = tester.widgetList<StoreIcon>(badge);
       expect(icons.map((icon) => icon.store), ['Steam', 'Epic']);
       final cover = tester.getRect(find.byType(Cover));
-      final badges = tester.getRect(find.byType(StoreIcon).last);
+      final badges = tester.getRect(badge.last);
       expect(badges.right, closeTo(cover.right, 10));
       expect(badges.top, closeTo(cover.top, 10));
     }

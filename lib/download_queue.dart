@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:io' show Directory;
 
 import 'package:flutter/foundation.dart';
 
@@ -11,15 +11,31 @@ import 'store_install.dart';
 enum DownloadState { queued, starting, running, stopping, paused, error, done }
 
 class Download {
-  Download(this.game, this.store);
+  Download(this.game, this.store, [this.job = InstallJob.install]);
 
   Game game;
+  final InstallJob job;
   final String store;
   String get title => game.name;
   DownloadState state = DownloadState.queued;
   String? error;
   Directory? destination;
+
+  /// The last try, for cleaning up after it.
+  StoreInstall? _left;
   InstallProgress progress = InstallProgress();
+
+  /// MB each second, of the last minute and a half.
+  final speeds = <double>[];
+  final _clock = Stopwatch()..start();
+
+  void _sample() {
+    if (speeds.isNotEmpty && _clock.elapsedMilliseconds < 1000) return;
+    _clock.reset();
+    speeds.add(progress.speed);
+    if (speeds.length > 90) speeds.removeAt(0);
+  }
+
   String get size =>
       progress.total > 0 ? formatSizeBytes(progress.total) : game.size ?? '';
 
@@ -42,10 +58,38 @@ class DownloadQueue extends ChangeNotifier {
   DownloadQueue({
     this.prepare = StoreInstall.prepare,
     required this.onInstalled,
+    this.waitUntil,
   });
 
-  final Future<StoreInstall> Function(Game, String) prepare;
-  final ValueChanged<Game> onInstalled;
+  final Future<StoreInstall> Function(Game, String, InstallJob) prepare;
+  final ValueChanged<Download> onInstalled;
+
+  /// When the next download may begin, or null for now.
+  final DateTime? Function()? waitUntil;
+  Timer? _hours;
+
+  /// The one the user did not want to wait for.
+  Download? _hurried;
+
+  /// Until when [active] waits, if it does.
+  DateTime? get waitsUntil {
+    final item = active;
+    return item == null ||
+            item.state != DownloadState.queued ||
+            item == _hurried ||
+            !item.job.kind.downloads
+        ? null
+        : waitUntil?.call();
+  }
+
+  void startNow() {
+    _hurried = active;
+    _advance();
+  }
+
+  /// The hours for downloads changed.
+  void hoursChanged() => _advance();
+
   final _pending = <Download>[];
   final completed = <Download>[];
   Download? get active => _pending.firstOrNull;
@@ -58,20 +102,25 @@ class DownloadQueue extends ChangeNotifier {
 
   bool contains(Game game) => _pending.any((item) => item.game.id == game.id);
 
-  void install(Game game, String store) {
-    if (game.installed ||
-        !installStores(game).contains(store) ||
-        contains(game)) {
-      return;
-    }
+  void install(Game game, String store, [InstallJob job = InstallJob.install]) {
+    final possible = job.kind.installs
+        ? !game.installed && installStores(game).contains(store)
+        : installedStore(game) == store;
+    if (!possible || contains(game)) return;
     completed.removeWhere((item) => item.game.id == game.id);
-    _pending.add(Download(game, store));
+    _pending.add(Download(game, store, job));
     _advance();
   }
 
   void _advance() {
+    _hours?.cancel();
+    if (_disposed) return;
     final item = active;
-    if (item != null && item.state == DownloadState.queued) {
+    if (waitsUntil != null) {
+      // The clock can be changed, and the computer can sleep.
+      _hours = Timer(const Duration(minutes: 1), _advance);
+      notifyListeners();
+    } else if (item != null && item.state == DownloadState.queued) {
       unawaited(_run(item));
     } else {
       notifyListeners();
@@ -79,27 +128,15 @@ class DownloadQueue extends ChangeNotifier {
   }
 
   Future<void> refreshSpace() async {
-    if (!Platform.isLinux) return;
     final folder = active?.destination ?? tintcadeAppsDir();
-    try {
-      final result = await Process.run('df', ['-Pk', folder.path]);
-      final columns = (result.stdout as String)
-          .trim()
-          .split('\n')
-          .last
-          .split(RegExp(r'\s+'));
-      if (result.exitCode != 0 || columns.length < 4) return;
-      final kb = int.tryParse(columns[3]);
-      if (_disposed ||
-          kb == null ||
-          folder.path != (active?.destination ?? tintcadeAppsDir()).path) {
-        return;
-      }
-      freeSpace = formatSizeBytes(kb * 1024);
-      notifyListeners();
-    } on ProcessException {
-      // The disk meter is optional on systems without df.
+    final free = await freeBytes(folder.path);
+    if (_disposed ||
+        free == null ||
+        folder.path != (active?.destination ?? tintcadeAppsDir()).path) {
+      return;
     }
+    freeSpace = formatSizeBytes(free);
+    notifyListeners();
   }
 
   Future<void> _run(Download item) async {
@@ -108,25 +145,27 @@ class DownloadQueue extends ChangeNotifier {
     _pauseRequested = null;
     notifyListeners();
     try {
-      final transfer = await prepare(item.game, item.store);
+      final transfer = await prepare(item.game, item.store, item.job);
       if (_disposed || active != item) return;
-      _transfer = transfer;
+      _transfer = item._left = transfer;
       item.destination = transfer.destination;
       item.progress = transfer.progress;
       item.state = DownloadState.running;
       notifyListeners();
       unawaited(refreshSpace());
       final installed = await transfer.run(() {
+        item._sample();
         if (!_disposed) notifyListeners();
       });
       final pause = await _pauseRequested;
       if (_disposed) return;
       if (installed != null) {
         item.game = installed;
+        item._left = null;
         item.state = DownloadState.done;
         _pending.remove(item);
         completed.insert(0, item);
-        onInstalled(installed);
+        onInstalled(item);
       } else if (pause == false) {
         _pending.remove(item);
       } else {
@@ -203,6 +242,7 @@ class DownloadQueue extends ChangeNotifier {
     } else if (item.state != DownloadState.stopping &&
         item.state != DownloadState.starting &&
         _pending.remove(item)) {
+      unawaited(item._left?.discard().then((_) {}, onError: (_) {}));
       _advance();
     }
   }
@@ -215,6 +255,7 @@ class DownloadQueue extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _hours?.cancel();
     if (active?.state == DownloadState.running) {
       unawaited(_transfer?.leave().catchError((_) {}));
     }

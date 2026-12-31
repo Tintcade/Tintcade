@@ -14,7 +14,10 @@
 #include <vector>
 
 #include "overlay_notes.h"
+#include "overlay_programs.h"
+#include "overlay_recorder.h"
 #include "overlay_system.h"
+#include "overlay_tools.h"
 #include "overlay_ui.h"
 #include "overlay_widgets.h"
 
@@ -31,7 +34,14 @@ enum PanelId {
   kMusic,
   kWorkshop,
   kSettings,
-  kPanelCount,
+  kAssistant,
+  kSound,
+  kHelper,
+  kCrosshair,
+  kProfile,       // Of a friend; only there while one is open.
+  kPrograms,      // Where the user picks one.
+  kFirstProgram,  // One panel for every slot of ProgramHost.
+  kPanelCount = kFirstProgram + ProgramHost::kSlots,
 };
 
 struct ProfileData {
@@ -56,6 +66,15 @@ struct FriendData {
   int level = 0;
   // In a lobby or on a server of this game that can be joined.
   bool can_join = false;
+};
+
+// A game a friend invited the user to.
+struct InviteData {
+  std::string id;  // Of the friend.
+  std::string name;
+  std::string avatar;
+  std::string game;
+  std::string invite;
 };
 
 struct AchievementData {
@@ -94,7 +113,7 @@ struct NoteData {
 };
 
 // Shortcuts next to the one that opens the overlay. They work while playing.
-enum KeyId { kScreenshotKey, kClipKey, kKeyCount };
+enum KeyId { kScreenshotKey, kClipKey, kAskKey, kCrosshairKey, kKeyCount };
 
 struct KeyBinding {
   std::string accelerator;  // Empty: turned off.
@@ -126,6 +145,9 @@ struct WebList {
 struct Block {
   std::string type;
   std::string text;
+  std::string detail;
+  std::string image;
+  std::string url;
 };
 
 // A guide, thread or news item being read. Empty url: none.
@@ -149,6 +171,13 @@ struct ChatLine {
   std::string invite;  // Sent back to accept it.
 };
 
+// A program the user put into the overlay.
+struct Program {
+  std::string id;  // Empty: a free slot.
+  std::string name;
+  GdkPixbuf* icon = nullptr;
+};
+
 struct Panel {
   GtkWidget* frame = nullptr;
   GtkWidget* body = nullptr;
@@ -162,11 +191,19 @@ struct Panel {
   // Where the user moved it, as a share of the window; negative if not.
   double moved_x = -1;
   double moved_y = -1;
+  bool lent = false;  // The usual place was taken when it opened.
   // The size the user gave it, also as a share of the window.
   double sized_w = -1;
   double sized_h = -1;
   std::string page;  // Keeps the scroll position while this stays the same.
   std::map<std::string, double> scroll;
+};
+
+// A question to the AI the user chose in Tintcade, or its answer.
+struct AskLine {
+  bool mine = false;
+  bool picture = false;
+  std::string text;
 };
 
 struct OverlayUi {
@@ -179,13 +216,14 @@ struct OverlayUi {
   GtkWidget* header = nullptr;
   GtkWidget* game_title = nullptr;
   GtkWidget* session_label = nullptr;
-  GtkWidget* view_label = nullptr;
   GtkWidget* pill = nullptr;
   GtkWidget* clock = nullptr;
   GtkWidget* shortcut_label = nullptr;
   GtkWidget* dock = nullptr;
   GtkWidget* notice = nullptr;
   GtkWidget* menu = nullptr;  // While one is open.
+  GtkCssProvider* user_css = nullptr;
+  std::string user_style;
   GtkCssProvider* css = nullptr;
   Panel panels[kPanelCount];
 
@@ -194,7 +232,6 @@ struct OverlayUi {
   double scale = 1;
   bool is_open = false;
   bool still = false;  // Shows panels without their animation.
-  int view = 0;
   guint tick = 0;
   guint state_timer = 0;
   guint note_timer = 0;
@@ -214,6 +251,7 @@ struct OverlayUi {
   int capturing_key = -1;
   int performance_detail = kAllDetails;
   int clip_seconds = 30;
+  RecordSettings record;
   bool quiet = false;  // No notifications while playing.
 
   bool ready = false;
@@ -223,6 +261,7 @@ struct OverlayUi {
   std::vector<FriendData> requests;  // Who wants to be a friend.
   std::vector<FriendData> recent;    // Met in games, not friends.
   int requests_sent = 0;
+  int own_state = -1;  // The user's own EPersonaState, -1 when unknown.
   std::string shortcut = "Shift + Tab";
   std::string played;
   std::string last_session;
@@ -236,8 +275,12 @@ struct OverlayUi {
 
   WebList news, guides, topics, workshop, presence, rates;
   bool browser_guides = false;  // The panel lists guides instead of its start.
+  // What the user's style sheet takes out, such as "#music".
+  std::set<std::string> hidden;
   Article page;
   Article topic;
+  // What was read before the page, for the way back.
+  std::vector<Article> page_back;
 
   std::string friend_filter;
   std::set<std::string> folded;  // Closed groups of the friends list.
@@ -248,12 +291,20 @@ struct OverlayUi {
   std::string profile_id;
   bool profile_loading = false;
   bool profile_failed = false;
-  std::map<std::string, ProfileData> profiles;
+  JsonObject* profile_page = nullptr;  // What Tintcade sent about it.
+  std::vector<std::string> profile_back;  // Where the back button goes.
+  std::string comment_draft;  // For the profile that is open.
+  std::string comment_error;
+  bool comment_sending = false;
+  std::string comment_asked;  // Whether it should really be deleted.
   GtkWidget* friend_list = nullptr;
   // Whether chats are shown in here instead of in Steam.
   bool chat = false;
-  // Steam passes messages on for this game, and takes invites to it.
+  // Steam takes invites to this game.
   bool can_invite = false;
+  // Steam passes messages on for this game.
+  bool chat_reading = false;
+  std::vector<InviteData> invites;
   std::string chat_id;
   std::string chat_error;
   std::string chat_draft;
@@ -288,6 +339,29 @@ struct OverlayUi {
   GtkWidget* player_volume = nullptr;
   std::string player_drawn;
   std::unique_ptr<Recorder> recorder;
+  bool record_wanted = false;  // Goes on when the game opens another window.
+  guint record_timer = 0;
+  std::vector<gint64> moments;  // Marked by the user, seconds since 1970.
+  std::unique_ptr<SoundMixer> mixer;
+  std::string mixer_drawn;
+  std::map<std::string, GtkWidget*> mixer_sliders;
+  std::unique_ptr<PerformanceHelper> helper;
+  std::string helper_drawn;
+  Crosshair crosshair;
+  GtkWidget* crosshair_preview = nullptr;
+
+  std::string ask_name;  // Of the AI; empty while none is set up.
+  std::vector<AskLine> ask_lines;
+  std::string ask_draft;
+  std::string ask_picture;  // The file that goes with the next question.
+  std::string ask_error;
+  bool ask_waiting = false;
+  std::unique_ptr<ProgramHost> host;  // Null where windows cannot be embedded.
+  Program programs[ProgramHost::kSlots];
+  std::set<int> programs_changed;
+  guint programs_idle = 0;
+  std::string program_filter;
+  GdkRectangle menu_rect{};
   GtkWidget* timeline = nullptr;
 
   int px(double value) const {
@@ -299,14 +373,18 @@ struct OverlayUi {
 
 using Fields = std::initializer_list<std::pair<const char*, std::string>>;
 void ui_send(OverlayUi* ui, const char* action, Fields fields = {});
+// Shows a page in the overlay itself.
 void ui_open_url(OverlayUi* ui, const std::string& url);
-void ui_notice(OverlayUi* ui, const std::string& title, const std::string& text,
+// For what only a real browser can do, such as anything that needs a login.
+void ui_open_browser(OverlayUi* ui, const std::string& url);
+void ui_page_back(OverlayUi* ui);
+void ui_notice(OverlayUi* ui, const Words& title, const Words& text,
                const std::string& image = "", const char* icon = nullptr);
 void ui_save_state(OverlayUi* ui);
 void ui_save_note(OverlayUi* ui);
 // Rebuilds a panel, or marks it for when it is shown.
 void ui_refresh(OverlayUi* ui, PanelId id);
-// Shows a panel, switching to the view it belongs to and opening the overlay.
+// Shows a panel and opens the overlay.
 void ui_reveal(OverlayUi* ui, PanelId id);
 void ui_layout(OverlayUi* ui);
 void ui_update_dock(OverlayUi* ui);
@@ -314,7 +392,8 @@ void ui_open_article(OverlayUi* ui, Article* article, const std::string& url,
                      const std::string& kind);
 void ui_load(OverlayUi* ui, WebList* list, const char* what,
              const std::string& argument = "");
-void ui_show_profile(OverlayUi* ui, const std::string& id);
+// Opens the page of a profile. [back] when it is the one before.
+void ui_show_profile(OverlayUi* ui, const std::string& id, bool back = false);
 // Opens the conversation with a friend; empty closes it.
 void ui_show_chat(OverlayUi* ui, const std::string& id);
 struct MenuItem {
@@ -327,8 +406,16 @@ struct MenuItem {
 void ui_show_menu(OverlayUi* ui, int x, int y, const std::vector<MenuItem>& items);
 // False when none is open.
 bool ui_close_menu(OverlayUi* ui);
+void ui_add_program(OverlayUi* ui, const std::string& id);
+void ui_open_program(OverlayUi* ui, int slot);
+
 const FriendData* ui_find_friend(const OverlayUi* ui, const std::string& id);
 void ui_record(OverlayUi* ui);
+void ui_stop_recording(OverlayUi* ui);
+// Takes what the game shows along with the next question.
+void ui_ask_picture(OverlayUi* ui);
+void ui_ask(OverlayUi* ui);
+void ui_forget_picture(OverlayUi* ui);
 void ui_screenshot(OverlayUi* ui);
 std::string ui_pictures_folder(const OverlayUi* ui);
 // Shows another note, or an empty one for an id that is not used yet.
@@ -340,5 +427,41 @@ void panel_build(OverlayUi* ui, PanelId id);
 // Called about once a second for panels that are on screen.
 void panel_tick(OverlayUi* ui, PanelId id);
 void panel_player_changed(OverlayUi* ui);
+
+// overlay_profile.cc
+void build_profile(OverlayUi* ui, GtkWidget* body);
+
+// Building blocks of the panels, in overlay_panels.cc.
+using Click = std::function<void()>;
+GtkWidget* icon_button(OverlayUi* ui, const char* icon, const char* label,
+                       Click clicked, guint32 rgb = tint::kMuted, int size = 32);
+GtkWidget* row_icon(OverlayUi* ui, const char* icon);
+GtkWidget* row_picture(OverlayUi* ui, const std::string& source, const char* icon,
+                       bool circle, int size = 32);
+GtkWidget* row_new(OverlayUi* ui, GtkWidget* lead, const Words& title,
+                   const Words& text, Click clicked = nullptr,
+                   GtkWidget* trail = nullptr, int height = 56);
+GtkWidget* hint_new(OverlayUi* ui, const char* icon, const Words& text,
+                    const char* action = nullptr, Click clicked = nullptr);
+GtkWidget* scroller_new(OverlayUi* ui, PanelId id, const std::string& page,
+                        GtkWidget* content);
+GtkWidget* list_new(OverlayUi* ui);
+double content_width(const OverlayUi* ui, PanelId id);
+GtkWidget* bar_new(OverlayUi* ui, double height, std::function<double()> share);
+std::string date_text(gint64 seconds, const char* format = "%-d %B %Y");
+std::string friend_status(const FriendData& person);
+void message_friend(OverlayUi* ui, const std::string& id);
+// Accepts or ignores a request. For anyone else [add] sends one.
+void answer_friend(OverlayUi* ui, const std::string& id, bool add);
+const FriendData* find_in(const std::vector<FriendData>& list, const std::string& id);
+
+// Reading messages, in overlay_ui.cc.
+std::string json_text(JsonObject* object, const char* key,
+                      const std::string& fallback = "");
+double json_number(JsonObject* object, const char* key, double fallback);
+bool json_flag(JsonObject* object, const char* key, bool fallback = false);
+JsonObject* json_child(JsonObject* object, const char* key);
+std::vector<JsonObject*> json_objects(JsonObject* object, const char* key);
+std::vector<std::string> json_texts(JsonObject* object, const char* key);
 
 #endif  // TINTCADE_OVERLAY_STATE_H_

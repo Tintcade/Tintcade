@@ -25,6 +25,7 @@ flutter:
     - assets/stores/
     - assets/logo.svg
     - assets/music/
+    - assets/lang/
     - assets/sounds/ui/couchmode/
   fonts:
     - family: Google Sans

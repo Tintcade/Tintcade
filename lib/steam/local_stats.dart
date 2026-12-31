@@ -34,13 +34,15 @@ Future<Map<int, SteamPlayed>> localSteamPlayed() async {
   final dir = await _currentUserConfig();
   if (dir == null) return const {};
   try {
-    return parseSteamPlayed(
-      await File('${dir.path}/localconfig.vdf').readAsString(),
-    );
+    return await _readPlayed('${dir.path}/localconfig.vdf');
   } catch (_) {
     return const {};
   }
 }
+
+// Separate, so the isolate gets nothing but the path.
+Future<Map<int, SteamPlayed>> _readPlayed(String path) =>
+    Isolate.run(() => parseSteamPlayed(File(path).readAsStringSync()));
 
 Map<int, SteamPlayed> parseSteamPlayed(String text) => {
       for (final entry in parseSteamLocalApps(text).entries)
@@ -137,3 +139,34 @@ String? _localAchievementIcon(String? url) {
   if (file != null) return '$steamAchievementIcons/$file';
   return url != null && url.startsWith('https://') ? url : null;
 }
+
+/// When achievements were unlocked, in seconds since 1970, by game, as the
+/// client under [root] keeps it for the account it is signed in to.
+Future<Map<int, List<int>>> readSteamUnlocks(String root) => Isolate.run(() {
+      final account = activeSteamLocalAccount(root).accountId;
+      final found = <int, List<int>>{};
+      final name = RegExp('^UserGameStats_${account}_(\\d+)\\.bin\$');
+      try {
+        for (final file in Directory('$root/appcache/stats').listSync()) {
+          final appid = int.tryParse(
+            name.firstMatch(file.uri.pathSegments.last)?[1] ?? '',
+          );
+          if (appid == null || file is! File) continue;
+          try {
+            final stats = _BinaryVdf(file.readAsBytesSync(), 0).object();
+            final times = [
+              for (final stat in _asMap(stats['cache']).values)
+                for (final time
+                    in _asMap(_asMap(stat)['AchievementTimes']).values)
+                  if ((_asInt(time) ?? 0) > 0) _asInt(time)!,
+            ];
+            if (times.isNotEmpty) found[appid] = times;
+          } catch (_) {
+            // Steam is writing it right now.
+          }
+        }
+      } on FileSystemException {
+        // No game with achievements was played here.
+      }
+      return found;
+    });

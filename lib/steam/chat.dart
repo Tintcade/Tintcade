@@ -73,8 +73,36 @@ SteamChatContent steamChatContent(String raw) {
   return (text: text.trim(), sticker: '', emoticons: emoticons);
 }
 
-/// What a friend invites to: a lobby, or whatever [connect] means to the game.
-typedef SteamInvite = ({int appid, String lobby, String connect});
+final _chatPicture = RegExp(
+  r'https://[^\s<>"]+\.(?:png|jpe?g|gif|webp)(?:\?[^\s<>"]*)?|'
+  r'https://images\.steamusercontent\.com/ugc/[^\s<>"]+',
+  caseSensitive: false,
+);
+
+/// The pictures a message has. Only from where Steam keeps the ones people
+/// send, and the two services its own chat has: any other site would learn who
+/// opened the chat, and when.
+List<String> steamChatPictures(String text) => [
+      for (final match in _chatPicture.allMatches(text))
+        if (Uri.tryParse(match[0]!) case final uri?)
+          if (const [
+            'steamusercontent.com',
+            'steamstatic.com',
+            'steamuserimages-a.akamaihd.net',
+            'giphy.com',
+            'tenor.com',
+          ].any((host) => uri.host == host || uri.host.endsWith('.$host')))
+            match[0]!,
+    ];
+
+/// What a friend invites to: a lobby, whatever [connect] means to the game, or
+/// a game that runs on their computer.
+typedef SteamInvite = ({
+  int appid,
+  String lobby,
+  String connect,
+  String remotePlay,
+});
 
 final _chatInvite = RegExp(
   r'^\s*\[(lobbyinvite|gameinvite)\b((?:"(?:\\.|[^"\\])*"|[^"\]])*)\]',
@@ -91,19 +119,41 @@ SteamInvite? steamInvite(String raw) {
   final appid = int.tryParse(value('appid')) ?? 0;
   final lobby = match[1] == 'lobbyinvite' ? value('lobbyid') : '';
   final connect = match[1] == 'gameinvite' ? value('connect') : '';
-  if (appid <= 0 || lobby.isEmpty && connect.isEmpty) return null;
+  final remotePlay = match[1] == 'gameinvite' ? value('remoteplay') : '';
+  if (appid <= 0 || lobby.isEmpty && connect.isEmpty && remotePlay.isEmpty) {
+    return null;
+  }
+  // It becomes the end of an address.
+  if (!RegExp(r'^[\w=&.:,;%+/|~-]*$').hasMatch(remotePlay)) return null;
   if (lobby.isNotEmpty && !RegExp(r'^[1-9]\d{0,19}$').hasMatch(lobby)) {
     return null;
   }
-  return (appid: appid, lobby: lobby, connect: connect);
+  return (
+    appid: appid,
+    lobby: lobby,
+    connect: connect,
+    remotePlay: remotePlay,
+  );
 }
 
 /// The address Steam itself opens for an invite from [friend].
 String steamInviteUrl(SteamInvite invite, String friend) =>
     invite.lobby.isNotEmpty
         ? 'steam://joinlobby/${invite.appid}/${invite.lobby}/$friend'
-        : 'steam://rungame/${invite.appid}/$friend/'
-            '${Uri.encodeComponent(invite.connect)}';
+        : invite.remotePlay.isNotEmpty
+            ? 'steam://remoteplay/connect/$friend'
+                '?appid=${invite.appid}&${invite.remotePlay}'
+            : 'steam://rungame/${invite.appid}/$friend/'
+                '${Uri.encodeComponent(invite.connect)}';
+
+/// How long an invite is offered. Its lobby is most likely gone after.
+const steamInviteLife = Duration(hours: 2);
+
+bool steamInviteOpen(SteamChatLine line) =>
+    !line.mine &&
+    DateTime.now().millisecondsSinceEpoch ~/ 1000 - line.time <
+        steamInviteLife.inSeconds &&
+    steamInvite(line.text) != null;
 
 typedef SteamStickers = ({List<String> stickers, List<String> emoticons});
 
@@ -156,13 +206,12 @@ class AureliaChat implements SteamChat {
   );
 
   Future<String> _run(List<String> args) async {
-    final result = await Process.run(
+    final result = await runFor(
+      const Duration(seconds: 40),
       _binary,
       ['chat', ...args],
       environment: _environment,
-      stdoutEncoding: utf8,
-      stderrEncoding: utf8,
-    ).timeout(const Duration(seconds: 40));
+    );
     if (result.exitCode == 0) return '${result.stdout}';
     throw PlatformExceptionText(
       aureliaErrorText('${result.stderr}') ??
@@ -233,12 +282,15 @@ class LiveSteamChat {
   /// Whether Steam passes received messages on.
   bool reading = false;
 
+  /// Whether friends can be invited to the game being played.
+  bool inviting = false;
+
   bool get ready => _ready;
 
   set ready(bool value) {
     _ready = value;
     if (value) return;
-    reading = false;
+    reading = inviting = false;
     for (final sent in _waiting.values) {
       sent.complete(false);
     }

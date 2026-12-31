@@ -5,18 +5,16 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:material_ui/material_ui.dart';
 
+import 'css.dart';
 import 'easings.dart';
 import 'paths.dart';
+import 'steam.dart' show steamArt;
+import 'web.dart';
 
-class ArtData {
-  const ArtData(this.bytes, this.width, this.height);
-
-  final Uint8List bytes;
-  final int? width;
-  final int? height;
-}
+typedef ArtSize = ({int width, int height});
 
 class ArtBounds {
   const ArtBounds(this.left, this.top, this.right, this.bottom);
@@ -80,73 +78,83 @@ DecodeSize decodeSize({
       : DecodeSize(null, targetHeight);
 }
 
+/// Pictures on disk. None is kept in memory: they are unpacked straight from
+/// their file, and Flutter keeps the unpacked ones for a while.
 class ArtCache {
   static const maxDiskBytes = 128 * 1024 * 1024;
-  /// Enough for a page of covers. More are quickly read from disk again.
-  static const maxMemoryBytes = 12 * 1024 * 1024;
-  static final Map<String, ArtData> _memory = {};
-  static int _memoryBytes = 0;
-  static final Map<String, Future<ArtData?>> _pending = {};
+
+  /// For the pictures of people and achievements, which are a few kilobytes
+  /// each. Covers would push them out of the other folder.
+  static const maxKeptBytes = 32 * 1024 * 1024;
+
+  static final _small = RegExp(
+    r'^https://(?:avatars\.|[\w.-]+/(?:steamcommunity/public/images/avatars/|'
+    r'(?:community_assets|steamcommunity/public)/images/apps/\d+/[0-9a-f]{40}\.))',
+  );
+
+  static bool keeps(String url) => _small.hasMatch(url);
+
+  static Directory _folder(String url) =>
+      keeps(url) ? keptArtDir() : artCacheDir();
+
+  /// Enough for some pages of covers. More are quickly unpacked again.
+  static const maxMemoryBytes = 16 * 1024 * 1024;
+  static const _maxDownload = 24 * 1024 * 1024;
+
+  /// How much of what is no longer shown stays unpacked.
+  static set limit(int bytes) =>
+      PaintingBinding.instance.imageCache.maximumSizeBytes = bytes;
+
+  static final Map<String, ArtSize> _sizes = {};
+  static final Map<String, Future<Uint8List?>> _downloads = {};
   static final Map<String, Future<ArtBounds?>> _bounds = {};
   static bool _trimming = false;
 
-  static ArtData? peek(String? url) {
-    if (url == null || url.isEmpty) return null;
-    // Moves it to the end, the least recently used is dropped first.
-    final data = _memory.remove(url);
-    if (data != null) _memory[url] = data;
-    return data;
-  }
+  /// What nobody has a picture for, until Tintcade is started again.
+  static final Set<String> _missing = {};
 
-  static void _remember(String url, ArtData data) {
-    _memoryBytes -= _memory.remove(url)?.bytes.length ?? 0;
-    _memory[url] = data;
-    _memoryBytes += data.bytes.length;
-    while (_memoryBytes > maxMemoryBytes && _memory.length > 1) {
-      _memoryBytes -= _memory.remove(_memory.keys.first)!.bytes.length;
+  /// How large the picture is, once it was read.
+  static ArtSize? sizeOf(String? url) => _sizes[url];
+
+  static Future<ArtSize?> measure(String url) async {
+    if (_sizes[url] case final size?) return size;
+    try {
+      final buffer = await open(url);
+      if (buffer == null) return null;
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final size = (width: descriptor.width, height: descriptor.height);
+      descriptor.dispose();
+      buffer.dispose();
+      return _sizes[url] = size;
+    } catch (_) {
+      return null;
     }
   }
 
   /// Pictures on screen keep their own data, so nothing changes visibly.
   static void releaseMemory() {
-    _memory.clear();
-    _memoryBytes = 0;
     PaintingBinding.instance.imageCache.clear();
-  }
-
-  static Future<ArtData?> load(String url) {
-    final cached = peek(url);
-    if (cached != null) return Future.value(cached);
-    return _pending.putIfAbsent(url, () async {
-      try {
-        final data = await _fetch(url);
-        if (data != null) _remember(url, data);
-        return data;
-      } catch (_) {
-        return null;
-      } finally {
-        _pending.remove(url);
-      }
-    });
   }
 
   static Future<ArtBounds?> trimBounds(String url) {
     if (url.isEmpty) return Future.value(null);
     return _bounds.putIfAbsent(url, () async {
       try {
-        final data = await load(url);
-        if (data == null) return null;
-        return await _alphaBounds(data);
+        final size = await measure(url);
+        final buffer = size == null ? null : await open(url);
+        if (size == null || buffer == null) return null;
+        return await _alphaBounds(buffer, size);
       } catch (_) {
         return null;
       }
     });
   }
 
-  static Future<ArtBounds?> _alphaBounds(ArtData data) async {
-    final sourceWidth = data.width;
-    final sourceHeight = data.height;
-    if (sourceWidth == null || sourceHeight == null) return null;
+  static Future<ArtBounds?> _alphaBounds(
+    ui.ImmutableBuffer buffer,
+    ArtSize size,
+  ) async {
+    final (width: sourceWidth, height: sourceHeight) = size;
     if (sourceWidth <= 0 || sourceHeight <= 0) return null;
     const maxDim = 256;
     int? targetWidth;
@@ -159,8 +167,8 @@ class ArtCache {
     ui.Codec? codec;
     ui.Image? image;
     try {
-      codec = await ui.instantiateImageCodec(
-        data.bytes,
+      codec = await ui.instantiateImageCodecFromBuffer(
+        buffer,
         targetWidth: targetWidth,
         targetHeight: targetHeight,
       );
@@ -204,68 +212,135 @@ class ArtCache {
     }
   }
 
-  static Future<ArtData?> _fetch(String url) async {
-    final bytes = await _bytes(url);
-    if (bytes == null) return null;
-    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-    final descriptor = await ui.ImageDescriptor.encoded(buffer);
-    final width = descriptor.width;
-    final height = descriptor.height;
-    descriptor.dispose();
-    buffer.dispose();
-    return ArtData(bytes, width, height);
+  static File _file(String url) => File('${_folder(url).path}/${_hash(url)}');
+
+  /// The packed picture, outside of Dart's memory.
+  static Future<ui.ImmutableBuffer?> open(String url) async {
+    if (url.startsWith('data:')) {
+      final comma = url.indexOf(',');
+      if (comma < 0) return null;
+      final payload = url.substring(comma + 1);
+      return ui.ImmutableBuffer.fromUint8List(
+        url.substring(0, comma).contains(';base64')
+            ? base64Decode(payload)
+            : Uint8List.fromList(utf8.encode(Uri.decodeComponent(payload))),
+      );
+    }
+    if (url.startsWith('file://')) {
+      return ui.ImmutableBuffer.fromFilePath(
+        File.fromUri(Uri.parse(url)).path,
+      );
+    }
+    if (_missing.contains(url)) return null;
+    if (await steamArt.onDisk(url) case final file?) {
+      return ui.ImmutableBuffer.fromFilePath(file.path);
+    }
+    if (!url.startsWith('http://') &&
+        !url.startsWith('https://') &&
+        !url.startsWith('steam-icon:')) {
+      return null;
+    }
+    final file = _file(url);
+    if (!_downloads.containsKey(url) && file.existsSync()) {
+      try {
+        final buffer = await ui.ImmutableBuffer.fromFilePath(file.path);
+        // The least recently used are deleted first.
+        unawaited(file.setLastModified(DateTime.now()).catchError((_) {}));
+        return buffer;
+      } catch (_) {
+        // It was deleted just now.
+      }
+    }
+    final bytes = await _download(url);
+    return bytes == null ? null : ui.ImmutableBuffer.fromUint8List(bytes);
   }
 
-  /// Downloads a picture for later without keeping it in memory.
-  static Future<void> _store(String url) async {
+  /// The same answer for everyone who asks before it is on disk.
+  static Future<Uint8List?> _download(String url) =>
+      _downloads.putIfAbsent(url, () {
+        final bytes = _fetch(url);
+        unawaited(bytes
+            .then((bytes) async {
+              if (bytes != null) await _writeDisk(url, bytes);
+            })
+            .catchError((_) {})
+            .whenComplete(() {
+              unawaited(_downloads.remove(url));
+            }));
+        return bytes;
+      });
+
+  static Future<Uint8List?> _fetch(String url) async {
+    Future<WebReply> get(String url) => webGet(
+          Uri.parse(url),
+          timeout: const Duration(seconds: 12),
+          most: _maxDownload,
+        );
+    var reply = url.startsWith('http')
+        ? await get(url)
+        : (status: 404, bytes: Uint8List(0));
+    if (reply.status == 404) {
+      final other = await steamArt.elsewhere(url);
+      if (other != null) reply = await get(other);
+    }
+    // Not asked for again each time it scrolls into view.
+    if (reply.status == 404) _missing.add(url);
+    return reply.status == 200 ? reply.bytes : null;
+  }
+
+  /// Downloads a picture for later without keeping it in memory. [stored] are
+  /// the names of the files that are there.
+  static Future<void> _store(String url, Set<String> stored) async {
     if (!url.startsWith('http')) return;
     try {
-      if (await File('${artCacheDir().path}/${_hash(url)}').exists()) return;
-      await _bytes(url);
+      if (stored.contains(_hash(url)) || await steamArt.onDisk(url) != null) {
+        return;
+      }
+      await _download(url);
     } catch (_) {
       // It is tried again when it is shown.
     }
   }
 
-  static Future<Uint8List?> _bytes(String url) async {
-    Uint8List bytes;
-    if (url.startsWith('data:')) {
-      final comma = url.indexOf(',');
-      if (comma < 0) return null;
-      final meta = url.substring(0, comma);
-      final payload = url.substring(comma + 1);
-      if (meta.contains(';base64')) {
-        bytes = base64Decode(payload);
-      } else {
-        bytes = Uint8List.fromList(utf8.encode(Uri.decodeComponent(payload)));
+  /// For what another program reads, such as a video. It goes straight to the
+  /// disk.
+  static Future<File?> localFile(String url) async {
+    if (!url.startsWith('https://')) return null;
+    final file = _file(url);
+    final fresh = File('${file.path}.$pid.new');
+    try {
+      if (await file.exists()) {
+        await file.setLastModified(DateTime.now());
+        return file;
       }
-    } else if (url.startsWith('file://')) {
-      bytes = await File.fromUri(Uri.parse(url)).readAsBytes();
-    } else if (url.startsWith('http://') || url.startsWith('https://')) {
-      final cached = await _readDisk(url);
-      if (cached != null) {
-        bytes = cached;
-      } else {
-        final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-        try {
-          final request = await client.getUrl(Uri.parse(url));
-          request.headers.set('User-Agent', 'Tintcade/0.1');
-          final response = await request.close();
-          if (response.statusCode != 200) return null;
-          final builder = BytesBuilder(copy: false);
-          await for (final chunk in response) {
-            builder.add(chunk);
-          }
-          bytes = builder.takeBytes();
-          unawaited(_writeDisk(url, bytes));
-        } finally {
-          client.close(force: true);
+      await fresh.parent.create(recursive: true);
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+      final sink = fresh.openWrite();
+      var size = 0;
+      try {
+        final request = await client.getUrl(Uri.parse(url));
+        request.headers.set('User-Agent', 'Tintcade/0.1');
+        final response =
+            await request.close().timeout(const Duration(seconds: 12));
+        if (response.statusCode != 200) return null;
+        await for (final chunk
+            in response.timeout(const Duration(seconds: 12))) {
+          size += chunk.length;
+          if (size > _maxDownload) return null;
+          sink.add(chunk);
         }
+      } finally {
+        client.close(force: true);
+        await sink.close();
       }
-    } else {
+      await fresh.rename(file.path);
+      unawaited(_trimDisk());
+      return file;
+    } catch (_) {
       return null;
+    } finally {
+      if (await fresh.exists()) await fresh.delete();
     }
-    return bytes;
   }
 
   static String _hash(String value) {
@@ -277,39 +352,47 @@ class ArtCache {
     return hash.toRadixString(16);
   }
 
-  static Future<Uint8List?> _readDisk(String url) async {
-    try {
-      final file = File('${artCacheDir().path}/${_hash(url)}');
-      if (!await file.exists()) return null;
-      final bytes = await file.readAsBytes();
-      try {
-        await file.setLastModified(DateTime.now());
-      } catch (_) {}
-      return bytes;
-    } catch (_) {
-      return null;
-    }
-  }
-
   static Future<void> _writeDisk(String url, Uint8List bytes) async {
     try {
-      final dir = artCacheDir();
+      final dir = _folder(url);
       await dir.create(recursive: true);
-      await File('${dir.path}/${_hash(url)}').writeAsBytes(bytes, flush: false);
-      unawaited(_trimDisk());
+      // A half written picture would never be downloaded again.
+      final file = File('${dir.path}/${_hash(url)}');
+      final fresh = File('${file.path}.$pid.new');
+      await fresh.writeAsBytes(bytes, flush: false);
+      await fresh.rename(file.path);
+      _trimSoon();
     } catch (_) {}
   }
 
   static String _fileName(File file) => file.uri.pathSegments.last;
 
   static Set<String> _pendingNames() =>
-      {for (final url in _pending.keys) _hash(url)};
+      {for (final url in _downloads.keys) _hash(url)};
+
+  static Timer? _trimTimer;
+
+  /// Once for all pictures that arrive together.
+  static void _trimSoon() {
+    _trimTimer ??= Timer(const Duration(seconds: 10), () {
+      _trimTimer = null;
+      unawaited(_trimDisk());
+    });
+  }
 
   static Future<void> _trimDisk() async {
     if (_trimming) return;
     _trimming = true;
     try {
-      final dir = artCacheDir();
+      await _trimFolder(artCacheDir(), maxDiskBytes);
+      await _trimFolder(keptArtDir(), maxKeptBytes);
+    } finally {
+      _trimming = false;
+    }
+  }
+
+  static Future<void> _trimFolder(Directory dir, int most) async {
+    try {
       if (!await dir.exists()) return;
       final pending = _pendingNames();
       final files = <({File file, DateTime used, int size})>[];
@@ -322,9 +405,9 @@ class ArtCache {
           files.add((file: entity, used: stat.modified, size: stat.size));
         } catch (_) {}
       }
-      if (total <= maxDiskBytes) return;
+      if (total <= most) return;
       files.sort((a, b) => a.used.compareTo(b.used));
-      final target = (maxDiskBytes * 0.9).round();
+      final target = (most * 0.9).round();
       for (final entry in files) {
         if (total <= target) break;
         if (pending.contains(_fileName(entry.file))) continue;
@@ -334,8 +417,7 @@ class ArtCache {
         } catch (_) {}
       }
     } catch (_) {
-    } finally {
-      _trimming = false;
+      // It is tried again after the next pictures.
     }
   }
 
@@ -347,6 +429,17 @@ class ArtCache {
       if (seen.add(url)) queue.add(url);
     }
     if (queue.isEmpty) return;
+    // Asking for each of thousands of files takes much longer.
+    final stored = <String>{};
+    for (final dir in {for (final url in queue) _folder(url).path}) {
+      try {
+        await for (final entry in Directory(dir).list()) {
+          stored.add(entry.uri.pathSegments.last);
+        }
+      } catch (_) {
+        // Nothing is there yet.
+      }
+    }
 
     var index = 0;
     var active = 0;
@@ -364,22 +457,102 @@ class ArtCache {
       while (active < 6 && index < queue.length) {
         final url = queue[index++];
         active++;
-        _store(url).whenComplete(() {
+        _store(url, stored).whenComplete(() {
           active--;
           next();
         });
       }
     }
 
-    final timer = Timer(const Duration(milliseconds: 1500), finish);
     next();
     await done.future;
-    timer.cancel();
     unawaited(_trimDisk());
   }
 }
 
-class ArtImage extends StatefulWidget {
+/// A picture that is unpacked in the size it is drawn in: [width] and [height]
+/// are the pixels of its place.
+@immutable
+class ArtPicture extends ImageProvider<ArtPicture> {
+  const ArtPicture(this.url, {this.width, this.height, this.cover = true});
+
+  final String url;
+  final double? width;
+  final double? height;
+  final bool cover;
+
+  DecodeSize _target(int width, int height) => decodeSize(
+        sourceWidth: width,
+        sourceHeight: height,
+        boxWidth: this.width,
+        boxHeight: this.height,
+        dpr: 1,
+        cover: cover,
+      );
+
+  /// Whether it has exactly as many pixels as its place.
+  bool get fits {
+    final size = ArtCache.sizeOf(url);
+    if (size == null) return false;
+    final target = _target(size.width, size.height);
+    return target.width != null || target.height != null;
+  }
+
+  @override
+  Future<ArtPicture> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(ArtPicture key, ImageDecoderCallback decode) =>
+      MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1);
+
+  Future<ui.Codec> _load(ImageDecoderCallback decode) async {
+    try {
+      final buffer = await ArtCache.open(url);
+      if (buffer == null) throw StateError('There is no such picture');
+      return await decode(buffer, getTargetSize: (width, height) {
+        ArtCache._sizes[url] = (width: width, height: height);
+        final target = _target(width, height);
+        return ui.TargetImageSize(width: target.width, height: target.height);
+      });
+    } catch (_) {
+      // So that it is tried again the next time.
+      scheduleMicrotask(
+        () => PaintingBinding.instance.imageCache.evict(this),
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ArtPicture &&
+      other.url == url &&
+      other.width == width &&
+      other.height == height &&
+      other.cover == cover;
+
+  @override
+  int get hashCode => Object.hash(url, width, height, cover);
+}
+
+/// Whether the pictures below are unpacked. Those of a page that was left some
+/// time ago are not, and are back at once when it is opened again.
+class PicturesAwake extends InheritedWidget {
+  const PicturesAwake({super.key, required this.awake, required super.child});
+
+  final bool awake;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PicturesAwake>()?.awake ??
+      true;
+
+  @override
+  bool updateShouldNotify(PicturesAwake oldWidget) => oldWidget.awake != awake;
+}
+
+/// A picture from the web or a file, called `picture` in style sheets.
+class ArtImage extends StatelessWidget {
   const ArtImage({
     super.key,
     required this.url,
@@ -387,6 +560,7 @@ class ArtImage extends StatefulWidget {
     this.alignment = Alignment.center,
     this.onFailed,
     this.trimTransparent = false,
+    this.scaled = true,
   });
 
   final String? url;
@@ -395,15 +569,72 @@ class ArtImage extends StatefulWidget {
   final VoidCallback? onFailed;
   final bool trimTransparent;
 
+  /// Whether something around it can draw it in another size. If not, it is
+  /// drawn pixel by pixel as it was unpacked, which takes half the time.
+  final bool scaled;
+
   @override
-  State<ArtImage> createState() => _ArtImageState();
+  Widget build(BuildContext context) {
+    final picture = _ArtPicture(
+      url: url,
+      fit: fit,
+      alignment: alignment,
+      onFailed: onFailed,
+      trimTransparent: trimTransparent,
+      scaled: scaled,
+    );
+    if (!css.active) return picture;
+    final style = css.of(
+      CssNode('picture', parent: CssScope.of(context)?.node),
+    );
+    if (style['display'] == 'none') return const SizedBox.expand();
+    if (style.isEmpty) return picture;
+    // Only the first picture of those that move is ever unpacked then.
+    return TickerMode(
+      enabled: style['animation'] != 'none',
+      child: Opacity(
+        opacity: (double.tryParse(style['opacity'] ?? '') ?? 1).clamp(0, 1),
+        child: picture,
+      ),
+    );
+  }
 }
 
-class _ArtImageState extends State<ArtImage> {
-  ArtData? _data;
+class _ArtPicture extends StatefulWidget {
+  const _ArtPicture({
+    required this.url,
+    required this.fit,
+    required this.alignment,
+    required this.onFailed,
+    required this.trimTransparent,
+    required this.scaled,
+  });
+
+  final String? url;
+  final BoxFit fit;
+  final Alignment alignment;
+  final VoidCallback? onFailed;
+  final bool trimTransparent;
+  final bool scaled;
+
+  @override
+  State<_ArtPicture> createState() => _ArtPictureState();
+}
+
+class _ArtPictureState extends State<_ArtPicture> {
+  ArtSize? _source;
   ArtBounds? _trimBounds;
   bool _failed = false;
   int _request = 0;
+
+  /// The size it was unpacked for. While its place changes, that one is drawn
+  /// larger or smaller instead of unpacking it for every step.
+  Size? _size;
+  Size? _nextSize;
+  Timer? _settle;
+
+  /// Whether some of it was shown, which then stays until there is better.
+  bool _seen = false;
 
   @override
   void initState() {
@@ -412,7 +643,33 @@ class _ArtImageState extends State<ArtImage> {
   }
 
   @override
-  void didUpdateWidget(covariant ArtImage oldWidget) {
+  void dispose() {
+    _settle?.cancel();
+    super.dispose();
+  }
+
+  Size _steady(Size wanted) {
+    bool same(Size? size) =>
+        size != null &&
+        (size == wanted || (size - wanted as Offset).distance < 1);
+    final size = _size;
+    if (size == null || same(size)) {
+      _settle?.cancel();
+      _nextSize = null;
+      return _size ??= wanted;
+    }
+    if (!same(_nextSize)) {
+      _nextSize = wanted;
+      _settle?.cancel();
+      _settle = Timer(const Duration(milliseconds: 160), () {
+        if (mounted) setState(() => _size = _nextSize = null);
+      });
+    }
+    return size;
+  }
+
+  @override
+  void didUpdateWidget(covariant _ArtPicture oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url ||
         oldWidget.trimTransparent != widget.trimTransparent) {
@@ -424,120 +681,103 @@ class _ArtImageState extends State<ArtImage> {
     final url = widget.url;
     final request = ++_request;
     _failed = false;
+    _source = null;
     _trimBounds = null;
-    if (url == null || url.isEmpty) {
-      _data = null;
-      return;
-    }
-    if (!widget.trimTransparent) {
-      final cached = ArtCache.peek(url);
-      if (cached != null) {
-        _data = cached;
-        return;
-      }
-      _data = null;
-      ArtCache.load(url).then((data) {
-        if (!mounted || request != _request) return;
-        if (data == null) {
-          setState(() {
-            _failed = true;
-          });
-          widget.onFailed?.call();
-        } else {
-          setState(() {
-            _data = data;
-          });
-        }
-      });
-      return;
-    }
-    _data = null;
-    ArtCache.load(url).then((data) async {
+    _size = _nextSize = null;
+    _settle?.cancel();
+    _seen = false;
+    if (url == null || url.isEmpty || !widget.trimTransparent) return;
+    ArtCache.measure(url).then((source) async {
       if (!mounted || request != _request) return;
-      if (data == null) {
-        setState(() {
-          _failed = true;
-        });
+      if (source == null) {
+        setState(() => _failed = true);
         widget.onFailed?.call();
         return;
       }
       final bounds = await ArtCache.trimBounds(url);
       if (!mounted || request != _request) return;
       setState(() {
-        _data = data;
+        _source = source;
         _trimBounds = bounds;
       });
     });
   }
 
+  Widget _onError(BuildContext context, Object error, StackTrace? stack) {
+    final request = _request;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _failed || request != _request) return;
+      setState(() => _failed = true);
+      widget.onFailed?.call();
+    });
+    return const SizedBox.expand();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final data = _failed ? null : _data;
-    if (data == null) return const SizedBox.expand();
+    final url = widget.url;
+    if (_failed || url == null || url.isEmpty) return const SizedBox.expand();
+    if (!PicturesAwake.of(context)) {
+      _seen = false;
+      return const SizedBox.expand();
+    }
     if (widget.trimTransparent) {
+      final source = _source;
+      if (source == null) return const SizedBox.expand();
       return TrimmedArt(
-        data: data,
+        url: url,
+        size: source,
         bounds: _trimBounds,
         alignment: widget.alignment,
-        errorBuilder: (context, error, stack) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) return;
-            setState(() {
-              _failed = true;
-            });
-            widget.onFailed?.call();
-          });
-          return const SizedBox.expand();
-        },
+        errorBuilder: _onError,
       );
     }
-    // Decode near the display size to keep memory low.
     final dpr = MediaQuery.devicePixelRatioOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final boxWidth = constraints.hasBoundedWidth ? constraints.maxWidth : null;
-        final boxHeight =
-            constraints.hasBoundedHeight ? constraints.maxHeight : null;
-        final target = decodeSize(
-          sourceWidth: data.width,
-          sourceHeight: data.height,
-          boxWidth: boxWidth,
-          boxHeight: boxHeight,
-          dpr: dpr,
-          cover: widget.fit == BoxFit.cover,
-        );
-        Widget onError(BuildContext context, Object error, StackTrace? stack) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) return;
-            setState(() {
-              _failed = true;
-            });
-            widget.onFailed?.call();
-          });
+        if (constraints.maxWidth == 0 || constraints.maxHeight == 0) {
           return const SizedBox.expand();
         }
-
-        return Image.memory(
-          data.bytes,
+        final size = _steady(constraints.biggest);
+        // Unpacked near the size it is shown in to keep memory low.
+        final picture = ArtPicture(
+          url,
+          width: size.width.isFinite ? size.width * dpr : null,
+          height: size.height.isFinite ? size.height * dpr : null,
+          cover: widget.fit == BoxFit.cover,
+        );
+        final sharp = !widget.scaled && _nextSize == null && picture.fits;
+        return Image(
+          key: ValueKey(url),
+          image: picture,
           fit: widget.fit,
           alignment: widget.alignment,
           width: double.infinity,
           height: double.infinity,
           gaplessPlayback: true,
-          cacheWidth: target.width,
-          cacheHeight: target.height,
-          filterQuality: FilterQuality.low,
-          frameBuilder: (context, child, frame, ready) => ready
-              ? child
-              : AnimatedOpacity(
-                  opacity: frame == null ? 0 : 1,
-                  duration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 260),
-                  curve: easeOutCubic,
-                  child: child,
-                ),
-          errorBuilder: onError,
+          filterQuality: sharp ? FilterQuality.none : FilterQuality.low,
+          frameBuilder: (context, child, frame, ready) {
+            if (!_seen && (ready || frame != null)) {
+              _seen = true;
+              if (!widget.scaled && !sharp) {
+                // Only now it is known how large it is.
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) setState(() {});
+                });
+              }
+            }
+            return ready
+                ? child
+                : AnimatedOpacity(
+                    opacity: _seen ? 1 : 0,
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 260),
+                    curve: easeOutCubic,
+                    child: child,
+                  );
+          },
+          errorBuilder: _onError,
         );
       },
     );
@@ -547,13 +787,15 @@ class _ArtImageState extends State<ArtImage> {
 class TrimmedArt extends StatelessWidget {
   const TrimmedArt({
     super.key,
-    required this.data,
+    required this.url,
+    required this.size,
     required this.bounds,
     this.alignment = Alignment.center,
     this.errorBuilder,
   });
 
-  final ArtData data;
+  final String url;
+  final ArtSize size;
   final ArtBounds? bounds;
   final Alignment alignment;
   final ImageErrorWidgetBuilder? errorBuilder;
@@ -563,8 +805,8 @@ class TrimmedArt extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final rect = bounds ?? ArtBounds.full;
-        final sourceWidth = (data.width ?? 1) * rect.width;
-        final sourceHeight = (data.height ?? 1) * rect.height;
+        final sourceWidth = size.width * rect.width;
+        final sourceHeight = size.height * rect.height;
         if (sourceWidth <= 0 || sourceHeight <= 0) {
           return const SizedBox.expand();
         }
@@ -580,8 +822,8 @@ class TrimmedArt extends StatelessWidget {
         final cropLeft = (boxWidth - fitted.width) * (alignment.x + 1) / 2;
         final cropTop = (boxHeight - fitted.height) * (alignment.y + 1) / 2;
         final scale = fitted.width / sourceWidth;
-        final fullWidth = (data.width ?? 1) * scale;
-        final fullHeight = (data.height ?? 1) * scale;
+        final fullWidth = size.width * scale;
+        final fullHeight = size.height * scale;
         final fullLeft = cropLeft - rect.left * fullWidth;
         final fullTop = cropTop - rect.top * fullHeight;
         final dpr = MediaQuery.devicePixelRatioOf(context);
@@ -597,12 +839,14 @@ class TrimmedArt extends StatelessWidget {
                   top: fullTop,
                   width: fullWidth,
                   height: fullHeight,
-                  child: Image.memory(
-                    data.bytes,
+                  child: Image(
+                    image: ArtPicture(
+                      url,
+                      width: fullWidth * dpr,
+                      height: fullHeight * dpr,
+                    ),
                     fit: BoxFit.fill,
                     gaplessPlayback: true,
-                    cacheWidth: math.max(1, (fullWidth * dpr).round()),
-                    cacheHeight: math.max(1, (fullHeight * dpr).round()),
                     filterQuality: FilterQuality.low,
                     errorBuilder: errorBuilder,
                   ),

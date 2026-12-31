@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -19,6 +20,64 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+#include "steam_apps.h"
+#include "steam_interfaces.h"
+#include "steam_remote.h"
+
+std::string class_name(void* object) {
+  const auto* type = (*static_cast<void***>(object))[-1];
+  return type != nullptr ? static_cast<const char* const*>(type)[1] : "";
+}
+
+int method_named(void* object, const char* name) {
+  constexpr size_t kMost = 600;
+  constexpr size_t kLength = 512;
+  void** table = *static_cast<void***>(object);
+  Dl_info library{};
+  Dl_info found{};
+  if (dladdr(table[0], &library) == 0) return -1;
+  const auto inside = [&](const void* address) {
+    return dladdr(address, &found) != 0 && found.dli_fbase == library.dli_fbase;
+  };
+  std::vector<const uint8_t*> methods;
+  while (methods.size() < kMost && inside(table[methods.size()])) {
+    methods.push_back(static_cast<const uint8_t*>(table[methods.size()]));
+  }
+  std::vector<const uint8_t*> sorted = methods;
+  std::sort(sorted.begin(), sorted.end());
+  for (size_t i = 0; i < methods.size(); ++i) {
+    const auto next = std::upper_bound(sorted.begin(), sorted.end(), methods[i]);
+    const size_t length =
+        next == sorted.end()
+            ? kLength
+            : std::min<size_t>(kLength, static_cast<size_t>(*next - methods[i]));
+    for (size_t at = 0; at + 7 <= length; ++at) {
+      const uint8_t* code = methods[i] + at;
+      // lea <register>, [rip + offset]
+      if ((code[0] & 0xfb) != 0x48 || code[1] != 0x8d || (code[2] & 0xc7) != 5) {
+        continue;
+      }
+      int32_t offset = 0;
+      std::memcpy(&offset, code + 3, sizeof(offset));
+      const uint8_t* text = code + 7 + offset;
+      if (inside(text) && std::strcmp(reinterpret_cast<const char*>(text), name) == 0) {
+        return static_cast<int>(i);
+      }
+    }
+  }
+  return -1;
+}
+
+void* create_engine(void* library) {
+  using CreateInterface = void* (*)(const char*, int*);
+  const auto create =
+      reinterpret_cast<CreateInterface>(dlsym(library, "CreateInterface"));
+  void* engine =
+      create != nullptr ? create("CLIENTENGINE_INTERFACE_VERSION005", nullptr) : nullptr;
+  // It is not made for others and can change with any update of Steam.
+  return engine != nullptr && class_name(engine) == "12CSteamClient" ? engine : nullptr;
+}
 
 namespace {
 
@@ -52,6 +111,8 @@ constexpr int kChatText = 1;
 constexpr int kRequested = 0x02;
 constexpr int kFriends = 0x04;
 constexpr int kSent = 0x80;
+// Blocked people, and those who were friends before.
+constexpr int kIgnored = 0x200 | 0x400;
 // How often changes are passed on.
 constexpr gint64 kPeopleInterval = 5 * G_USEC_PER_SEC;
 constexpr int kDialogSize = 4096;
@@ -59,12 +120,58 @@ constexpr int kSteamIdOffset = 8192;
 constexpr int kAppIdOffset = 8200;
 constexpr int kMinimumSize = 8208;
 
-// Steam's interfaces are C++ classes, whose methods keep their place within a
-// version.
-template <typename Result, typename... Args>
-Result call(void* object, int method, Args... args) {
-  using Method = Result (*)(void*, Args...);
-  return (*static_cast<Method**>(object))[method](object, args...);
+void put_number(std::string* out, uint64_t value) {
+  for (; value > 0x7f; value >>= 7) out->push_back(static_cast<char>(value | 0x80));
+  out->push_back(static_cast<char>(value));
+}
+
+void put_fixed(std::string* out, char tag, uint64_t value) {
+  out->push_back(tag);
+  out->append(reinterpret_cast<const char*>(&value), sizeof(value));
+}
+
+// Sends one of the messages Steam's own friends list sends, over the connection
+// Steam has. Steam adds who it is from by itself. [app] is 0 or the game it is
+// about.
+bool send_message(void* library, int pipe, int user, uint64_t self, uint32_t type,
+                  uint32_t app, const std::string& body) {
+  constexpr int kGetSharedConnection = 69;
+  void* engine = create_engine(library);
+  if (engine == nullptr) return false;
+  void* shared = steam_call<void*>(engine, kGetSharedConnection, user, pipe);
+  if (shared == nullptr || class_name(shared) != "26IClientSharedConnectionMap") {
+    return false;
+  }
+  std::string header;
+  put_fixed(&header, 0x09, self);
+  if (app != 0) {
+    header.push_back(0x18);  // routing_appid
+    put_number(&header, app);
+  }
+  type |= 0x80000000;
+  const auto length = static_cast<uint32_t>(header.size());
+  std::string message(reinterpret_cast<const char*>(&type), sizeof(type));
+  message.append(reinterpret_cast<const char*>(&length), sizeof(length));
+  message += header;
+  message += body;
+  const auto connection = steam_call<uint32_t>(shared, 0);  // AllocateSharedConnection
+  if (connection == 0) return false;
+  const bool sent = steam_call<bool>(shared, 2, connection,
+                               static_cast<const void*>(message.data()),
+                               static_cast<uint32_t>(message.size()));
+  steam_call<void>(shared, 1, connection);  // ReleaseSharedConnection
+  return sent;
+}
+
+// What Steam's own friends list sends when the user picks a status. Steam leaves
+// that to its browser, so nothing happens without one unless it is sent from
+// here, over the connection Steam has. Steam adds who it is from by itself.
+bool send_status(void* library, int pipe, int user, uint64_t self, int state) {
+  // CMsgClientChangeStatus: persona_state, persona_set_by_user and
+  // need_persona_response.
+  const char body[] = {0x08, static_cast<char>(state), 0x28, 1, 0x38, 1};
+  return send_message(library, pipe, user, self, 716, 0,
+                      std::string(body, sizeof(body)));
 }
 
 // ISteamFriends, for the user Steam is signed in as.
@@ -76,22 +183,25 @@ class FriendChat {
         reinterpret_cast<CreateInterface>(dlsym(library, "CreateInterface"));
     void* client = create != nullptr ? create("SteamClient020", nullptr) : nullptr;
     if (client == nullptr) return false;
-    friends_ = call<void*>(client, 8, user, pipe, "SteamFriends018");
-    lobbies_ = call<void*>(client, 10, user, pipe, "SteamMatchMaking009");
-    void* self = call<void*>(client, 5, user, pipe, "SteamUser023");
-    if (self != nullptr) self_ = call<uint64_t>(self, 2);  // GetSteamID
+    friends_ = steam_call<void*>(client, 8, user, pipe, "SteamFriends018");
+    lobbies_ = steam_call<void*>(client, 10, user, pipe, "SteamMatchMaking009");
+    void* self = steam_call<void*>(client, 5, user, pipe, "SteamUser023");
+    if (self != nullptr) self_ = steam_call<uint64_t>(self, 2);  // GetSteamID
+    library_ = library;
+    pipe_ = pipe;
+    user_ = user;
     return friends_ != nullptr;
   }
 
   // SetListenForFriendsMessages
-  bool listen() { return call<bool>(friends_, 62, true); }
+  bool listen() { return steam_call<bool>(friends_, 62, true); }
 
   // GetFriendMessage
   std::string read(uint64_t id, int number) {
     std::vector<char> text(8192);
     int type = 0;
     const int length =
-        call<int>(friends_, 64, id, number, static_cast<void*>(text.data()),
+        steam_call<int>(friends_, 64, id, number, static_cast<void*>(text.data()),
                   static_cast<int>(text.size()) - 1, &type);
     if (length <= 0 || type != kChatText) return "";
     return text.data();
@@ -99,47 +209,89 @@ class FriendChat {
 
   uint64_t self() const { return self_; }
 
-  // Into the lobby the player is in, else with what the game itself offers to
-  // friends who want to join. False when the game has neither.
-  bool invite(uint64_t id) {
-    Played played;
-    // GetFriendGamePlayed
-    if (call<bool>(friends_, 7, self_, static_cast<void*>(&played)) &&
-        played.lobby != 0 && lobbies_ != nullptr) {
-      return call<bool>(lobbies_, 16, played.lobby, id);  // InviteUserToLobby
+  // As friends see it, GetFriendPersonaState. GetPersonaState stays at what it
+  // was when Steam started.
+  int state() { return steam_call<int>(friends_, 5, self_); }
+
+  // Later versions of the interface no longer have this, but Steam still serves
+  // those that do.
+  bool set_state(void* library, int pipe, int user, int state) {
+    using CreateInterface = void* (*)(const char*, int*);
+    const auto create =
+        reinterpret_cast<CreateInterface>(dlsym(library, "CreateInterface"));
+    void* client = create != nullptr ? create("SteamClient020", nullptr) : nullptr;
+    void* old = client != nullptr
+                    ? steam_call<void*>(client, 8, user, pipe, "SteamFriends002")
+                    : nullptr;
+    // GetPersonaState, to be sure that it is what it should be.
+    if (old == nullptr ||
+        steam_call<int>(old, 2) != steam_call<int>(friends_, 1)) {
+      return false;
     }
-    // GetFriendRichPresence
-    const char* connect =
-        call<const char*>(friends_, 43, self_, static_cast<const char*>("connect"));
+    steam_call<void>(old, 3, state);  // SetPersonaState
+    return true;
+  }
+
+  // Into the lobby the player is in, else with what the game itself offers to
+  // friends who want to join. False when it has neither. [app] is the game being
+  // played, which this need not be connected as.
+  bool invite(uint64_t id, uint32_t app) {
+    Played played;
+    // GetFriendGamePlayed. Steam only knows it while the user is not offline.
+    if (steam_call<bool>(friends_, 7, self_, static_cast<void*>(&played)) &&
+        played.lobby != 0 && (played.game & 0xffffff) == app) {
+      // InviteUserToLobby, which only a game may use.
+      if (lobbies_ != nullptr && steam_call<bool>(lobbies_, 16, played.lobby, id)) {
+        return true;
+      }
+      // CMsgClientMMSInviteToLobby
+      std::string body = "\x08";
+      put_number(&body, app);
+      put_fixed(&body, 0x11, played.lobby);
+      put_fixed(&body, 0x19, id);
+      return send_message(library_, pipe_, user_, self_, 6621, app, body);
+    }
+    constexpr int kGetFriends = 13;
+    void* engine = create_engine(library_);
+    void* own = engine != nullptr ? steam_call<void*>(engine, kGetFriends, user_, pipe_)
+                                  : nullptr;
+    if (own == nullptr || class_name(own) != "17IClientFriendsMap") return false;
+    const int presence = method_named(own, "GetFriendRichPresence");
+    const int send = method_named(own, "InviteUserToGame");
+    if (presence < 0 || send < 0) return false;
+    const char* connect = steam_call<const char*>(own, presence, app, self_,
+                                            static_cast<const char*>("connect"));
     if (connect == nullptr || *connect == '\0') return false;
-    return call<bool>(friends_, 47, id, connect);  // InviteUserToGame
+    return steam_call<bool>(own, send, app, id, std::string(connect).c_str());
   }
 
   // ReplyToFriendMessage
   bool send(uint64_t id, const char* text) {
-    return call<bool>(friends_, 63, id, text);
+    return steam_call<bool>(friends_, 63, id, text);
   }
 
   // Everyone Steam knows about, as JSON:
   //   friends: id, name, nickname, state (EPersonaState), level and, in a game,
   //            app (0 when it is not on Steam), lobby and connect
-  //   requests, sent: id, name
+  //   requests, sent, blocked: id, name
   //   recent: id, name, app, time; people met in games
   std::string people() {
     JsonBuilder* json = json_builder_new();
     json_builder_begin_object(json);
+    number(json, "me", state());
     list(json, "friends", kFriends);
     list(json, "requests", kRequested);
     list(json, "sent", kSent);
+    list(json, "blocked", kIgnored);
     json_builder_set_member_name(json, "recent");
     json_builder_begin_array(json);
-    const int met = call<int>(friends_, 48);  // GetCoplayFriendCount
+    const int met = steam_call<int>(friends_, 48);  // GetCoplayFriendCount
     for (int i = 0; i < met && i < 50; ++i) {
-      const auto id = call<uint64_t>(friends_, 49, i);  // GetCoplayFriend
+      const auto id = steam_call<uint64_t>(friends_, 49, i);  // GetCoplayFriend
       json_builder_begin_object(json);
       person(json, id);
-      number(json, "app", call<uint32_t>(friends_, 51, id));  // GetFriendCoplayGame
-      number(json, "time", call<int>(friends_, 50, id));      // GetFriendCoplayTime
+      number(json, "app", steam_call<uint32_t>(friends_, 51, id));  // GetFriendCoplayGame
+      number(json, "time", steam_call<int>(friends_, 50, id));      // GetFriendCoplayTime
       json_builder_end_object(json);
     }
     json_builder_end_array(json);
@@ -176,25 +328,25 @@ class FriendChat {
 
   void person(JsonBuilder* json, uint64_t id) {
     // Asks Steam for names it does not have yet: RequestUserInformation
-    call<bool>(friends_, 36, id, true);
+    steam_call<bool>(friends_, 36, id, true);
     text(json, "id", std::to_string(id).c_str());
-    text(json, "name", call<const char*>(friends_, 6, id));  // GetFriendPersonaName
+    text(json, "name", steam_call<const char*>(friends_, 6, id));  // GetFriendPersonaName
   }
 
   void list(JsonBuilder* json, const char* name, int flag) {
     json_builder_set_member_name(json, name);
     json_builder_begin_array(json);
-    const int count = call<int>(friends_, 2, flag);  // GetFriendCount
+    const int count = steam_call<int>(friends_, 2, flag);  // GetFriendCount
     for (int i = 0; i < count; ++i) {
-      const auto id = call<uint64_t>(friends_, 3, i, flag);  // GetFriendByIndex
+      const auto id = steam_call<uint64_t>(friends_, 3, i, flag);  // GetFriendByIndex
       json_builder_begin_object(json);
       person(json, id);
       if (flag == kFriends) {
-        text(json, "nickname", call<const char*>(friends_, 10, id));
-        number(json, "state", call<int>(friends_, 5, id));  // GetFriendPersonaState
-        number(json, "level", call<int>(friends_, 9, id));  // GetFriendSteamLevel
+        text(json, "nickname", steam_call<const char*>(friends_, 10, id));
+        number(json, "state", steam_call<int>(friends_, 5, id));  // GetFriendPersonaState
+        number(json, "level", steam_call<int>(friends_, 9, id));  // GetFriendSteamLevel
         Played played;
-        if (call<bool>(friends_, 7, id, static_cast<void*>(&played))) {
+        if (steam_call<bool>(friends_, 7, id, static_cast<void*>(&played))) {
           // The next byte is 0 for a game on Steam.
           const bool other = ((played.game >> 24) & 0xff) != 0;
           number(json, "app", other ? 0 : played.game & 0xffffff);
@@ -202,7 +354,7 @@ class FriendChat {
             text(json, "lobby", std::to_string(played.lobby).c_str());
           }
           text(json, "connect",
-               call<const char*>(friends_, 43, id, static_cast<const char*>("connect")));
+               steam_call<const char*>(friends_, 43, id, static_cast<const char*>("connect")));
         }
       }
       json_builder_end_object(json);
@@ -210,13 +362,16 @@ class FriendChat {
     json_builder_end_array(json);
   }
 
+  void* library_ = nullptr;
+  int pipe_ = 0;
+  int user_ = 0;
   void* friends_ = nullptr;
   void* lobbies_ = nullptr;
   uint64_t self_ = 0;
 };
 
 // Reads "send" and "invite" lines. False once there are no more.
-bool read_commands(int fd, std::string* buffer, FriendChat* chat, bool in_game,
+bool read_commands(int fd, std::string* buffer, FriendChat* chat, uint32_t app,
                    FILE* out) {
   char bytes[4096];
   const ssize_t count = read(fd, bytes, sizeof(bytes));
@@ -229,7 +384,7 @@ bool read_commands(int fd, std::string* buffer, FriendChat* chat, bool in_game,
     unsigned long long number = 0, id = 0;
     int start = 0;
     if (std::sscanf(line.c_str(), "invite %llu %llu", &number, &id) == 2) {
-      std::fprintf(out, "sent %llu %d\n", number, in_game && chat->invite(id) ? 1 : 0);
+      std::fprintf(out, "sent %llu %d\n", number, app != 0 && chat->invite(id, app) ? 1 : 0);
       continue;
     }
     if (std::sscanf(line.c_str(), "send %llu %llu %n", &number, &id, &start) != 2 ||
@@ -385,7 +540,7 @@ bool connect_steam(const char* steam_root, const char* appid, int input,
   return true;
 }
 
-int run(const char* steam_root, bool chat, const char* appid, bool once) {
+int run(const char* steam_root, bool chat, const char* appid, uint32_t app) {
   FILE* out = nullptr;
   int input = -1;
   if (!take_streams(&out, &input)) return 1;
@@ -393,16 +548,16 @@ int run(const char* steam_root, bool chat, const char* appid, bool once) {
   // The game's own chat calls need its appid.
   if (!connect_steam(steam_root, chat ? appid : nullptr, input, &steam)) return 1;
   const auto [library, get, release, pipe, user, connected] = steam;
-  if (!once) std::fputs("ready\n", out);
+  std::fputs("ready\n", out);
   FriendChat friends;
   bool reading = false;
   const bool known = friends.start(library, pipe, user);
-  if (once && !known) _exit(4);
+  if (known && app != 0) std::fputs("invites\n", out);
   if (chat && known) {
     std::fputs("chat\n", out);
     reading = appid != nullptr && friends.listen();
     if (reading) std::fputs("reading\n", out);
-  } else {
+  } else if (!known || app == 0) {
     close(input);
     input = -1;
   }
@@ -410,11 +565,7 @@ int run(const char* steam_root, bool chat, const char* appid, bool once) {
   std::string people;
   bool changed = known;
   // Names arrive shortly after the first question.
-  gint64 next = g_get_monotonic_time() + (once ? 0 : G_USEC_PER_SEC);
-  if (once) {
-    friends.people();
-    next += G_USEC_PER_SEC;
-  }
+  gint64 next = g_get_monotonic_time() + G_USEC_PER_SEC;
 
   int idle_wakes = 0;
   while (true) {
@@ -439,7 +590,6 @@ int run(const char* steam_root, bool chat, const char* appid, bool once) {
       if (now >= next) {
         const std::string latest = friends.people();
         if (latest != people) std::fprintf(out, "friends %s\n", latest.c_str());
-        if (once) _exit(0);
         people = latest;
         changed = false;
         next = now + kPeopleInterval;
@@ -459,7 +609,7 @@ int run(const char* steam_root, bool chat, const char* appid, bool once) {
       // Skip the library's exit handlers, Steam is already gone.
       _exit(0);
     }
-    if (commanded && !read_commands(input, &commands, &friends, reading, out)) {
+    if (commanded && !read_commands(input, &commands, &friends, app, out)) {
       // Steam takes this for the game, so never stay longer than needed.
       if (reading) _exit(0);
       close(input);
@@ -474,18 +624,138 @@ int run(const char* steam_root, bool chat, const char* appid, bool once) {
 // What Tintcade may ask for. Steam answers these for the user it is signed in
 // as, so nothing else gets through.
 constexpr const char* kMethods[] = {
+    "Community.DeleteCommentFromThread#1",
+    "Community.GetCommentThread#1",
+    "Community.PostCommentToThread#1",
     "Player.AddFriend#1",  // Also accepts a request.
     "Player.RemoveFriend#1",  // Also turns one down.
+    "Player.IgnoreFriend#1",  // Blocks, or no longer.
     "Player.GetEmoticonList#1",
+    // What a profile shows, and which lobby the user is in.
+    "Player.GetPlayerLinkDetails#1",
+    "Player.GetProfileItemsEquipped#1",
+    "Player.GetProfileCustomization#1",
+    "Player.GetFavoriteBadge#1",
+    "Player.GetOwnedGames#1",
+    "Player.GetTopAchievementsForGames#1",
+    "Player.GetAchievementsProgress#1",
     "FriendMessages.GetRecentMessages#1",
     "FriendMessages.GetActiveMessageSessions#1",
     "FriendMessages.SendMessage#1",
+    "ChatRoom.GetMyChatRoomGroups#1",
+    "ChatRoom.GetChatRoomGroupState#1",
+    "ChatRoom.GetMessageHistory#1",
+    "ChatRoom.SendChatMessage#1",
+    "ChatRoom.LeaveChatRoomGroup#1",
+    "ChatRoom.CreateChatRoomGroup#1",
+    "ChatRoom.RenameChatRoomGroup#1",
+    "ChatRoom.InviteFriendToChatRoomGroup#1",
+    "ChatRoom.CreateChatRoom#1",
+    "ChatRoom.RenameChatRoom#1",
+    "ChatRoom.DeleteChatRoom#1",
+    // Favourite friends, categories and quick invite links.
+    "FriendsList.GetFavorites#1",
+    "FriendsList.SetFavorites#1",
+    "FriendsList.GetCategories#1",
+    "UserAccount.GetFriendInviteTokens#1",
+    "UserAccount.CreateFriendInviteToken#1",
+    "UserAccount.RevokeFriendInviteToken#1",
+    "UserAccount.ViewFriendInviteToken#1",
+    "UserAccount.RedeemFriendInviteToken#1",
+    // The collections of Steam's library.
+    "CloudConfigStore.Download#1",
+    "CloudConfigStore.Upload#1",
+    // A picture for a chat.
+    "Cloud.BeginUGCUpload#1",
+    "Cloud.CommitUGCUpload#1",
+    "Cloud.GetFileDetails#1",
+    // What Steam keeps for a game. Only the list is read.
+    "Cloud.EnumerateUserFiles#1",
+    "Wishlist.GetWishlist#1",
+    "Wishlist.AddToWishlist#1",
+    "Wishlist.RemoveFromWishlist#1",
+    "PublishedFile.QueryFiles#1",
+    "PublishedFile.GetDetails#1",
+    "PublishedFile.GetUserFiles#1",
+    "PublishedFile.AreFilesInSubscriptionList#1",
+    "PublishedFile.Subscribe#1",
+    "PublishedFile.Unsubscribe#1",
+    "PublishedFile.Vote#1",
+    "PublishedFile.GetUserVoteSummary#1",
+    "PublishedFile.SetSubscriptionListFromCollection#1",
+    "FamilyGroups.GetFamilyGroupForUser#1",
+    "FamilyGroups.GetSharedLibraryApps#1",
     "Econ.GetInventoryItemsWithDescriptions#1",
+    "UserReviews.CheckCanUserWriteReview#1",
+    "UserReviews.GetIndividualRecommendations#1",
+    "UserReviews.Update#1",
+    "UserReviews.GetFriendsRecommendedApp#1",
+    "Checkout.GetFriendOwnershipForGifting#1",
+    "AccountCart.AddItemsToCart#1",
+    "AccountCart.GetCart#1",
+    "AccountCart.RemoveItemFromCart#1",
+    "AccountCart.ModifyLineItem#1",  // Only what a gift says.
+    // Keys, free games, and what the user follows, hides or keeps to themselves.
+    "Store.RegisterCDKey#1",
+    "Store.GetGamesFollowed#1",
+    "StorePreferences.GetIgnoreList#1",
+    "Checkout.AddFreeLicense#1",
+    "AccountPrivateApps.GetPrivateAppList#1",
+    "AccountPrivateApps.ToggleAppPrivacy#1",
+    "SteamNotification.GetSteamNotifications#1",
+    "SteamNotification.GetPreferences#1",
+    "SteamNotification.SetPreferences#1",
+    // Who plays a game, how achievements compare and what friends did.
+    "Player.GetFriendsGameplayInfo#1",
+    "Player.GetUserAchievements#1",
+    "Player.GetGameAchievements#1",
+    "UserNews.GetUserNews#1",
+    // The look of the user's own profile, and their badges.
+    "Player.GetProfileItemsOwned#1",
+    "Player.GetProfileThemesAvailable#1",
+    "Player.SetAvatarFrame#1",
+    "Player.SetAnimatedAvatar#1",
+    "Player.SetProfileBackground#1",
+    "Player.SetMiniProfileBackground#1",
+    "Player.SetProfileTheme#1",
+    "Player.SetFavoriteBadge#1",
+    "Player.GetGameBadgeLevels#1",
+    "Quest.GetCommunityItemDefinitions#1",
+    "Quest.GetCommunityInventory#1",
+    "LoyaltyRewards.GetSummary#1",
+    "LoyaltyRewards.QueryRewardItems#1",
+    "LoyaltyRewards.RedeemPoints#1",
+    // Awards for reviews, paid with points.
+    "LoyaltyRewards.GetReactionConfig#1",
+    "LoyaltyRewards.GetReactions#1",
+    "LoyaltyRewards.AddReaction#1",
+    // The family and its children.
+    "FamilyGroups.GetPlaytimeSummary#1",
+    "FamilyGroups.GetPurchaseRequests#1",
+    "FamilyGroups.RespondToRequestedPurchase#1",
+    "Parental.GetParentalSettings#1",
+    "Parental.SetParentalSettings#1",
+    "Parental.GetRequests#1",
+    "Parental.ApprovePlaytime#1",
+    "Parental.ApproveFeatureAccess#1",
+    // Downloads on the user's other computers.
+    "ClientComm.GetAllClientLogonInfo#1",
+    "ClientComm.GetClientAppList#1",
+    "ClientComm.InstallClientApp#1",
+    "ClientComm.EnableOrDisableDownloads#1",
+    "Playtest.GetUserStatus#1",
+    "Playtest.RequestInvite#1",
+    // The Steam Awards.
+    "StoreSales.GetVoteDefinitions#1",
+    "StoreSales.GetUserVotes#1",
+    "StoreSales.SetVote#1",
     "UserAccount.GetClientWalletDetails#1",
 };
 // Steam answers nothing to these.
 constexpr const char* kNotices[] = {
     "FriendMessages.AckMessage#1",  // A conversation was read.
+    "ChatRoom.AckChatMessage#1",
+    "SteamNotification.MarkNotificationsRead#1",
 };
 constexpr gint64 kAnswerTime = 15 * G_USEC_PER_SEC;
 
@@ -499,12 +769,33 @@ class Service {
     void* client = create != nullptr ? create("SteamClient020", nullptr) : nullptr;
     if (client == nullptr) return false;
     // GetISteamGenericInterface
-    messages_ = call<void*>(client, 12, steam.user, steam.pipe,
+    messages_ = steam_call<void*>(client, 12, steam.user, steam.pipe,
                             "STEAMUNIFIEDMESSAGES_INTERFACE_VERSION001");
+    apps_ = steam_call<void*>(client, 12, steam.user, steam.pipe,
+                        "STEAMAPPS_INTERFACE_VERSION008");
     return messages_ != nullptr;
   }
 
   bool waiting() const { return !asked_.empty(); }
+
+  // Which of the apps in "<appid> <appid>..." the user has, as {"apps": [...]}.
+  std::string owned(const std::string& line) {
+    if (apps_ == nullptr) return "null";
+    std::string out;
+    const char* at = line.c_str();
+    while (*at != '\0') {
+      gchar* end = nullptr;
+      const auto app = static_cast<uint32_t>(g_ascii_strtoull(at, &end, 10));
+      if (end == at) break;
+      at = end;
+      while (*at == ' ') ++at;
+      // BIsSubscribedApp
+      if (app != 0 && steam_call<bool>(apps_, 6, app)) {
+        out += (out.empty() ? "" : ",") + std::to_string(app);
+      }
+    }
+    return "{\"apps\":[" + out + "]}";
+  }
 
   // "call <number> <method> <base64>"
   void ask(const std::string& line, FILE* out) {
@@ -516,7 +807,7 @@ class Service {
         gsize size = 0;
         guchar* body = g_base64_decode(parts[3], &size);
         // SendMethod
-        handle = call<uint64_t>(messages_, 0, method,
+        handle = steam_call<uint64_t>(messages_, 0, method,
                                 static_cast<const void*>(body),
                                 static_cast<uint32_t>(size), uint64_t{0});
         g_free(body);
@@ -527,7 +818,7 @@ class Service {
         gsize size = 0;
         guchar* body = g_base64_decode(parts[3], &size);
         // SendNotification
-        noticed = call<bool>(messages_, 4, method, static_cast<const void*>(body),
+        noticed = steam_call<bool>(messages_, 4, method, static_cast<const void*>(body),
                              static_cast<uint32_t>(size));
         g_free(body);
       }
@@ -548,7 +839,7 @@ class Service {
       uint32_t size = 0;
       int result = 0;
       // GetMethodResponseInfo
-      const bool done = call<bool>(messages_, 1, asked.handle, &size, &result);
+      const bool done = steam_call<bool>(messages_, 1, asked.handle, &size, &result);
       if (!done && g_get_monotonic_time() < asked.until) {
         ++i;
         continue;
@@ -557,11 +848,11 @@ class Service {
       if (!done) result = 0;
       // GetMethodResponseData
       if (done && size > 0 &&
-          !call<bool>(messages_, 2, asked.handle, static_cast<void*>(body.data()),
+          !steam_call<bool>(messages_, 2, asked.handle, static_cast<void*>(body.data()),
                       size, false)) {
         result = 0;
       }
-      call<bool>(messages_, 3, asked.handle);  // ReleaseMethod
+      steam_call<bool>(messages_, 3, asked.handle);  // ReleaseMethod
       gchar* text = g_base64_encode(body.data(), done ? size : 0);
       std::fprintf(out, "answer %s %d %s\n", asked.number.c_str(), result, text);
       g_free(text);
@@ -577,6 +868,7 @@ class Service {
   };
 
   void* messages_ = nullptr;
+  void* apps_ = nullptr;
   std::vector<Asked> asked_;
 };
 
@@ -591,11 +883,18 @@ int steam_service_run(const char* steam_root) {
   Service service;
   if (!service.start(steam)) _exit(4);
   std::fputs("service\n", out);
+  FriendChat friends;
+  const bool known = friends.start(steam.library, steam.pipe, steam.user);
+  SteamApps apps;
+  apps.start(steam.library, steam.pipe, steam.user);
+  SteamRemote remote;
+  remote.start(steam.library, steam.pipe);
   std::string lines;
   while (true) {
     CallbackMessage message{};
     while (steam.get(steam.pipe, &message)) {
       const bool closing = message.callback == kSteamClosing;
+      remote.heard(message.callback, message.data, message.size);
       steam.release(steam.pipe);
       if (closing) _exit(0);
     }
@@ -618,16 +917,53 @@ int steam_service_run(const char* steam_root) {
     if (length <= 0) _exit(0);
     lines.append(buffer, static_cast<size_t>(length));
     for (size_t end; (end = lines.find('\n')) != std::string::npos;) {
-      service.ask(lines.substr(0, end), out);
+      const std::string line = lines.substr(0, end);
+      // "do <number> <verb> <arguments>"
+      if (const size_t verb = line.find(' ', 3);
+          line.compare(0, 3, "do ") == 0 && verb != std::string::npos) {
+        const std::string wanted = line.substr(verb + 1);
+        const std::string answer = wanted.compare(0, 6, "owned ") == 0
+                                       ? service.owned(wanted.substr(6))
+                                   : SteamRemote::knows(wanted) ? remote.ask(wanted)
+                                   : wanted != "people" ? apps.ask(wanted)
+                                   : known            ? friends.people()
+                                                      : "null";
+        std::fprintf(out, "did %s %s\n", line.substr(3, verb - 3).c_str(),
+                     answer.c_str());
+      } else {
+        service.ask(line, out);
+      }
       lines.erase(0, end + 1);
     }
   }
 }
 
-int steam_events_run(const char* steam_root, bool chat, const char* appid) {
-  return run(steam_root, chat, appid, false);
+int steam_events_run(const char* steam_root, bool chat, const char* appid,
+                     uint32_t playing) {
+  return run(steam_root, chat, appid, playing);
 }
 
-int steam_friends_print(const char* steam_root) {
-  return run(steam_root, false, nullptr, true);
+int steam_state_run(const char* steam_root, int state) {
+  FILE* out = nullptr;
+  int input = -1;
+  if (state < 0 || state > 7 || !take_streams(&out, &input)) return 1;
+  Connection steam;
+  if (!connect_steam(steam_root, nullptr, input, &steam)) return 1;
+  FriendChat friends;
+  if (!friends.start(steam.library, steam.pipe, steam.user) ||
+      !friends.set_state(steam.library, steam.pipe, steam.user, state)) {
+    _exit(4);
+  }
+  const auto wait = [&](int tenths) {
+    for (int i = 0; i < tenths && friends.state() != state; ++i) usleep(100000);
+    return friends.state() == state;
+  };
+  // Steam's browser takes care of it where it runs.
+  if (!wait(10) &&
+      send_status(steam.library, steam.pipe, steam.user, friends.self(), state)) {
+    wait(40);
+  }
+  std::fprintf(out, "state %d\n", friends.state());
+  std::fflush(out);
+  _exit(0);
 }

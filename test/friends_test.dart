@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tintcade/friends.dart';
 import 'package:tintcade/pages/friends.dart';
+import 'package:tintcade/pages/reader.dart';
 import 'package:tintcade/steam.dart';
 
 const _me = '76561190000000001';
@@ -53,16 +54,35 @@ class _FakeChat implements SteamChat {
 }
 
 const SteamPeople _people = (
+  me: 1,
   friends: [
     SteamPerson(id: _mira, name: 'Mira', state: 1, app: 480, lobby: '12'),
     SteamPerson(id: _juno, name: 'Juno'),
   ],
   requests: [SteamPerson(id: _wren, name: 'Wren')],
   sent: [],
+  blocked: [],
   recent: [SteamPerson(id: _quill, name: 'Quill', app: 480, met: 100)],
 );
 
-FriendsModel _model(_FakeChat chat, {SteamPeople? people = _people}) =>
+SteamNotice notice(int type, String id) => (
+      id: id,
+      type: type,
+      title: 'Steam',
+      body: 'Notice $id',
+      icon: 'info',
+      at: DateTime(2027),
+    );
+
+FriendsModel _model(
+  _FakeChat chat, {
+  SteamPeople? people = _people,
+  int trades = 0,
+  Future<int> Function(int state)? changeState,
+  SteamServiceCall? groups,
+  SteamServiceCall? lists,
+  SteamSocialRun? change,
+}) =>
     FriendsModel(
       loadPeople: () async => people,
       loadSocial: () async => null,
@@ -70,6 +90,19 @@ FriendsModel _model(_FakeChat chat, {SteamPeople? people = _people}) =>
       loadAvatars: (_) async => const {},
       loadAccount: () async => const SteamAccount(id: _me, name: 'Me', avatar: ''),
       openChat: (_) async => chat,
+      loadNotices: () async => [
+        for (var i = 0; i < trades; i++) notice(steamTradeNotice, 'trade-$i'),
+      ],
+      changeState: changeState ?? (state) async => state,
+      signIn: (me) async => me,
+      groupChats: SteamGroups(groups ?? (_, _) async => protoDecode(protoEncode(const {}))),
+      lists: SteamFriendLists(
+        lists ?? (_, _) async => protoDecode(protoEncode(const {})),
+        change ?? (_) async {},
+        Duration.zero,
+      ),
+      loadProfiles: (ids) async =>
+          {for (final id in ids) id: (name: 'Stranger', avatar: '')},
     );
 
 Future<void> _show(
@@ -88,6 +121,7 @@ Future<void> _show(
         connected: connected,
         steamSource: 'existing',
         onStores: () {},
+        activity: (_) => const SizedBox(),
       ),
     ),
   ));
@@ -106,6 +140,86 @@ Future<void> _rightClick(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  setUp(() => readerLinks.profile = (_) async => const {});
+
+  testWidgets('favourites and categories have a place of their own',
+      (tester) async {
+    const mira = '76561198000000002';
+    const juno = '76561198000000003';
+    int account(String id) => int.parse(steamAccountIdFromId64(id)!);
+    final asked = <(String, Map<int, Object>)>[];
+    final changes = <List<String>>[];
+    final model = _model(
+      _FakeChat(),
+      people: (
+        me: 1,
+        friends: const [
+          SteamPerson(id: mira, name: 'Mira', state: 1, app: 480),
+          SteamPerson(id: juno, name: 'Juno'),
+        ],
+        requests: const <SteamPerson>[],
+        sent: const <SteamPerson>[],
+        blocked: const <SteamPerson>[],
+        recent: const <SteamPerson>[],
+      ),
+      lists: (method, fields) async {
+        asked.add((method, fields));
+        return protoDecode(protoEncode(switch (method) {
+          'FriendsList.GetCategories' => {
+              1: [
+                // Named like a part of the list that is there anyway.
+                {1: 7, 2: 'Playing', 3: account(juno)},
+              ],
+            },
+          _ => const {},
+        }));
+      },
+      change: (words) async => changes.add(words),
+    );
+    await _show(tester, model);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Playing · 1'), findsNWidgets(2));
+    expect(find.text('Juno'), findsOneWidget);
+
+    await _rightClick(tester, find.text('Mira'));
+    await tester.tap(find.text('Add to favourites'));
+    await tester.pumpAndSettle();
+    expect(asked.last.$1, 'FriendsList.SetFavorites');
+    expect(asked.last.$2[1], [
+      {1: account(mira)},
+    ]);
+    expect(find.text('Favourites · 1'), findsOneWidget);
+    expect(find.text('Playing · 1'), findsOneWidget);
+
+    await _rightClick(tester, find.text('Mira'));
+    await tester.tap(find.text('Categories'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Playing'));
+    await tester.pumpAndSettle();
+    expect(changes.single, ['group-member', '7', mira, '1']);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    await _done(tester, model);
+  });
+
+  testWidgets('changes how friends see the user', (tester) async {
+    final chosen = <int>[];
+    final model = _model(_FakeChat(), changeState: (state) async {
+      chosen.add(state);
+      return state;
+    });
+    await _show(tester, model);
+    await tester.tap(find.text('Online').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Do not disturb'));
+    await tester.pumpAndSettle();
+    expect(chosen, [2]);
+    expect(model.ownState, 2);
+    expect(find.text('Do not disturb'), findsOneWidget);
+    await _done(tester, model);
+  });
+
   testWidgets('lists friends in groups and opens a conversation',
       (tester) async {
     final chat = _FakeChat();
@@ -182,6 +296,19 @@ void main() {
     await tester.tapAt(const Offset(1200, 10));
     await tester.pumpAndSettle();
     await _done(tester, model);
+  });
+
+  testWidgets('friends can be traded with, and new offers are shown',
+      (tester) async {
+    final model = _model(_FakeChat(), trades: 2);
+    await _show(tester, model);
+    expect(find.text('2 trade offers'), findsOneWidget);
+    await tester.tap(find.text('Mira').first, buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    expect(find.text('Trade items in the browser'), findsOneWidget);
+    // No game runs that Steam could invite to.
+    expect(find.text('Invite to game'), findsNothing);
+    model.dispose();
   });
 
   testWidgets('a new message is marked until it is read', (tester) async {

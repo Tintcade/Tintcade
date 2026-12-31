@@ -1,10 +1,10 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../game_library.dart';
 import '../notifications.dart';
 import '../platform.dart' show errorText;
@@ -82,22 +82,10 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
       final descriptor = await ui.ImageDescriptor.encoded(buffer);
       descriptor.dispose();
       buffer.dispose();
-      final lower = path.toLowerCase();
-      final mime = lower.endsWith('.png')
-          ? 'image/png'
-          : (lower.endsWith('.jpg') || lower.endsWith('.jpeg'))
-              ? 'image/jpeg'
-              : lower.endsWith('.webp')
-                  ? 'image/webp'
-                  : lower.endsWith('.gif')
-                      ? 'image/gif'
-                      : lower.endsWith('.bmp')
-                          ? 'image/bmp'
-                          : 'application/octet-stream';
-      final dataUrl = 'data:$mime;base64,${base64Encode(bytes)}';
+      final url = await keepOwnArt(bytes);
       if (!mounted) return;
       setState(() {
-        _art.set(slot, dataUrl);
+        _art.set(slot, url);
       });
     } catch (_) {
       notifications.notify(
@@ -217,7 +205,7 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
       child: Center(
-        child: Text(
+        child: CssText(
           message,
           textAlign: TextAlign.center,
           style: gs(16, color: C.onSurfaceVariant),
@@ -251,7 +239,7 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
           if (mounted && _tab == 'sgdb') _loadSgdb();
         });
       }
-      return const Padding(
+      return Padding(
         padding: EdgeInsets.symmetric(vertical: 48),
         child: Center(
           child: SizedBox(
@@ -306,135 +294,138 @@ class ArtEditorDialogState extends State<ArtEditorDialog> {
     final nameValid = _name.text.trim().isNotEmpty;
     final canSave = nameValid && !_saving && _reading == 0;
 
-    return PopDialog(
-      backgroundColor: C.surfaceContainer,
-      elevation: 0,
-      shadowColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(S.xl),
-      ),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          maxWidth: 660,
-          minHeight: 640,
-          maxHeight: 640,
+    return PopScope(
+      canPop: !_saving,
+      child: PopDialog(
+        backgroundColor: C.surfaceContainer,
+        elevation: 0,
+        shadowColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(S.xl),
         ),
-        child: Shortcuts(
-          shortcuts: const <ShortcutActivator, Intent>{
-            SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
-          },
-          child: Actions(
-            actions: <Type, Action<Intent>>{
-              DismissIntent: CallbackAction<DismissIntent>(
-                onInvoke: (_) {
-                  if (!_saving) Navigator.of(context).pop();
-                  return null;
-                },
-              ),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: 660,
+            minHeight: 640,
+            maxHeight: 640,
+          ),
+          child: Shortcuts(
+            shortcuts: const <ShortcutActivator, Intent>{
+              SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
             },
-            child: Focus(
-              autofocus: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 18, 24, 12),
-                    child: Text(
-                      'Manage Art',
-                      style: gs(24, weight: 700, color: C.onSurface),
+            child: Actions(
+              actions: <Type, Action<Intent>>{
+                DismissIntent: CallbackAction<DismissIntent>(
+                  onInvoke: (_) {
+                    if (!_saving) Navigator.of(context).pop();
+                    return null;
+                  },
+                ),
+              },
+              child: Focus(
+                autofocus: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 18, 24, 12),
+                      child: CssText(
+                        'Manage Art',
+                        style: gs(24, weight: 700, color: C.onSurface),
+                      ),
                     ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Game name',
-                            style: gs(16, color: C.onSurface)),
-                        const SizedBox(height: 6),
-                        TextField(
-                          controller: _name,
-                          enabled: !_saving,
-                          maxLength: 100,
-                          style: gs(16, color: C.onSurface),
-                          decoration: InputDecoration(
-                            counterText: '',
-                            filled: true,
-                            fillColor: C.surfaceContainerLow,
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 10),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(S.s),
-                              borderSide: const BorderSide(
-                                  color: C.outline, width: 1),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(S.s),
-                              borderSide: const BorderSide(
-                                  color: C.primary, width: 2),
-                            ),
-                            disabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(S.s),
-                              borderSide: const BorderSide(
-                                  color: C.outlineVariant, width: 1),
-                            ),
-                          ),
-                          onChanged: (_) => setState(() {}),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final tab in _artTabs)
-                          ChipButton(
-                            label: tab.$2,
-                            selected: _tab == tab.$1,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          CssText('Game name',
+                              style: gs(16, color: C.onSurface)),
+                          const SizedBox(height: 6),
+                          TextField(
+                            controller: _name,
                             enabled: !_saving,
-                            onTap: () => _selectTab(tab.$1),
+                            maxLength: 100,
+                            style: gs(16, color: C.onSurface),
+                            decoration: InputDecoration(
+                              counterText: '',
+                              filled: true,
+                              fillColor: C.surfaceContainerLow,
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 10),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(S.s),
+                                borderSide: BorderSide(
+                                    color: C.outline, width: 1),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(S.s),
+                                borderSide: BorderSide(
+                                    color: C.primary, width: 2),
+                              ),
+                              disabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(S.s),
+                                borderSide: BorderSide(
+                                    color: C.outlineVariant, width: 1),
+                              ),
+                            ),
+                            onChanged: (_) => setState(() {}),
                           ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  Expanded(child: _content()),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 24, vertical: 18),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        Opacity(
-                          opacity: _saving ? 0.45 : 1,
-                          child: CssButton(
-                            label: 'Cancel',
-                            kind: CssButtonKind.text,
-                            onTap: _saving
-                                ? null
-                                : () => Navigator.of(context).pop(),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Opacity(
-                          opacity: canSave ? 1 : 0.45,
-                          child: CssButton(
-                            label: _saving ? 'Saving…' : 'Save',
-                            kind: CssButtonKind.filled,
-                            onTap: canSave ? _submit : null,
-                          ),
-                        ),
-                      ],
+                    const SizedBox(height: 14),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final tab in _artTabs)
+                            ChipButton(
+                              label: tab.$2,
+                              selected: _tab == tab.$1,
+                              enabled: !_saving,
+                              onTap: () => _selectTab(tab.$1),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 12),
+                    Expanded(child: _content()),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 24, vertical: 18),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Opacity(
+                            opacity: _saving ? 0.45 : 1,
+                            child: CssButton(
+                              label: 'Cancel',
+                              kind: CssButtonKind.text,
+                              onTap: _saving
+                                  ? null
+                                  : () => Navigator.of(context).pop(),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Opacity(
+                            opacity: canSave ? 1 : 0.45,
+                            child: CssButton(
+                              label: _saving ? 'Saving…' : 'Save',
+                              kind: CssButtonKind.filled,
+                              onTap: canSave ? _submit : null,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

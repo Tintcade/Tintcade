@@ -1,19 +1,27 @@
 import 'dart:async';
+import 'dart:io' show File, FileSystemException;
+import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../art_cache.dart';
 import '../friends.dart';
+import '../open_files.dart';
 import '../notifications.dart';
-import '../platform.dart' show errorText, openExternalUrl;
+import '../platform.dart' show errorText, pickFile;
 import '../profile_sidebar/parts.dart' show ProfileAvatar, ProfileFriendRow, ProfileIconButton;
 import '../smooth_scroll.dart';
 import '../steam.dart';
 import '../tokens.dart';
 import '../widgets.dart';
-
-const _addFriendUrl = 'https://steamcommunity.com/my/friends/add';
+import 'dialogs/activity_dialog.dart';
+import 'dialogs/family_dialog.dart';
+import 'dialogs/add_friend_dialog.dart';
+import 'dialogs/friend_lists_dialog.dart';
+import 'friend_panel.dart';
+import 'reader.dart';
 
 String steamPersonName(SteamPerson person) =>
     person.nickname.isEmpty ? person.name : person.nickname;
@@ -25,51 +33,53 @@ Future<void> showFriendMenu(
   required String id,
   VoidCallback? onMessage,
   VoidCallback? onJoin,
+  VoidCallback? onInvite,
+  VoidCallback? onTogether,
+  VoidCallback? onFavorite,
+  bool favorite = false,
+  VoidCallback? onCategories,
+  bool trade = false,
   VoidCallback? onAccept,
   VoidCallback? onIgnore,
   VoidCallback? onAdd,
-}) async {
-  final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
-  final point = overlay.globalToLocal(at);
-  PopupMenuItem<VoidCallback> item(
-    String icon,
-    String label,
-    VoidCallback action,
-  ) =>
-      PopupMenuItem(
-        value: action,
-        height: 40,
-        child: Row(
-          children: [
-            SymbolIcon(icon, size: 20, color: C.onSurfaceVariant),
-            const SizedBox(width: 12),
-            Flexible(
-              child: Text(label, style: gs(14, color: C.onSurface)),
-            ),
-          ],
+  VoidCallback? onRename,
+  VoidCallback? onRemove,
+  VoidCallback? onBlock,
+  bool blocked = false,
+}) =>
+    showPopMenu(context, at, [
+      if (onMessage != null) ('chat', 'Message', onMessage),
+      if (onJoin != null) ('play_arrow', 'Join game', onJoin),
+      if (onInvite != null)
+        ('sports_esports', 'Invite to game', onInvite),
+      if (onTogether != null)
+        ('computer', 'Invite to Remote Play Together', onTogether),
+      if (trade)
+        (
+          'swap_horiz',
+          'Trade items in the browser',
+          () => unawaited(showInBrowser(steamTradeUrl(id))),
         ),
-      );
-  final picked = await showMenu<VoidCallback>(
-    context: context,
-    position: RelativeRect.fromRect(point & Size.zero, Offset.zero & overlay.size),
-    color: C.surfaceContainerHighest,
-    surfaceTintColor: Colors.transparent,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(S.l)),
-    items: [
-      if (onMessage != null) item('chat', 'Message', onMessage),
-      if (onJoin != null) item('play_arrow', 'Join game', onJoin),
-      if (onAccept != null) item('check', 'Accept request', onAccept),
-      if (onIgnore != null) item('close', 'Ignore request', onIgnore),
-      if (onAdd != null) item('person_add', 'Add as friend', onAdd),
-      item(
-        'open_in_new',
-        'View Steam profile',
-        () => unawaited(openExternalUrl(steamProfileUrl(id))),
+      if (onAccept != null) ('check', 'Accept request', onAccept),
+      if (onIgnore != null) ('close', 'Ignore request', onIgnore),
+      if (onAdd != null) ('person_add', 'Add as friend', onAdd),
+      (
+        'account_circle',
+        'View profile',
+        () => unawaited(openSteamProfile(context, id)),
       ),
-    ],
-  );
-  picked?.call();
-}
+      if (onFavorite != null)
+        (
+          'favorite',
+          favorite ? 'Remove from favourites' : 'Add to favourites',
+          onFavorite,
+        ),
+      if (onCategories != null) ('sell', 'Categories', onCategories),
+      if (onRename != null) ('edit', 'Change nickname', onRename),
+      if (onRemove != null) ('delete', 'Remove friend', onRemove),
+      if (onBlock != null)
+        ('block', blocked ? 'Unblock' : 'Block', onBlock),
+    ]);
 
 /// The friends on Steam, and the conversation with one of them.
 class FriendsView extends StatefulWidget {
@@ -79,7 +89,13 @@ class FriendsView extends StatefulWidget {
     required this.connected,
     required this.steamSource,
     required this.onStores,
+    this.activity = _activity,
   });
+
+  static Widget _activity(FriendsModel model) => ActivityList(model: model);
+
+  /// What friends did lately.
+  final Widget Function(FriendsModel model) activity;
 
   final FriendsModel model;
 
@@ -92,13 +108,68 @@ class FriendsView extends StatefulWidget {
   State<FriendsView> createState() => _FriendsViewState();
 }
 
-typedef _Entry = ({String heading, int count, SteamPerson? person});
+/// How friends see the user, and the way to change it.
+class _OwnStatus extends StatelessWidget {
+  const _OwnStatus({required this.state, required this.onChange});
+
+  final int state;
+  final ValueChanged<int> onChange;
+
+  Future<void> _choose(BuildContext context) async {
+    final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final button = context.findRenderObject()! as RenderBox;
+    final place = button.localToGlobal(Offset(0, button.size.height + 4),
+        ancestor: overlay);
+    final picked = await showMenu<int>(
+      context: context,
+      position:
+          RelativeRect.fromRect(place & button.size, Offset.zero & overlay.size),
+      color: C.surfaceContainerHighest,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(S.l)),
+      items: [
+        for (final MapEntry(key: value, value: name) in steamOwnStates.entries)
+          PopupMenuItem(
+            value: value,
+            height: 40,
+            child: CssText(
+              name,
+              style: gs(14,
+                  weight: value == state ? 700 : 400, color: C.onSurface),
+            ),
+          ),
+      ],
+    );
+    if (picked != null && picked != state) onChange(picked);
+  }
+
+  @override
+  Widget build(BuildContext context) => CssButton(
+        label: steamOwnStates[state] ?? 'Online',
+        icon: 'keyboard_arrow_down',
+        iconSize: 20,
+        kind: CssButtonKind.tonal,
+        onTap: () => unawaited(_choose(context)),
+      );
+}
+
+typedef _Entry = ({
+  /// The part of the list it is in, and what that is called.
+  String heading,
+  String title,
+  int count,
+  SteamPerson? person,
+  (SteamGroup, SteamRoom)? room,
+});
 
 class _FriendsViewState extends State<FriendsView> {
   final _search = TextEditingController();
   final _scroll = SmoothScrollController();
-  final _folded = {'Offline', 'Recently played with'};
+  final _folded = {'Offline', 'Recently played with', 'Blocked'};
   bool _opening = false;
+
+  /// What the headings of the user's own categories start with.
+  static const _category = 'category:';
 
   @override
   void dispose() {
@@ -136,7 +207,7 @@ class _FriendsViewState extends State<FriendsView> {
         for (final person in people.friends.toList()..sort(byName))
           if (person.name.toLowerCase().contains(query) ||
               person.nickname.toLowerCase().contains(query))
-            (heading: '', count: 0, person: person),
+            (heading: '', title: '', count: 0, person: person, room: null),
       ];
     }
     final friends = {for (final person in people.friends) person.id: person};
@@ -147,34 +218,231 @@ class _FriendsViewState extends State<FriendsView> {
         chats.add(person);
       }
     }
-    final sorted = people.friends.toList()..sort(byName);
-    final groups = {
-      'Friend requests': model.requests,
-      'Chats': chats,
-      'Playing': sorted.where((person) => person.playing).toList(),
-      'Online': sorted
-          .where((person) => !person.playing && person.status != 'Offline')
-          .toList(),
-      'Offline': sorted
-          .where((person) => !person.playing && person.status == 'Offline')
-          .toList(),
-      'Recently played with': people.recent.take(20).toList(),
-    };
+    int around(SteamPerson person) => person.playing
+        ? 0
+        : person.status == 'Offline'
+            ? 2
+            : 1;
+    int byState(SteamPerson a, SteamPerson b) {
+      final state = around(a).compareTo(around(b));
+      return state != 0 ? state : byName(a, b);
+    }
+
+    final categories = model.categories;
+    // Those who are in a place of their own are not repeated below.
+    final placed = {for (final group in categories) ...group.members};
+    final sorted = [
+      for (final person in people.friends)
+        if (!model.isFavorite(person.id) && !placed.contains(person.id)) person,
+    ]..sort(byName);
+    final parts = <(String, String, List<SteamPerson>)>[
+      ('Friend requests', 'Friend requests', model.requests),
+      ('Chats', 'Chats', chats),
+      (
+        'Favourites',
+        'Favourites',
+        [
+          for (final person in people.friends)
+            if (model.isFavorite(person.id)) person,
+        ]..sort(byState),
+      ),
+      for (final group in categories)
+        (
+          '$_category${group.id}',
+          group.name,
+          [
+            for (final id in group.members) ?friends[id],
+          ]..sort(byState),
+        ),
+      for (final (state, name) in const ['Playing', 'Online', 'Offline'].indexed)
+        (name, name, [
+          for (final person in sorted)
+            if (around(person) == state) person,
+        ]),
+      (
+        'Recently played with',
+        'Recently played with',
+        people.recent.take(20).toList(),
+      ),
+      ('Blocked', 'Blocked', people.blocked.toList()..sort(byName)),
+    ];
+    final rooms = [
+      for (final group in model.groups)
+        for (final room in group.rooms) (group, room),
+    ];
+    const chatting = 'Group chats';
     return [
-      for (final MapEntry(key: name, value: members) in groups.entries)
-        if (members.isNotEmpty) ...[
-          (heading: name, count: members.length, person: null),
-          if (!_folded.contains(name))
+      if (rooms.isNotEmpty) ...[
+        (
+          heading: chatting,
+          title: chatting,
+          count: rooms.length,
+          person: null,
+          room: null,
+        ),
+        if (!_folded.contains(chatting))
+          for (final room in rooms)
+            (
+              heading: chatting,
+              title: chatting,
+              count: 0,
+              person: null,
+              room: room,
+            ),
+      ],
+      for (final (key, title, members) in parts)
+        // An empty category can still be renamed or deleted.
+        if (members.isNotEmpty || key.startsWith(_category)) ...[
+          (
+            heading: key,
+            title: title,
+            count: members.length,
+            person: null,
+            room: null,
+          ),
+          if (!_folded.contains(key))
             for (final person in members)
-              (heading: name, count: 0, person: person),
+              (heading: key, title: title, count: 0, person: person, room: null),
         ],
     ];
+  }
+
+  Future<bool> _sure(String title, String text, String action) =>
+      sureTo(context, title, text, action);
+
+  Future<void> _remove(SteamPerson person) async {
+    if (await _sure(
+      'Remove ${steamPersonName(person)}?',
+      'You will no longer be friends on Steam. They are not told.',
+      'Remove',
+    )) {
+      await widget.model.remove(person);
+    }
+  }
+
+  Future<void> _block(SteamPerson person, bool blocked) async {
+    if (blocked ||
+        await _sure(
+          'Block ${steamPersonName(person)}?',
+          'They can no longer message or invite you on Steam, and you are no '
+              'longer friends.',
+          'Block',
+        )) {
+      await widget.model.block(person, on: !blocked);
+    }
+  }
+
+  Future<void> _rename(SteamPerson person) async {
+    final name = await askName(
+      context,
+      title: 'Nickname for ${person.name}',
+      name: person.nickname,
+      hint: 'Only you see it. Empty removes it.',
+      empty: true,
+    );
+    if (name != null) await widget.model.rename(person, name);
+  }
+
+  Future<void> _together(int appid, SteamPerson person) async {
+    final off = await steamBrowserOff();
+    if (!mounted) return;
+    if (await _sure(
+      'Play together with ${steamPersonName(person)}?',
+      off
+          ? 'They see and play the game that runs here, without owning it. '
+              'Steam’s web helper starts for a moment to send the invite.'
+          : 'They see and play the game that runs here, without owning it. '
+              'Steam sends them an invite.',
+      'Invite',
+    )) {
+      await widget.model.playTogether(appid, person);
+    }
+  }
+
+  void _categoryMenu(int id, Offset at) {
+    final model = widget.model;
+    final group = model.categories.where((group) => group.id == id).firstOrNull;
+    if (group == null) return;
+    unawaited(showPopMenu(context, at, [
+      (
+        'edit',
+        'Rename category',
+        () async {
+          final name = await askName(
+            context,
+            title: 'Rename ${group.name}',
+            name: group.name,
+          );
+          if (name != null) await model.renameCategory(group, name);
+        },
+      ),
+      (
+        'delete',
+        'Delete category',
+        () async {
+          if (await _sure(
+            'Delete ${group.name}?',
+            'The friends in it stay your friends.',
+            'Delete',
+          )) {
+            await model.deleteCategory(group);
+          }
+        },
+      ),
+    ]));
+  }
+
+  void _groupMenu(SteamGroup group, Offset at) {
+    final model = widget.model;
+    unawaited(showPopMenu(context, at, [
+      (
+        'person_add',
+        'Invite friends',
+        () => unawaited(showDialog<void>(
+              context: context,
+              builder: (context) => GroupChatDialog(model: model, group: group),
+            )),
+      ),
+      (
+        'edit',
+        'Rename group',
+        () async {
+          final name = await askName(
+            context,
+            title: 'Rename ${group.name}',
+            name: group.name,
+          );
+          if (name != null) await model.renameGroup(group, name);
+        },
+      ),
+      (
+        'forum',
+        'Rooms',
+        () => unawaited(showDialog<void>(
+              context: context,
+              builder: (context) =>
+                  GroupRoomsDialog(model: model, group: group.id),
+            )),
+      ),
+      ('logout', 'Leave group', () => unawaited(_leave(group))),
+    ]));
+  }
+
+  Future<void> _leave(SteamGroup group) async {
+    if (await _sure(
+      'Leave ${group.name}?',
+      'You need an invite to come back.',
+      'Leave',
+    )) {
+      await widget.model.leaveGroup(group);
+    }
   }
 
   void _menu(SteamPerson person, Offset at, String group) {
     final model = widget.model;
     final request = group == 'Friend requests';
     final friend = model.isFriend(person.id);
+    final blocked = model.isBlocked(person.id);
     final invite = FriendsModel.inviteOf(person);
     unawaited(showFriendMenu(
       context,
@@ -184,13 +452,38 @@ class _FriendsViewState extends State<FriendsView> {
       onJoin: friend && invite != null
           ? () => unawaited(model.join(invite, person.id))
           : null,
+      onInvite: friend && SteamOverlaySession.canInvite
+          ? () => unawaited(model.invite(person))
+          : null,
+      onTogether: switch (steamPlayingApp) {
+        final appid? when friend && person.status != 'Offline' =>
+          () => unawaited(_together(appid, person)),
+        _ => null,
+      },
+      favorite: model.isFavorite(person.id),
+      onFavorite: friend
+          ? () => unawaited(
+              model.setFavorite(person, !model.isFavorite(person.id)))
+          : null,
+      onCategories: friend
+          ? () => unawaited(showDialog<void>(
+                context: context,
+                builder: (context) =>
+                    FriendCategoriesDialog(model: model, person: person),
+              ))
+          : null,
+      trade: friend,
       onAccept: request
           ? () => unawaited(model.answer(person, accept: true))
           : null,
       onIgnore: request
           ? () => unawaited(model.answer(person, accept: false))
           : null,
-      onAdd: !request && !friend
+      onRename: friend ? () => unawaited(_rename(person)) : null,
+      onRemove: friend ? () => unawaited(_remove(person)) : null,
+      onBlock: () => unawaited(_block(person, blocked)),
+      blocked: blocked,
+      onAdd: !request && !friend && !blocked
           ? () => unawaited(model.answer(person, accept: true))
           : null,
     ));
@@ -198,15 +491,29 @@ class _FriendsViewState extends State<FriendsView> {
 
   Widget _row(_Entry entry) {
     final model = widget.model;
+    if (entry.room case (final group, final room)?) {
+      final key = SteamGroups.key(room);
+      return ProfileFriendRow(
+        name: room.name,
+        status: room.name == group.name
+            ? '${group.members} members'
+            : group.name,
+        avatar: '',
+        selected: key == model.chatWith,
+        unread: model.isUnread(key),
+        onTap: () => model.open(key),
+        onMenu: (at) => _groupMenu(group, at),
+      );
+    }
     final person = entry.person;
     if (person == null) {
       final folded = _folded.contains(entry.heading);
-      return Pressable(
+      final heading = Pressable(
         onTap: () => setState(() {
           if (!_folded.remove(entry.heading)) _folded.add(entry.heading);
         }),
         focusRadius: S.s,
-        semanticLabel: '${entry.heading}, ${entry.count}',
+        semanticLabel: '${entry.title}, ${entry.count}',
         builder: (context, state) => SizedBox(
           height: 36,
           child: Padding(
@@ -214,8 +521,8 @@ class _FriendsViewState extends State<FriendsView> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    '${entry.heading} · ${entry.count}',
+                  child: CssText(
+                    '${entry.title} · ${entry.count}',
                     style: gs(13,
                         weight: 700,
                         color:
@@ -232,6 +539,12 @@ class _FriendsViewState extends State<FriendsView> {
           ),
         ),
       );
+      if (!entry.heading.startsWith(_category)) return heading;
+      final id = int.parse(entry.heading.substring(_category.length));
+      return GestureDetector(
+        onSecondaryTapUp: (tap) => _categoryMenu(id, tap.globalPosition),
+        child: heading,
+      );
     }
     final request = entry.heading == 'Friend requests';
     final friend = model.isFriend(person.id);
@@ -243,7 +556,7 @@ class _FriendsViewState extends State<FriendsView> {
       unread: friend && model.isUnread(person.id),
       onTap: friend
           ? () => model.open(person.id)
-          : () => unawaited(openExternalUrl(steamProfileUrl(person.id))),
+          : () => unawaited(openSteamProfile(context, person.id)),
       onMenu: (at) => _menu(person, at, entry.heading),
       onAccept: request
           ? () => unawaited(model.answer(person, accept: true))
@@ -259,9 +572,9 @@ class _FriendsViewState extends State<FriendsView> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const SymbolIcon('group', size: 48, color: C.outline),
+            SymbolIcon('group', size: 48, color: C.outline),
             const SizedBox(height: 16),
-            Text(
+            CssText(
               text,
               textAlign: TextAlign.center,
               style: gs(16, lineHeight: 24 / 16, color: C.onSurfaceVariant),
@@ -301,7 +614,7 @@ class _FriendsViewState extends State<FriendsView> {
       children: [
         SearchField(
           controller: _search,
-          hintText: 'Search friends',
+          hintText: tr('Search friends'),
           onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 8),
@@ -309,7 +622,7 @@ class _FriendsViewState extends State<FriendsView> {
           child: entries.isEmpty
               ? Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Text(
+                  child: CssText(
                     _search.text.trim().isEmpty
                         ? 'Friends you add on Steam show up here.'
                         : 'Nobody matches that name.',
@@ -331,7 +644,8 @@ class _FriendsViewState extends State<FriendsView> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SizedBox(
-            width: (constraints.maxWidth * 0.36).clamp(220.0, 340.0),
+            width: (constraints.maxWidth * (person == null ? .36 : .27))
+                .clamp(220.0, 340.0),
             child: _Card(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
               child: list,
@@ -339,24 +653,69 @@ class _FriendsViewState extends State<FriendsView> {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: _Card(
-              child: open.isEmpty
-                  ? _message('Pick a friend to chat with.')
-                  : _Chat(
+            child: open.isEmpty ||
+                    SteamGroups.isRoom(open) && model.findRoom(open) == null
+                ? _quiet()
+                : Column(
+                    children: [
+                      if (model.tabs.length > 1) ...[
+                        ChatTabs(model: model, tabs: [...model.tabs]),
+                        const SizedBox(height: 8),
+                      ],
+                      Expanded(child: _Card(child: _Chat(
                       key: ValueKey(open),
                       model: model,
                       id: open,
                       person: person,
-                      onMenu: person == null
-                          ? null
-                          : (at) => _menu(person, at, ''),
-                    ),
-            ),
+                      room: model.findRoom(open),
+                      onMenu: switch ((person, model.findRoom(open))) {
+                        (final person?, _) => (at) => _menu(person, at, ''),
+                        (_, (final group, _)) =>
+                          (at) => _groupMenu(group, at),
+                        _ => null,
+                      },
+                    ))),
+                    ],
+                  ),
           ),
+          if (person != null &&
+              constraints.maxWidth >= 1000 &&
+              !css.hidden('friend-panel')) ...[
+            const SizedBox(width: 12),
+            SizedBox(
+              width: 248,
+              child: FriendPanel(
+                key: ValueKey('panel-$open'),
+                model: model,
+                person: person,
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
+
+  /// What friends did, while no conversation is open.
+  Widget _quiet() => _Card(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            CssText(
+              'Pick a friend to chat with.',
+              style: gs(14, color: C.onSurfaceVariant),
+            ),
+            const SizedBox(height: 4),
+            CssText(
+              'Friend activity',
+              style: gs(20, weight: 500, lineHeight: 1.4, color: C.onSurface),
+            ),
+            const SizedBox(height: 8),
+            Expanded(child: widget.activity(widget.model)),
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -368,16 +727,87 @@ class _FriendsViewState extends State<FriendsView> {
           child: Row(
             children: [
               Expanded(
-                child: Text(
+                child: CssText(
                   'Friends',
-                  style: gs(32, lineHeight: 40 / 32, color: C.onSurface),
+                  style: gs(32,
+                      weight: 500,
+                      lineHeight: 40 / 32,
+                      letterSpacingEm: -0.035,
+                      color: C.onSurface),
                 ),
               ),
               if (widget.connected)
+                ListenableBuilder(
+                  listenable: widget.model,
+                  builder: (context, _) => switch (widget.model.ownState) {
+                    null => const SizedBox.shrink(),
+                    final state => _OwnStatus(
+                        state: state,
+                        onChange: (state) =>
+                            unawaited(widget.model.setOwnState(state)),
+                      ),
+                  },
+                ),
+              if (widget.connected)
+                ListenableBuilder(
+                  listenable: widget.model,
+                  builder: (context, _) => switch (widget.model.trades) {
+                    0 => ProfileIconButton(
+                        icon: 'swap_horiz',
+                        label: 'Trade offers on Steam\'s page',
+                        onTap: () =>
+                            unawaited(showInBrowser(steamTradeOffersUrl)),
+                      ),
+                    final count => CssButton(
+                        label: count == 1
+                            ? '1 trade offer'
+                            : '$count trade offers',
+                        icon: 'swap_horiz',
+                        iconSize: 20,
+                        kind: CssButtonKind.tonal,
+                        onTap: () =>
+                            unawaited(showInBrowser(steamTradeOffersUrl)),
+                      ),
+                  },
+                ),
+              if (widget.connected) ...[
+                ProfileIconButton(
+                  icon: 'timeline',
+                  label: 'Friend activity',
+                  onTap: () => unawaited(openSheet(
+                    context,
+                    'Friend activity',
+                    (context) => ActivityDialog(model: widget.model),
+                  )),
+                ),
+                ProfileIconButton(
+                  icon: 'family_restroom',
+                  label: 'Steam family',
+                  onTap: () => unawaited(openSheet(
+                    context,
+                    'Steam family',
+                    (context) => FamilyDialog(model: widget.model),
+                  )),
+                ),
+              ],
+              if (widget.connected)
+                ProfileIconButton(
+                  icon: 'forum',
+                  label: 'New group chat',
+                  onTap: () => unawaited(showDialog<void>(
+                    context: context,
+                    builder: (context) => GroupChatDialog(model: widget.model),
+                  )),
+                ),
+              if (widget.connected)
                 ProfileIconButton(
                   icon: 'person_add',
-                  label: 'Add a friend on Steam\'s page',
-                  onTap: () => unawaited(openExternalUrl(_addFriendUrl)),
+                  label: 'Add a friend',
+                  onTap: () => unawaited(showDialog<void>(
+                    context: context,
+                    builder: (context) =>
+                        AddFriendDialog(ownId: widget.model.user),
+                  )),
                 ),
             ],
           ),
@@ -416,9 +846,13 @@ class _Chat extends StatefulWidget {
     required this.id,
     required this.person,
     required this.onMenu,
+    this.room,
   });
 
   final FriendsModel model;
+
+  /// Set when it is one of a group's.
+  final (SteamGroup, SteamRoom)? room;
   final String id;
   final SteamPerson? person;
   final ValueChanged<Offset>? onMenu;
@@ -466,6 +900,75 @@ class _ChatState extends State<_Chat> {
     _focus.requestFocus();
   }
 
+  Future<void> _sendPicture() async {
+    if (_sending) return;
+    final Uint8List bytes;
+    try {
+      final path = await pickFile(
+        title: 'Choose a picture',
+        extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'],
+      );
+      if (path == null) return;
+      bytes = await File(path).readAsBytes();
+    } on FileSystemException {
+      notifications.notify(
+        title: 'Could not read the picture',
+        icon: 'error',
+      );
+      return;
+    } catch (error) {
+      notifications.notify(
+        title: 'Could not choose a picture',
+        body: errorText(error),
+        icon: 'error',
+      );
+      return;
+    }
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const CssText('Send this picture?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280, maxWidth: 420),
+              child: Image.memory(
+                bytes,
+                cacheWidth: 840,
+                errorBuilder: (_, _, _) =>
+                    const CssText('It cannot be shown here.'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            CssText(
+              'Steam keeps it, and anyone who has its address can see it.',
+              style: gs(14, color: C.onSurfaceVariant),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const CssText('Cancel'),
+          ),
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, true),
+            child: const CssText('Send'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _sending = true);
+    await widget.model.sendPicture(widget.id, bytes);
+    if (!mounted) return;
+    setState(() => _sending = false);
+    _focus.requestFocus();
+  }
+
   void _togglePicker() {
     setState(() => _picking = !_picking);
     if (_picking) unawaited(widget.model.loadStickers());
@@ -479,7 +982,9 @@ class _ChatState extends State<_Chat> {
 
   Widget _header() {
     final person = widget.person;
-    final name = person == null ? 'Steam friend' : steamPersonName(person);
+    final room = widget.room;
+    final name = room?.$2.name ??
+        (person == null ? 'Steam friend' : steamPersonName(person));
     final invite = person == null ? null : FriendsModel.inviteOf(person);
     return Row(
       children: [
@@ -497,15 +1002,17 @@ class _ChatState extends State<_Chat> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
+              CssText.raw(
                 name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: gs(16, weight: 500, color: C.onSurface),
               ),
-              if (person != null)
-                Text(
-                  widget.model.status(person),
+              if (person != null || room != null)
+                CssText(
+                  person == null
+                      ? '${room!.$1.name} · ${room.$1.members} members'
+                      : widget.model.status(person),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: gs(13, color: C.onSurfaceVariant),
@@ -536,7 +1043,7 @@ class _ChatState extends State<_Chat> {
         ProfileIconButton(
           icon: 'close',
           label: 'Close chat',
-          onTap: () => widget.model.open(''),
+          onTap: () => widget.model.closeTab(widget.id),
         ),
       ],
     );
@@ -546,7 +1053,7 @@ class _ChatState extends State<_Chat> {
     final lines = widget.model.lines;
     if (lines == null || lines.isEmpty) {
       return Center(
-        child: Text(
+        child: CssText(
           lines != null
               ? 'No messages yet. Say hello!'
               : widget.model.chatError.isEmpty
@@ -556,15 +1063,13 @@ class _ChatState extends State<_Chat> {
         ),
       );
     }
+    final authors = widget.model.authors;
+    String? author(int index) =>
+        authors != null && index >= 0 && index < authors.length
+            ? authors[index]
+            : null;
     final now = DateTime.now();
-    // Older ones are for lobbies that are most likely gone.
-    final invited = lines.lastIndexWhere(
-      (line) =>
-          !line.mine &&
-          now.millisecondsSinceEpoch ~/ 1000 - line.time <
-              const Duration(hours: 2).inSeconds &&
-          steamInvite(line.text) != null,
-    );
+    final invited = lines.lastIndexWhere(steamInviteOpen);
     return SelectionArea(
       child: ListView.builder(
         reverse: true,
@@ -582,6 +1087,7 @@ class _ChatState extends State<_Chat> {
           final next = index + 1 < lines.length ? lines[index + 1] : null;
           final ends = next == null ||
               next.mine != line.mine ||
+              author(index + 1) != author(index) ||
               next.time - line.time > 300;
           return Column(
             crossAxisAlignment:
@@ -591,10 +1097,19 @@ class _ChatState extends State<_Chat> {
                 Center(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(
+                    child: CssText(
                       chatDay(at, now),
                       style: gs(12, weight: 500, color: C.onSurfaceVariant),
                     ),
+                  ),
+                ),
+              if (author(index) case final from?
+                  when !line.mine && author(index - 1) != from)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                  child: CssText.raw(
+                    widget.model.nameOf(from),
+                    style: gs(12, weight: 600, color: C.onSurfaceVariant),
                   ),
                 ),
               _Bubble(
@@ -616,7 +1131,7 @@ class _ChatState extends State<_Chat> {
               if (ends)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
-                  child: Text(
+                  child: CssText(
                     '${at.hour.toString().padLeft(2, '0')}:'
                     '${at.minute.toString().padLeft(2, '0')}',
                     style: gs(11, color: C.outline),
@@ -635,7 +1150,7 @@ class _ChatState extends State<_Chat> {
     final owned = widget.model.stickers;
     if (owned == null || owned.stickers.isEmpty && owned.emoticons.isEmpty) {
       return Center(
-        child: Text(
+        child: CssText(
           owned != null
               ? 'You have no stickers yet. Steam\'s Points Shop has some.'
               : widget.model.stickersError.isEmpty
@@ -657,13 +1172,13 @@ class _ChatState extends State<_Chat> {
           runSpacing: 4,
           children: [
             for (final name in names)
-              Tooltip(
+              CssTip(
                 message: name,
                 child: Pressable(
                   onTap: () => onPick(name),
                   focusRadius: S.s,
                   semanticLabel: name,
-                  builder: (context, state) => Container(
+                  builder: (context, state) => CssBox('sticker',
                     width: size + 12,
                     height: size + 12,
                     padding: const EdgeInsets.all(6),
@@ -684,14 +1199,14 @@ class _ChatState extends State<_Chat> {
       padding: const EdgeInsets.all(8),
       children: [
         if (owned.stickers.isNotEmpty) ...[
-          Text('Stickers', style: gs(14, weight: 700, color: C.onSurface)),
+          CssText('Stickers', style: gs(14, weight: 700, color: C.onSurface)),
           const SizedBox(height: 8),
           grid(owned.stickers, 'stickerstatic', 72,
               (name) => unawaited(_send('/sticker $name'))),
           const SizedBox(height: 16),
         ],
         if (owned.emoticons.isNotEmpty) ...[
-          Text('Emoticons', style: gs(14, weight: 700, color: C.onSurface)),
+          CssText('Emoticons', style: gs(14, weight: 700, color: C.onSurface)),
           const SizedBox(height: 8),
           grid(owned.emoticons, 'emoticonlarge', 28, _addEmoticon),
         ],
@@ -711,13 +1226,13 @@ class _ChatState extends State<_Chat> {
         if (error.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: Text(error, style: gs(13, color: C.error)),
+            child: CssText(error, style: gs(13, color: C.error)),
           ),
         const SizedBox(height: 4),
         Row(
           children: [
             Expanded(
-              child: Container(
+              child: CssBox('message-field',
                 height: 48,
                 padding: const EdgeInsets.symmetric(horizontal: 20),
                 alignment: Alignment.center,
@@ -735,14 +1250,19 @@ class _ChatState extends State<_Chat> {
                   onEditingComplete: () {},
                   onSubmitted: (_) => unawaited(_send()),
                   decoration: InputDecoration.collapsed(
-                    hintText: 'Message '
-                        '${widget.person == null ? 'your friend' : steamPersonName(widget.person!)}',
+                    hintText: tr('Message '
+                        '${widget.room?.$2.name ?? (widget.person == null ? tr('your friend') : steamPersonName(widget.person!))}'),
                     hintStyle: gs(15, color: C.onSurfaceVariant),
                   ).copyWith(counterText: ''),
                 ),
               ),
             ),
             const SizedBox(width: 4),
+            ProfileIconButton(
+              icon: 'image',
+              label: 'Send a picture',
+              onTap: () => unawaited(_sendPicture()),
+            ),
             ProfileIconButton(
               icon: 'face',
               label: 'Stickers',
@@ -791,6 +1311,7 @@ class _Bubble extends StatefulWidget {
 
 class _BubbleState extends State<_Bubble> {
   late final _content = steamChatContent(widget.line.text);
+  late final _pictures = steamChatPictures(_content.text);
   final _links = <TapGestureRecognizer>[];
   late final List<InlineSpan> _spans = _build();
 
@@ -812,7 +1333,7 @@ class _BubbleState extends State<_Bubble> {
           final name = _content.emoticons[emoticon++];
           spans.add(WidgetSpan(
             alignment: PlaceholderAlignment.middle,
-            child: Tooltip(
+            child: CssTip(
               message: ':$name:',
               child: SizedBox.square(
                 dimension: 22,
@@ -833,12 +1354,12 @@ class _BubbleState extends State<_Bubble> {
       text(_content.text.substring(end, match.start));
       final url = match[0]!;
       final tap = TapGestureRecognizer()
-        ..onTap = () => unawaited(openExternalUrl(url));
+        ..onTap = () => unawaited(openInside(context, url));
       _links.add(tap);
       spans.add(TextSpan(
         text: url,
         recognizer: tap,
-        style: const TextStyle(
+        style: TextStyle(
           color: C.primary,
           decoration: TextDecoration.underline,
           decorationColor: C.primary,
@@ -853,7 +1374,7 @@ class _BubbleState extends State<_Bubble> {
   @override
   Widget build(BuildContext context) {
     if (_content.sticker.isNotEmpty) {
-      return Tooltip(
+      return CssTip(
         message: _content.sticker,
         child: SizedBox.square(
           dimension: 128,
@@ -865,12 +1386,64 @@ class _BubbleState extends State<_Bubble> {
       );
     }
     final mine = widget.line.mine;
+    // A picture alone needs no address next to it.
+    if (_pictures.length == 1 && _content.text == _pictures.single) {
+      return _picture(_pictures.single);
+    }
+    if (_pictures.isNotEmpty) {
+      return Column(
+        crossAxisAlignment:
+            mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        children: [
+          _words(mine),
+          for (final url in _pictures.take(4))
+            Padding(padding: const EdgeInsets.only(top: 4), child: _picture(url)),
+        ],
+      );
+    }
+    return _words(mine);
+  }
+
+  Widget _picture(String url) {
+    final small = overlayImageUrl(url, width: 480);
+    return Pressable(
+      onTap: () => unawaited(showDialog<void>(
+        context: context,
+        builder: (context) => GestureDetector(
+          onTap: () => Navigator.pop(context),
+          child: Padding(
+            padding: const EdgeInsets.all(48),
+            child: ArtImage(
+              url: overlayImageUrl(url, width: 1600),
+              fit: BoxFit.contain,
+            ),
+          ),
+        ),
+      )),
+      focusRadius: S.m,
+      semanticLabel: 'Picture',
+      builder: (context, _) => ClipRRect(
+        borderRadius: BorderRadius.circular(S.m),
+        child: SizedBox(
+          width: 260,
+          height: 180,
+          child: ColoredBox(
+            color: C.surfaceContainerHighest,
+            child: ArtImage(url: small, fit: BoxFit.contain),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _words(bool mine) {
     return FractionallySizedBox(
       widthFactor: 0.78,
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: Align(
         alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-        child: Container(
+        child: CssBox('bubble',
+          classes: {mine ? 'mine' : 'theirs'},
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
             color: mine ? C.primaryContainer : C.surfaceContainerHighest,

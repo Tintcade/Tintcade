@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../logo.dart';
 import '../tokens.dart';
 
@@ -59,7 +60,7 @@ class _LoadingScreenState extends State<LoadingScreen>
                   children: [
                     const LogoMark(width: 54, height: 72),
                     const SizedBox(width: 18),
-                    Text(
+                    CssText(
                       'Tintcade',
                       style: gs(46,
                           weight: 700,
@@ -80,7 +81,7 @@ class _LoadingScreenState extends State<LoadingScreen>
                     child: const _Spinner(),
                   ),
                   const SizedBox(width: 12),
-                  Text(
+                  CssText(
                     'Loading games…',
                     style: gs(15, color: C.onSurfaceVariant),
                   ),

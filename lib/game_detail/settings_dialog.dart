@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../game_library.dart';
 import '../tokens.dart';
 import '../widgets.dart';
@@ -60,14 +61,14 @@ class GameSettingsDialog extends StatelessWidget {
                     children: [
                       Padding(
                         padding: const EdgeInsets.fromLTRB(24, 20, 24, 4),
-                        child: Text(
+                        child: CssText(
                           'Settings',
                           style: gs(24, weight: 700, color: C.onSurface),
                         ),
                       ),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-                        child: Text(
+                        child: CssText(
                           'Choose which launcher’s achievements to prioritize on this game’s card.',
                           style: gs(14,
                               lineHeight: 20 / 14, color: C.onSurfaceVariant),
@@ -76,7 +77,7 @@ class GameSettingsDialog extends StatelessWidget {
                       if (stores.isEmpty)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-                          child: Text(
+                          child: CssText(
                             'This game has no launcher achievements.',
                             style: gs(16, color: C.onSurfaceVariant),
                           ),
@@ -101,7 +102,7 @@ class GameSettingsDialog extends StatelessWidget {
                       if (showSteam) ...[
                         Padding(
                           padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
-                          child: Text(
+                          child: CssText(
                             'Steam launch',
                             style: gs(16,
                                 weight: 500, color: C.onSurfaceVariant),

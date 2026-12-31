@@ -128,6 +128,8 @@ class StorePrice {
     required this.original,
     required this.currency,
     this.decimals = 2,
+    this.text,
+    this.originalText,
   });
 
   /// Amounts in units of 10^-[decimals].
@@ -136,14 +138,18 @@ class StorePrice {
   final String currency;
   final int decimals;
 
+  /// How the store writes it, for replies that do not name the currency.
+  final String? text;
+  final String? originalText;
+
   bool get free => current == 0;
   bool get onSale => original > current;
   int get percentOff =>
       onSale ? ((original - current) * 100 / original).round() : 0;
   double get amount => _major(current);
 
-  String get label => free ? 'Free' : _format(current);
-  String get originalLabel => _format(original);
+  String get label => free ? 'Free' : text ?? _format(current);
+  String get originalLabel => originalText ?? _format(original);
 
   double _major(int value) {
     var result = value.toDouble();
@@ -167,6 +173,9 @@ class StorePrice {
   }
 }
 
+/// The least a game ever cost, and when.
+typedef LowestPrice = ({DateTime day, StorePrice price});
+
 /// A game as one store sells it.
 class StoreOffer {
   const StoreOffer({
@@ -182,6 +191,9 @@ class StoreOffer {
     this.released,
     this.freeUntil,
     this.freeFrom,
+    this.large,
+    this.tall,
+    this.soon = false,
   });
 
   final String store;
@@ -201,8 +213,66 @@ class StoreOffer {
   final DateTime? freeUntil;
   final DateTime? freeFrom;
 
+  /// For where it is shown big, and upright like the cover of a box.
+  final String? large;
+  final String? tall;
+
+  /// Whether it is not out yet, and has no price to show.
+  final bool soon;
+
   String get key => '$store:$id';
   int? get steamAppId => store == 'Steam' ? int.tryParse(id) : null;
+}
+
+/// What is shown of a game on Steam's front page before it is opened.
+class StorePreview {
+  const StorePreview({
+    this.offer,
+    this.info = const SteamStoreInfo(),
+    this.description = '',
+    this.screenshots = const [],
+  });
+
+  /// Steam knows prices better here than in its lists.
+  final StoreOffer? offer;
+  final SteamStoreInfo info;
+  final String description;
+  final List<String> screenshots;
+}
+
+/// A video on a store page. [stream] lists the pieces of all of it, [video] is
+/// a few silent seconds.
+typedef StoreTrailer = ({
+  String name,
+  String still,
+  String video,
+  String? stream,
+});
+
+/// What Steam's store page shows of a game.
+class SteamShowcase {
+  const SteamShowcase({
+    this.description = '',
+    this.developers = const [],
+    this.publishers = const [],
+    this.released,
+    this.trailers = const [],
+    this.screenshots = const [],
+    this.about = const [],
+  });
+
+  final String description;
+  final List<String> developers;
+  final List<String> publishers;
+  final DateTime? released;
+  final List<StoreTrailer> trailers;
+
+  /// Small ones. [largeScreenshot] is the same one in full.
+  final List<String> screenshots;
+  final List<OverlayBlock> about;
+
+  bool get isEmpty =>
+      trailers.isEmpty && screenshots.isEmpty && about.isEmpty;
 }
 
 class StoreGameDetails {
@@ -210,33 +280,68 @@ class StoreGameDetails {
     required this.offer,
     this.genres = const [],
     this.developers = const [],
-    this.screenshots = const [],
+    this.publishers = const [],
     this.releaseDate = '',
+    this.soon = false,
     this.metacritic,
+    this.features = const [],
+    this.languages = const [],
+    this.addons = const [],
+    this.achievements = 0,
+    this.website = '',
   });
 
   final StoreOffer offer;
   final List<String> genres;
   final List<String> developers;
-  final List<String> screenshots;
+  final List<String> publishers;
   final String releaseDate;
+
+  /// Whether it is still to come.
+  final bool soon;
   final int? metacritic;
+
+  /// Steam's numbers and names of what the game can do.
+  final List<StoreTag> features;
+
+  /// With whether it is spoken as well.
+  final List<(String, bool)> languages;
+
+  /// The app ids of what can be bought for the game.
+  final List<int> addons;
+  final int achievements;
+  final String website;
+}
+
+/// The lists on the front page of a store.
+enum StoreList {
+  featured('Featured & recommended'),
+  specials('Special offers'),
+  releases('New & trending'),
+  sellers('Top sellers'),
+  upcoming('Popular upcoming'),
+  free('Free games'),
+  freeToPlay('Free to play');
+
+  const StoreList(this.title);
+
+  final String title;
 }
 
 class StoreSection {
-  const StoreSection(this.title, this.store, this.offers);
+  const StoreSection(this.list, this.store, this.offers);
 
-  final String title;
+  final StoreList list;
   final String store;
   final List<StoreOffer> offers;
 }
 
-/// What loaded, plus which stores did not, so one outage never hides the other.
+/// What loaded, and what went wrong with the rest.
 class StoreResults<T> {
   const StoreResults(this.items, this.errors);
 
   final List<T> items;
-  final Map<String, String> errors;
+  final List<String> errors;
 }
 
 /// The cheapest offer, or null when prices cannot be compared.

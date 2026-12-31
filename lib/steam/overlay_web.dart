@@ -1,8 +1,33 @@
 part of '../steam.dart';
 
-/// One piece of an article the overlay draws itself: a heading (`h`), a
-/// paragraph (`p`), a list entry (`li`), an image (`img`) or a name (`by`).
-typedef OverlayBlock = ({String type, String text});
+/// One piece of a page Tintcade draws itself: a heading (`h`), a paragraph
+/// (`p`), a list entry (`li`), an image (`img`), a name (`by`), an entry that
+/// opens another page (`row`) or a picture among others (`tile`).
+class OverlayBlock {
+  const OverlayBlock(
+    this.type,
+    this.text, {
+    this.detail = '',
+    this.image = '',
+    this.url = '',
+  });
+
+  final String type;
+  final String text;
+
+  /// Below the text of a row.
+  final String detail;
+  final String image;
+  final String url;
+
+  Map<String, dynamic> toJson() => {
+    'type': type,
+    'text': text,
+    if (detail.isNotEmpty) 'detail': detail,
+    if (image.isNotEmpty) 'image': image,
+    if (url.isNotEmpty) 'url': url,
+  };
+}
 
 class OverlayPage {
   const OverlayPage({
@@ -24,9 +49,7 @@ class OverlayPage {
     'url': url,
     'author': author,
     'image': image,
-    'blocks': [
-      for (final block in blocks) {'type': block.type, 'text': block.text},
-    ],
+    'blocks': [for (final block in blocks) block.toJson()],
   };
 }
 
@@ -114,7 +137,7 @@ List<OverlayBlock> parseOverlayBlocks(String html) {
     final paragraph = <String>[];
     void end() {
       if (paragraph.isEmpty) return;
-      blocks.add((type: current(), text: paragraph.join('\n')));
+      blocks.add(OverlayBlock(current(), paragraph.join('\n')));
       paragraph.clear();
     }
 
@@ -157,7 +180,7 @@ List<OverlayBlock> parseOverlayBlocks(String html) {
         final url = source == null ? '' : overlayImageUrl(source);
         if (url.isEmpty) break;
         flush();
-        blocks.add((type: 'img', text: url));
+        blocks.add(OverlayBlock('img', url));
       case 'div' || 'p' || 'li' || 'blockquote' || 'pre' ||
           'h1' || 'h2' || 'h3' || 'h4':
         flush();
@@ -290,7 +313,7 @@ OverlayPage? parseSteamGuide(String id, String html) {
     final heading = _inlineText(
       _elementWith(html, 'class="subSectionTitle"', from: section.start),
     );
-    if (heading.isNotEmpty) blocks.add((type: 'h', text: heading));
+    if (heading.isNotEmpty) blocks.add(OverlayBlock('h', heading));
     blocks.addAll(
       parseOverlayBlocks(
         _elementWith(html, 'class="subSectionDesc"', from: section.start),
@@ -362,7 +385,7 @@ OverlayPage? parseSteamTopic(String url, String html) {
     ).allMatches(html.substring(by, comment.start));
     by = comment.start;
     if (names.isNotEmpty) {
-      blocks.add((type: 'by', text: _inlineText(names.last[1]!)));
+      blocks.add(OverlayBlock('by', _inlineText(names.last[1]!)));
     }
     blocks.addAll(parseOverlayBlocks(_elementContent(html, comment.start)));
   }

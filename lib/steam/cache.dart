@@ -15,20 +15,10 @@ Future<_SteamCache?> _readCache(File path) async {
 
 Future<void> _writeCache(File path, _SteamCache cache) async {
   try {
-    await path.parent.create(recursive: true);
-    final json = jsonEncode(cache.toJson());
-    final temp = File('${path.path}.tmp');
-    await temp.writeAsString(json);
-    await temp.rename(path.path);
+    await inTurn(path.path, () => replaceFile(path, jsonEncode(cache.toJson())));
   } catch (e) {
     throw PlatformExceptionText('Could not save the Steam cache: $e');
   }
-}
-
-Future<_SteamCache> _cacheForAccount(File path, String accountId) async {
-  final cache = await _readCache(path);
-  if (cache != null && cache.accountId == accountId) return cache;
-  return _SteamCache(accountId: accountId);
 }
 
 File _asideCache(File path, String id) =>
@@ -54,10 +44,7 @@ Future<void> _storeGamesCache(
   String accountId,
   List<SteamGame> games,
 ) async {
-  final cache = await _cacheForAccount(path, accountId);
-  cache.version = cacheVersion;
-  cache.games = List<SteamGame>.from(games);
-  await _writeCache(path, cache);
+  await _writeCache(path, _SteamCache(accountId: accountId, games: games));
 }
 
 Future<List<SteamGame>> _cachedGames(File path, String accountId) async {
@@ -66,35 +53,49 @@ Future<List<SteamGame>> _cachedGames(File path, String accountId) async {
   return cache.games;
 }
 
+/// How many games keep what was read about them.
+const _maxCachedDetails = 300;
+
+File _detailsFile(String accountId, int appid) =>
+    File('${steamDetailsDir().path}/$accountId-$appid.json');
+
 Future<SteamDetails?> _cachedDetails(
-  File path,
   String accountId,
   int appid,
   Duration? maxAge,
 ) async {
   if (accountId.isEmpty) return null;
-  final cache = await _readCache(path);
-  if (cache == null || cache.accountId != accountId) return null;
-  final entry = cache.details[appid.toString()];
-  if (entry == null) return null;
-  if (maxAge != null &&
-      _unixNow() - entry.fetchedAt > maxAge.inSeconds) {
+  try {
+    final raw = _asMap(jsonDecode(
+      await _detailsFile(accountId, appid).readAsString(),
+    ));
+    final fetchedAt = _asInt(raw['fetchedAt']) ?? 0;
+    if (maxAge != null && _unixNow() - fetchedAt > maxAge.inSeconds) {
+      return null;
+    }
+    return SteamDetails.fromJson(raw['details']);
+  } catch (_) {
     return null;
   }
-  return SteamDetails.fromJson(entry.details.toJson());
 }
 
 Future<void> _storeDetailsCache(
-  File path,
   String accountId,
   int appid,
   SteamDetails details,
 ) async {
   if (accountId.isEmpty) return;
-  final cache = await _cacheForAccount(path, accountId);
-  cache.version = cacheVersion;
-  cache.details[appid.toString()] =
-      _CachedDetails(fetchedAt: _unixNow(), details: details);
-  await _writeCache(path, cache);
+  await replaceFile(
+    _detailsFile(accountId, appid),
+    jsonEncode({'fetchedAt': _unixNow(), 'details': details.toJson()}),
+  );
+  final files = <({File file, DateTime at})>[
+    await for (final entry in steamDetailsDir().list())
+      if (entry is File) (file: entry, at: (await entry.stat()).modified),
+  ];
+  if (files.length <= _maxCachedDetails) return;
+  files.sort((a, b) => a.at.compareTo(b.at));
+  for (final old in files.take(files.length - _maxCachedDetails)) {
+    await old.file.delete();
+  }
 }
-

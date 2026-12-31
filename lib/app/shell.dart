@@ -1,18 +1,43 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart'
+    show kBackMouseButton, kForwardMouseButton;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app_history.dart';
 import '../art_cache.dart';
+import '../big_picture/big_picture.dart';
 import '../config.dart';
+import '../css.dart';
+import '../download_queue.dart';
 import '../friends.dart';
+import '../game_action.dart' show playGame;
 import '../game_library.dart';
 import '../logo.dart';
 import '../notifications.dart';
 import '../pages.dart';
+import '../pages/app_update.dart' show showAppUpdate;
+import '../pages/paired_devices.dart' show openPairedDevices;
+import '../pages/plugins.dart' show runPluginCommand, showPlugins;
+import '../pages/reader.dart';
+import '../pages/recordings.dart' show showRecordings;
+import '../pages/report.dart' show showReport;
+import '../pages/screenshots.dart' show loadScreenshots, showScreenshots;
+import '../pages/statistics.dart' show openStatistics;
+import '../plugins/games.dart' show pluginCommands;
 import '../profile_sidebar.dart';
+import '../shelves.dart';
+import '../steam.dart';
 import '../steam_wallet.dart';
+import '../store_install.dart' show installedStore;
 import '../tokens.dart';
 import '../widgets.dart';
+import 'command_palette.dart';
+import 'downloads_button.dart';
+import 'history_buttons.dart';
+import 'inside_host.dart';
 
 class Shell extends StatefulWidget {
   const Shell({
@@ -38,7 +63,17 @@ class Shell extends StatefulWidget {
     this.wallet,
     this.friends,
     this.otherAccounts = false,
+    this.bigPicture,
+    this.onBigPicture,
+    this.inside,
   });
+
+  /// The page that is shown in the place of the app's own.
+  final InsideEntry? inside;
+
+  /// Set while Big Picture is shown instead.
+  final BigPictureHost? bigPicture;
+  final VoidCallback? onBigPicture;
 
   final bool otherAccounts;
 
@@ -75,25 +110,52 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
     duration: const Duration(milliseconds: 400),
   );
   final FocusNode _profileButtonFocus = FocusNode();
-  final ValueNotifier<String> _libraryFilter = ValueNotifier('All');
+  late final ValueNotifier<String> _libraryFilter =
+      ValueNotifier(widget.config.library.filter);
+  final FocusNode _searchFocus = FocusNode();
   late final SteamWalletModel _wallet = widget.wallet ?? SteamWalletModel();
   late final ValueNotifier<bool> _storeAccounts =
       ValueNotifier(widget.config.stores.isEmpty);
   late final FriendsModel _friends = widget.friends ?? FriendsModel();
   bool _profileOpen = false;
 
+  /// Downloads go on when Big Picture takes the place of the pages.
+  final _pages = GlobalKey();
+  DownloadQueue? _downloads;
+
+  /// The pages are only being built when they tell.
+  void _onDownloads(DownloadQueue queue) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _downloads = queue);
+      });
+
+  /// The user's picture on Steam.
+  String _avatar = '';
+
   void _watchFriends() => _friends.watch(
         shown: pageLabels[widget.activeIndex] == 'Friends',
-        connected: widget.config.stores.contains('Steam'),
+        glimpsed: pageLabels[widget.activeIndex] == 'Home' &&
+            widget.bigPicture == null &&
+            !widget.config.home.hidden.contains('friends'),
+        connected: widget.config.stores.contains('Steam') &&
+            !css.hidden('page', id: 'friends'),
         // With its web helper Steam tells about them itself.
         notify: widget.config.startup.steamWebHelperOff,
+        friendNotices: widget.config.friendNotices,
       );
 
   @override
   void initState() {
     super.initState();
     _watchFriends();
-    unawaited(_wallet.refresh());
+    readerLinks
+      ..friends = _friends
+      ..onChat = _openChat;
+    insidePages.onShow = _closeProfile;
+    appHistory.hosted = true;
+    _refreshWallet();
+    unawaited(_loadAvatar());
+    HardwareKeyboard.instance.addHandler(_onKey);
     _enter.forward();
   }
 
@@ -103,19 +165,205 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
     _watchFriends();
     // Every login, logout and account switch reloads the library.
     if (oldWidget.libraryVersion != widget.libraryVersion) {
-      unawaited(_wallet.refresh());
+      _refreshWallet();
+      unawaited(_loadAvatar());
     }
+  }
+
+  Future<void> _loadAvatar() async {
+    var url = '';
+    try {
+      final account = await steamAccount();
+      if (mounted && account != null) _friends.know(account.id);
+      url = account?.avatar ?? '';
+      if (account != null && url.isEmpty) {
+        url = (await steamAvatars([account.id]))[account.id] ?? '';
+      }
+    } catch (_) {
+      // There is a sign in its place.
+    }
+    if (mounted && url != _avatar) setState(() => _avatar = url);
+  }
+
+  void _refreshWallet() {
+    if (!css.hidden('wallet')) unawaited(_wallet.refresh());
   }
 
   @override
   void dispose() {
+    if (readerLinks.friends == _friends) {
+      readerLinks
+        ..friends = null
+        ..onChat = null;
+      insidePages.onShow = null;
+      appHistory.hosted = false;
+    }
     if (widget.wallet == null) _wallet.dispose();
     if (widget.friends == null) _friends.dispose();
     _storeAccounts.dispose();
+    _pageCurve.dispose();
+    _dockCurve.dispose();
+    _dockFade.dispose();
     _enter.dispose();
     _profileButtonFocus.dispose();
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    _searchFocus.dispose();
     _libraryFilter.dispose();
     super.dispose();
+  }
+
+  /// Wherever the focus is, but not below a dialog.
+  bool _onKey(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        _profileOpen ||
+        widget.bigPicture != null ||
+        !(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return false;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.f5) {
+      widget.onReloadLibrary();
+      return true;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (keys.isAltPressed && !keys.isControlPressed) {
+      if (key == LogicalKeyboardKey.arrowLeft) {
+        _goBack();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.arrowRight) {
+        appHistory.forward();
+        return true;
+      }
+    }
+    if (key == LogicalKeyboardKey.goBack ||
+        key == LogicalKeyboardKey.escape && widget.inside != null) {
+      _goBack();
+      return true;
+    }
+    if (!keys.isControlPressed || keys.isAltPressed || keys.isShiftPressed) {
+      return false;
+    }
+    if (key == LogicalKeyboardKey.keyK) {
+      unawaited(showCommandPalette(context, _commands()));
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyF) {
+      _searchFocus.requestFocus();
+      return true;
+    }
+    final page = key.keyId - LogicalKeyboardKey.digit1.keyId;
+    if (page < 0 || page >= pageLabels.length || pageHidden(page)) return false;
+    widget.onSelectDock(pageLabels[page]);
+    return true;
+  }
+
+  /// All that can be reached with Ctrl+K, the most used first.
+  List<Command> _commands() {
+    final games = [...widget.games]
+      ..sort((a, b) => b.lastPlayedAt.compareTo(a.lastPlayedAt));
+    void page(String name) => widget.onNavigate(name);
+    void settings(String tab) {
+      settingsTab.value = tab;
+      page('Settings');
+    }
+
+    return [
+      for (final (at, game) in games.indexed)
+        if (!shelves.isHidden(game))
+          Command(
+            game.name,
+            () => widget.onOpenGame(game.id, 'search-${game.id}'),
+            detail: game.installed ? 'Game' : 'Not installed',
+            lead: GameIcon(game),
+            always: at < 5,
+          ),
+      for (final game in games)
+        if (game.installed && !shelves.isHidden(game))
+          Command(
+            'Play ${game.name}',
+            () => unawaited(playGame(context, game)),
+            detail: 'Start now',
+            icon: 'play_arrow',
+          ),
+      for (final person in _friends.people?.friends ?? const <SteamPerson>[]) ...[
+        Command(
+          steamPersonName(person),
+          () => _openChat(person.id),
+          detail: 'Send a message',
+          icon: 'forum',
+        ),
+        Command(
+          'Profile of ${steamPersonName(person)}',
+          () => unawaited(openSteamProfile(context, person.id)),
+          detail: 'Friend',
+          icon: 'account_circle',
+        ),
+      ],
+      for (final (at, name) in pageLabels.indexed)
+        if (!pageHidden(at))
+          Command(name, () => page(name),
+              detail: 'Page', icon: pageIcons[at], always: true),
+      for (final (tab, name) in const [
+        ('appearance', 'Appearance'),
+        ('downloads', 'Download settings'),
+        ('library', 'Library settings'),
+        ('sound', 'Sound'),
+        ('accessibility', 'Accessibility'),
+        ('notifications', 'Notification settings'),
+        ('controllers', 'Controllers'),
+        ('recording', 'Recording settings'),
+        ('assistant', 'AI assistant'),
+        ('startup', 'Startup'),
+      ])
+        Command(name, () => settings(tab), detail: 'Settings', icon: 'settings'),
+      Command('Paired devices', () => unawaited(openPairedDevices(context)),
+          detail: 'Settings', icon: 'devices'),
+      if (widget.onBigPicture case final open?)
+        Command('Big Picture', open, detail: 'Action', icon: 'sports_esports'),
+      Command(
+        'Screenshots',
+        () => unawaited(showScreenshots(
+          context,
+          () => loadScreenshots(widget.games),
+        )),
+        detail: 'Action',
+        icon: 'image',
+      ),
+      Command('Reload library', widget.onReloadLibrary,
+          detail: 'Action', icon: 'refresh'),
+      for (final command in pluginCommands())
+        Command(
+          command.title,
+          () => unawaited(runPluginCommand(context, command)),
+          detail: command.detail,
+          icon: 'extension',
+        ),
+      Command('Plugins', () => unawaited(showPlugins(context)),
+          detail: 'Settings', icon: 'extension'),
+      Command('Statistics',
+          () => unawaited(openStatistics(context, widget.games)),
+          detail: 'Your playtime', icon: 'schedule'),
+      Command('Recordings', () => unawaited(showRecordings(context)),
+          detail: 'Sessions and clips', icon: 'movie'),
+      if (readerLinks.storage case final open?)
+        Command('Storage', open, detail: 'Your disks', icon: 'storage'),
+      Command('Report a problem', () => unawaited(showReport(context)),
+          detail: 'Action', icon: 'bug_report'),
+      Command('Check for updates', () => unawaited(showAppUpdate(context)),
+          detail: 'Action', icon: 'download'),
+      Command('Your profile', _openProfile,
+          detail: 'Action', icon: 'account_circle'),
+    ];
+  }
+
+  void _goBack() {
+    if (appHistory.canBack) {
+      appHistory.back();
+    } else if (widget.detailId != null) {
+      // Opened in Big Picture, which keeps no history.
+      widget.onBack();
+    }
   }
 
   void _openProfile() {
@@ -149,6 +397,20 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
     widget.onNavigate('Friends');
   }
 
+  late final _pageCurve = CurvedAnimation(
+    parent: _enter,
+    curve: const Interval(0.2, 0.95, curve: M.emphasized),
+  );
+  late final _dockCurve = CurvedAnimation(
+    parent: _enter,
+    curve: const Interval(0.25, 1.0, curve: M.emphasized),
+  );
+
+  late final _dockFade = CurvedAnimation(
+    parent: _enter,
+    curve: const Interval(0.25, 1.0, curve: Curves.easeOut),
+  );
+
   void _openSettings() {
     _closeProfile();
     widget.onNavigate('Settings');
@@ -167,139 +429,177 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
       }
     }
     final mode = widget.config.appearance.gameBackgroundMode;
-    final backdrop = widget.loaded && activeLabel == 'Library' && mode != 'Card'
+    final backdrop = widget.loaded &&
+            activeLabel == 'Library' &&
+            widget.inside == null &&
+            mode != 'Card'
         ? selected?.art.background
         : null;
 
-    final pageCurve = CurvedAnimation(
-      parent: _enter,
-      curve: const Interval(0.2, 0.95, curve: M.emphasized),
+    final pages = PagesSection(
+      key: _pages,
+      detailId: widget.detailId,
+      detailOrigin: widget.detailOrigin,
+      detailTrigger: widget.detailTrigger,
+      onOpenGame: widget.onOpenGame,
+      onBack: widget.onBack,
+      activeIndex: widget.activeIndex,
+      previousPage: widget.previousPage,
+      config: widget.config,
+      onChange: widget.onChange,
+      onNavigate: widget.onNavigate,
+      games: widget.games,
+      updateGames: widget.updateGames,
+      loaded: widget.loaded,
+      loadError: widget.loadError,
+      libraryVersion: widget.libraryVersion,
+      onReloadLibrary: widget.onReloadLibrary,
+      libraryFilter: _libraryFilter,
+      wallet: _wallet,
+      storeAccounts: _storeAccounts,
+      onDownloads: _onDownloads,
+      friends: _friends,
+      otherAccounts: widget.otherAccounts,
+      bigPicture: widget.bigPicture,
     );
-    final dockCurve = CurvedAnimation(
-      parent: _enter,
-      curve: const Interval(0.25, 1.0, curve: M.emphasized),
-    );
+    if (widget.bigPicture != null) return pages;
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        if (backdrop != null && backdrop.isNotEmpty)
-          Positioned.fill(
-            child: IgnorePointer(
-              child: ShellBackdrop(
-                url: backdrop,
-                banner: mode == 'Half-height banner',
+    return Listener(
+      onPointerDown: (event) {
+        // The buttons on the side of the mouse.
+        if (_profileOpen) return;
+        if (event.buttons & kBackMouseButton != 0) _goBack();
+        if (event.buttons & kForwardMouseButton != 0) appHistory.forward();
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (backdrop != null && backdrop.isNotEmpty)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ShellBackdrop(
+                  url: backdrop,
+                  banner: mode == 'Half-height banner',
+                ),
+              ),
+            ),
+          IgnorePointer(
+            ignoring: _profileOpen,
+            child: ExcludeFocus(
+              excluding: _profileOpen,
+              child: Column(
+                children: [
+                  const SizedBox(height: 32),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: L.margin),
+                    child: SizedBox(
+                      height: 56,
+                      child: _Header(
+                        games: widget.games,
+                        onOpenGame: widget.onOpenGame,
+                        wallet: _wallet,
+                        onWallet: _onWallet,
+                        avatar: _avatar,
+                        onProfile: _openProfile,
+                        profileFocus: _profileButtonFocus,
+                        searchFocus: _searchFocus,
+                        onBigPicture: widget.onBigPicture,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: AnimatedBuilder(
+                      animation: _enter,
+                      builder: (context, child) {
+                        final t = _pageCurve.value;
+                        return Opacity(
+                          opacity: t,
+                          child: Transform.translate(
+                            offset: Offset(0, 8 * (1 - t)),
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: InsideHost(entry: widget.inside, child: pages),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-        IgnorePointer(
-          ignoring: _profileOpen,
-          child: ExcludeFocus(
-            excluding: _profileOpen,
-            child: Column(
-              children: [
-                const SizedBox(height: 32),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: L.margin),
-                  child: SizedBox(
-                    height: 56,
-                    child: _Header(
-                      games: widget.games,
-                      onOpenGame: widget.onOpenGame,
-                      wallet: _wallet,
-                      onWallet: _onWallet,
-                      onProfile: _openProfile,
-                      profileFocus: _profileButtonFocus,
-                    ),
-                  ),
-                ),
-                Expanded(
+          IgnorePointer(
+            ignoring: _profileOpen,
+            child: ExcludeFocus(
+              excluding: _profileOpen,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
                   child: AnimatedBuilder(
                     animation: _enter,
                     builder: (context, child) {
-                      final t = pageCurve.value;
+                      final t = _dockCurve.value;
                       return Opacity(
                         opacity: t,
                         child: Transform.translate(
-                          offset: Offset(0, 8 * (1 - t)),
+                          offset: Offset(0, 12 * (1 - t)),
                           child: child,
                         ),
                       );
                     },
-                    child: PagesSection(
-                      detailId: widget.detailId,
-                      detailOrigin: widget.detailOrigin,
-                      detailTrigger: widget.detailTrigger,
-                      onOpenGame: widget.onOpenGame,
-                      onBack: widget.onBack,
+                    child: _Dock(
                       activeIndex: widget.activeIndex,
-                      previousPage: widget.previousPage,
-                      config: widget.config,
-                      onChange: widget.onChange,
-                      onNavigate: widget.onNavigate,
-                      games: widget.games,
-                      updateGames: widget.updateGames,
-                      loaded: widget.loaded,
-                      loadError: widget.loadError,
-                      libraryVersion: widget.libraryVersion,
-                      onReloadLibrary: widget.onReloadLibrary,
-                      libraryFilter: _libraryFilter,
-                      wallet: _wallet,
-                      storeAccounts: _storeAccounts,
+                      onSelect: widget.onSelectDock,
                       friends: _friends,
-                      otherAccounts: widget.otherAccounts,
                     ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        IgnorePointer(
-          ignoring: _profileOpen,
-          child: ExcludeFocus(
-            excluding: _profileOpen,
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: AnimatedBuilder(
-                  animation: _enter,
-                  builder: (context, child) {
-                    final t = dockCurve.value;
-                    return Opacity(
-                      opacity: t,
-                      child: Transform.translate(
-                        offset: Offset(0, 12 * (1 - t)),
-                        child: child,
-                      ),
-                    );
-                  },
-                  child: _Dock(
-                    activeIndex: widget.activeIndex,
-                    onSelect: widget.onSelectDock,
-                    friends: _friends,
                   ),
                 ),
               ),
             ),
           ),
-        ),
-        ProfileSidebar(
-          open: _profileOpen,
-          onClose: _closeProfile,
-          config: widget.config,
-          games: widget.games,
-          wallet: _wallet,
-          onWallet: _onWallet,
-          libraryVersion: widget.libraryVersion,
-          onChange: widget.onChange,
-          onReloadLibrary: widget.onReloadLibrary,
-          onFavorites: _openFavorites,
-          onChat: _openChat,
-          onSettings: _openSettings,
-        ),
-      ],
+          // Hidden together with its page.
+          if (!pageHidden(pageLabels.indexOf('Downloads')))
+            Positioned(
+              left: 24,
+              bottom: 24,
+              child: IgnorePointer(
+                ignoring: _profileOpen,
+                child: ExcludeFocus(
+                  excluding: _profileOpen,
+                  child: FadeTransition(
+                    opacity: _dockFade,
+                    child: DownloadsButton(
+                      queue: _downloads,
+                      updates: widget.games
+                          .where((game) =>
+                              game.outdated && installedStore(game) != null)
+                          .length,
+                      active: activeLabel == 'Downloads',
+                      onTap: () => widget.onSelectDock('Downloads'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ProfileSidebar(
+            open: _profileOpen,
+            avatar: _avatar,
+            onClose: _closeProfile,
+            config: widget.config,
+            games: widget.games,
+            libraryVersion: widget.libraryVersion,
+            onChange: widget.onChange,
+            onReloadLibrary: widget.onReloadLibrary,
+            onFavorites: _openFavorites,
+            onChat: _openChat,
+            onSettings: _openSettings,
+            onStatistics: () {
+              _closeProfile();
+              unawaited(openStatistics(context, widget.games));
+            },
+          ),
+        ],
+      ),
     );
   }
 }
@@ -310,14 +610,22 @@ class _Header extends StatelessWidget {
     required this.onOpenGame,
     required this.wallet,
     required this.onWallet,
+    required this.avatar,
     required this.onProfile,
     required this.profileFocus,
+    required this.searchFocus,
+    this.onBigPicture,
   });
+
+  final VoidCallback? onBigPicture;
+
+  final FocusNode searchFocus;
 
   final List<Game> games;
   final void Function(int id, String trigger) onOpenGame;
   final SteamWalletModel wallet;
   final VoidCallback onWallet;
+  final String avatar;
   final VoidCallback onProfile;
   final FocusNode profileFocus;
 
@@ -333,18 +641,27 @@ class _Header extends StatelessWidget {
               children: [
                 const LogoMark(width: 21, height: 28),
                 const SizedBox(width: 10),
-                Text(
+                CssText(
                   'Tintcade',
                   style: gs(18,
                       weight: 700, lineHeight: 28 / 18, color: C.onSurface),
                 ),
+                const SizedBox(width: 14),
+                const HistoryButtons(),
               ],
             ),
           ),
         ),
         SizedBox(
           width: 540,
-          child: _SearchBox(games: games, onOpenGame: onOpenGame),
+          child: CssPart(
+            'search',
+            child: _SearchBox(
+              games: games,
+              onOpenGame: onOpenGame,
+              focus: searchFocus,
+            ),
+          ),
         ),
         Expanded(
           child: Align(
@@ -352,39 +669,98 @@ class _Header extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const NotificationBell(),
-                const SizedBox(width: 12),
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Pressable(
-                      onTap: onProfile,
-                      focusNode: profileFocus,
-                      focusRadius: S.full,
-                      semanticLabel: 'Open profile',
-                      builder: (context, state) {
-                        final bg = state.pressed
-                            ? mix(C.onPrimaryContainer, 0.14, C.primaryContainer)
-                            : state.hovered
-                                ? mix(C.onPrimaryContainer, 0.08, C.primaryContainer)
-                                : C.primaryContainer;
-                        return AnimatedContainer(
+                if (onBigPicture case final open?) ...[
+                  CssPart(
+                    'big-picture-button',
+                    child: CssTip(
+                      message: 'Big Picture (F11)',
+                      child: Pressable(
+                        onTap: open,
+                        focusRadius: S.full,
+                        semanticLabel: 'Big Picture',
+                        builder: (context, state) => CssBox(
+                          'big-picture-button',
                           duration: const Duration(milliseconds: 160),
                           curve: M.emphasized,
                           width: 40,
                           height: 40,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: bg,
+                            color: mix(
+                              C.onSurface,
+                              state.pressed
+                                  ? .12
+                                  : state.hovered
+                                      ? .08
+                                      : 0,
+                              C.surfaceContainer,
+                            ),
                             shape: BoxShape.circle,
                           ),
-                          child: const SymbolIcon('person',
-                              size: 22, color: C.onPrimaryContainer),
-                        );
-                      },
+                          child: SymbolIcon('sports_esports',
+                              size: 22, color: C.onSurfaceVariant),
+                        ),
+                      ),
                     ),
-                    WalletLabel(wallet: wallet, onTap: onWallet),
-                  ],
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                const CssPart('bell', child: NotificationBell()),
+                const SizedBox(width: 12),
+                CssBox(
+                  'account',
+                  decoration: BoxDecoration(
+                    color: C.surfaceContainer,
+                    borderRadius: BorderRadius.circular(S.full),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CssPart(
+                        'wallet',
+                        child: WalletLabel(wallet: wallet, onTap: onWallet),
+                      ),
+                      CssTip(
+                        message: 'Open profile',
+                        child: Pressable(
+                          onTap: onProfile,
+                          focusNode: profileFocus,
+                          focusRadius: S.full,
+                          semanticLabel: 'Open profile',
+                          builder: (context, state) {
+                            final bg = state.pressed
+                                ? mix(C.onPrimaryContainer, 0.14, C.primaryContainer)
+                                : state.hovered
+                                    ? mix(C.onPrimaryContainer, 0.08, C.primaryContainer)
+                                    : C.primaryContainer;
+                            return CssBox('profile-button',
+                              duration: const Duration(milliseconds: 160),
+                              curve: M.emphasized,
+                              width: 40,
+                              height: 40,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: bg,
+                                shape: BoxShape.circle,
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: avatar.isEmpty
+                                  ? SymbolIcon('person',
+                                      size: 22, color: C.onPrimaryContainer)
+                                  : Opacity(
+                                      opacity: state.pressed
+                                          ? .7
+                                          : state.hovered
+                                              ? .85
+                                              : 1,
+                                      child: ArtImage(url: avatar),
+                                    ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -396,8 +772,13 @@ class _Header extends StatelessWidget {
 }
 
 class _SearchBox extends StatefulWidget {
-  const _SearchBox({required this.games, required this.onOpenGame});
+  const _SearchBox({
+    required this.games,
+    required this.onOpenGame,
+    required this.focus,
+  });
 
+  final FocusNode focus;
   final List<Game> games;
   final void Function(int id, String trigger) onOpenGame;
 
@@ -406,7 +787,7 @@ class _SearchBox extends StatefulWidget {
 }
 
 class _SearchBoxState extends State<_SearchBox> {
-  final FocusNode _focus = FocusNode();
+  FocusNode get _focus => widget.focus;
   final TextEditingController _controller = TextEditingController();
   final OverlayPortalController _portal = OverlayPortalController();
   final LayerLink _link = LayerLink();
@@ -427,7 +808,6 @@ class _SearchBoxState extends State<_SearchBox> {
     _controller.removeListener(_onText);
     _controller.dispose();
     _focus.removeListener(_onFocus);
-    _focus.dispose();
     super.dispose();
   }
 
@@ -504,7 +884,8 @@ class _SearchBoxState extends State<_SearchBox> {
     final bg = _hovered
         ? mix(C.onSurface, 0.06, C.surfaceContainer)
         : C.surfaceContainer;
-    Widget box = AnimatedContainer(
+    Widget box = CssBox(
+      'search-box',
       duration: const Duration(milliseconds: 180),
       curve: M.emphasized,
       height: 56,
@@ -515,7 +896,7 @@ class _SearchBoxState extends State<_SearchBox> {
       ),
       child: Row(
         children: [
-          const SymbolIcon('search', size: 22, color: C.onSurfaceVariant),
+          SymbolIcon('search', size: 22, color: C.onSurfaceVariant),
           const SizedBox(width: 12),
           Expanded(
             child: Transform.translate(
@@ -527,24 +908,30 @@ class _SearchBoxState extends State<_SearchBox> {
                 cursorColor: C.primary,
                 textAlignVertical: TextAlignVertical.center,
                 onTapOutside: (_) => _focus.unfocus(),
+                onSubmitted: (_) {
+                  if (_matches.firstOrNull case final game?) _select(game);
+                },
                 decoration: InputDecoration.collapsed(
-                  hintText: 'Search games',
+                  hintText: tr('Search games'),
                   hintStyle: gs(15, color: C.onSurfaceVariant),
                 ),
               ),
             ),
           ),
           if (_controller.text.isNotEmpty)
-            Pressable(
-              onTap: _clear,
-              focusRadius: S.full,
-              semanticLabel: 'Clear search',
-              builder: (context, state) => Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: SymbolIcon(
-                  'close',
-                  size: 18,
-                  color: state.hovered ? C.onSurface : C.onSurfaceVariant,
+            CssTip(
+              message: 'Clear search',
+              child: Pressable(
+                onTap: _clear,
+                focusRadius: S.full,
+                semanticLabel: 'Clear search',
+                builder: (context, state) => Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: SymbolIcon(
+                    'close',
+                    size: 18,
+                    color: state.hovered ? C.onSurface : C.onSurfaceVariant,
+                  ),
                 ),
               ),
             ),
@@ -553,7 +940,7 @@ class _SearchBoxState extends State<_SearchBox> {
     );
     box = CustomPaint(
       foregroundPainter: _focused
-          ? const _RingPainter(width: 3, offset: 2, radius: S.full)
+          ? _RingPainter(width: 3, offset: 2, radius: S.full)
           : null,
       child: box,
     );
@@ -588,7 +975,8 @@ class _SearchBoxState extends State<_SearchBox> {
   Widget _resultsPanel() {
     final results = _matches;
     return TextFieldTapRegion(
-      child: Container(
+      child: CssBox(
+        'search-results',
         width: 540,
         decoration: BoxDecoration(
           color: C.surfaceContainerHigh,
@@ -597,7 +985,7 @@ class _SearchBoxState extends State<_SearchBox> {
         child: results.isEmpty
             ? Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                child: Text(
+                child: CssText(
                   'No games match your search.',
                   style: gs(14, color: C.onSurfaceVariant),
                 ),
@@ -625,21 +1013,6 @@ class _SearchResult extends StatelessWidget {
   final Game game;
   final VoidCallback onTap;
 
-  Widget _icon() {
-    final icon = game.art.icon;
-    if (icon != null && icon.isNotEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: C.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(S.s),
-        ),
-        child: ArtImage(url: icon, fit: BoxFit.contain),
-      );
-    }
-    return Cover(game: game, radius: S.s, labelSize: 16);
-  }
-
   @override
   Widget build(BuildContext context) {
     return Pressable(
@@ -651,7 +1024,7 @@ class _SearchResult extends StatelessWidget {
             : state.hovered
                 ? fade(C.onSurface, 0.08)
                 : Colors.transparent;
-        return AnimatedContainer(
+        return CssBox('search-result',
           duration: const Duration(milliseconds: 120),
           curve: Curves.linear,
           constraints: const BoxConstraints(minHeight: 52),
@@ -662,10 +1035,10 @@ class _SearchResult extends StatelessWidget {
           ),
           child: Row(
             children: [
-              SizedBox(width: 36, height: 36, child: _icon()),
+              SizedBox(width: 36, height: 36, child: GameIcon(game)),
               const SizedBox(width: 12),
               Expanded(
-                child: Text(
+                child: CssText.raw(
                   game.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -743,8 +1116,19 @@ class _Dock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: L.dockWidth,
+    // What the user took out needs no place.
+    final shown = [
+      for (var i = 0; i < pageLabels.length; i++)
+        // The downloads have a button of their own.
+        if (!pageHidden(i) && pageLabels[i] != 'Downloads') i,
+    ];
+    final here = shown.contains(activeIndex);
+    final place = here
+        ? shown.indexOf(activeIndex)
+        : shown.where((page) => page < activeIndex).length;
+    return CssBox(
+      'dock',
+      width: 20 + 56.0 * shown.length,
       height: L.dockHeight,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
@@ -755,28 +1139,36 @@ class _Dock extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           TweenAnimationBuilder<double>(
-            tween: Tween(end: 6.0 + 56.0 * activeIndex),
+            tween: Tween(end: 6.0 + 56.0 * place),
             duration: MediaQuery.disableAnimationsOf(context)
                 ? Duration.zero
                 : const Duration(milliseconds: 460),
             curve: M.dock,
             builder: (context, left, _) => Positioned(
               // It must not swing out of the dock.
-              left: left.clamp(0.0, 12.0 + 56.0 * (pageLabels.length - 1)),
+              left: left.clamp(
+                0.0,
+                12.0 + 56.0 * math.max(0, shown.length - 1),
+              ),
               top: 0,
               width: L.dockItem,
               height: L.dockItem,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: C.primary,
-                  borderRadius: BorderRadius.circular(L.dockItemRadius),
+              child: AnimatedOpacity(
+                opacity: here ? 1 : 0,
+                duration: const Duration(milliseconds: 180),
+                child: CssBox(
+                  'dock-marker',
+                  decoration: BoxDecoration(
+                    color: C.primary,
+                    borderRadius: BorderRadius.circular(L.dockItemRadius),
+                  ),
                 ),
               ),
             ),
           ),
           Row(
             children: [
-              for (var i = 0; i < pageLabels.length; i++)
+              for (final i in shown)
                 SizedBox(
                   width: 56,
                   height: L.dockItem,
@@ -819,7 +1211,7 @@ class _DockItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
+    return CssTip(
       message: label,
       waitDuration: const Duration(milliseconds: 500),
       child: Pressable(
@@ -844,7 +1236,10 @@ class _DockItem extends StatelessWidget {
           final fg = active
               ? C.onPrimary
               : (state.hovered ? C.onSurface : C.onSurfaceVariant);
-          return AnimatedContainer(
+          return CssBox(
+            'dock-item',
+            id: pageId(label),
+            checked: active,
             duration: const Duration(milliseconds: 180),
             curve: M.emphasized,
             width: L.dockItem,

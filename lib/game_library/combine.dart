@@ -1,16 +1,18 @@
 part of '../game_library.dart';
 
 class _BaseLibrary {
-  _BaseLibrary(this.local, this.shortcuts, this.saved);
+  _BaseLibrary(this.local, this.shortcuts, this.saved, this.plugins);
   final List<Game> local;
   final List<Game> shortcuts;
   final List<SavedGame> saved;
+  final List<Game> plugins;
 }
 
 Future<_BaseLibrary> _baseLibrary({
   bool ignoreTintcadeSystem = false,
   bool steam = true,
 }) async {
+  await _moveOutAllArt();
   final localEntries =
       ignoreTintcadeSystem ? <LocalEntry>[] : await loadLocalGames();
   final saved = await loadSaved();
@@ -24,18 +26,20 @@ Future<_BaseLibrary> _baseLibrary({
             shortcutGame(entry),
     ],
     saved,
+    await pluginGames(),
   );
 }
 
 Map<int, InstalledSteamGame> _installedMap(List<InstalledSteamGame> list) =>
     {for (final game in list) game.appid: game};
 
-List<Game> _steamLibrary(
+List<Game> steamLibrary(
   List<SteamGame> owned,
   Map<int, InstalledSteamGame> installed,
   Map<int, SteamPlayed> played, {
   String? activeId,
   List<SteamAccountLibrary> others = const [],
+  List<SteamGame> family = const [],
 }) {
   final games = <Game>[];
   final seen = <int>{};
@@ -45,6 +49,15 @@ List<Game> _steamLibrary(
       entry,
       installed: installed[entry.appid],
       played: played[entry.appid],
+    ));
+  }
+  for (final entry in family) {
+    if (!seen.add(entry.appid)) continue;
+    games.add(steamGame(
+      entry,
+      installed: installed[entry.appid],
+      played: played[entry.appid],
+      family: true,
     ));
   }
   for (final entry in installed.values) {
@@ -59,12 +72,14 @@ List<Game> _steamLibrary(
       steamAppId: entry.appid,
       installPath: entry.installPath,
       installed: true,
+      outdated: entry.outdated,
       favorite: false,
       art: steamStoreArt(entry.appid),
       description: '',
       genres: [],
       playtime: formatPlaytime(played[entry.appid]?.minutes ?? 0),
       lastPlayed: formatLastPlayed(played[entry.appid]?.lastPlayedAt),
+      lastPlayedAt: played[entry.appid]?.lastPlayedAt ?? 0,
       size: entry.sizeBytes == null
           ? null
           : formatSizeBytes(entry.sizeBytes!),
@@ -131,6 +146,7 @@ List<Game> combineStores(
       final i = match!.single;
       games[i] = games[i].copyWith(
         epic: entry,
+        outdated: games[i].outdated || entry.outdated,
         art: useSteamArtForEpic
             ? games[i].art
             : mergeArt(epicArt, games[i].art),
@@ -147,6 +163,7 @@ List<Game> combineStores(
         epic: entry,
         steamAppId: steamAppId,
         installed: entry.installPath != null,
+        outdated: entry.outdated,
         favorite: false,
         art: steamAppId != null
             ? steamStoreArt(steamAppId, logo: entry.logo)
@@ -189,6 +206,7 @@ List<Game> _combine(
     ...base.local,
     for (final game in [
       ...base.shortcuts,
+      ...base.plugins,
       ...combineStores(steam, epic, useSteamArtForEpic: useSteamArtForEpic),
     ])
       if ((saved[game.id] ?? saved[game.epic?.id]) case final record?)

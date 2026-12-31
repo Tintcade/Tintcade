@@ -21,7 +21,7 @@ class ContainedArt extends StatefulWidget {
 }
 
 class _ContainedArtState extends State<ContainedArt> {
-  ArtData? _data;
+  ArtSize? _size;
   ArtBounds? _bounds;
   bool _failed = false;
   int _request = 0;
@@ -42,12 +42,12 @@ class _ContainedArtState extends State<ContainedArt> {
     final url = widget.url;
     final request = ++_request;
     _failed = false;
-    _data = null;
+    _size = null;
     _bounds = null;
     if (url == null || url.isEmpty) return;
-    ArtCache.load(url).then((data) async {
+    ArtCache.measure(url).then((size) async {
       if (!mounted || request != _request) return;
-      if (data == null) {
+      if (size == null) {
         setState(() => _failed = true);
         widget.onFailed?.call();
         return;
@@ -55,7 +55,7 @@ class _ContainedArtState extends State<ContainedArt> {
       final bounds = await ArtCache.trimBounds(url);
       if (!mounted || request != _request) return;
       setState(() {
-        _data = data;
+        _size = size;
         _bounds = bounds;
       });
     });
@@ -63,12 +63,13 @@ class _ContainedArtState extends State<ContainedArt> {
 
   @override
   Widget build(BuildContext context) {
-    final data = _failed ? null : _data;
-    if (data == null) return const SizedBox.shrink();
+    final url = widget.url;
+    final size = _failed ? null : _size;
+    if (url == null || size == null) return const SizedBox.shrink();
     final rect = _bounds ?? ArtBounds.full;
     final natural = Size(
-      (data.width ?? 1) * rect.width,
-      (data.height ?? 1) * rect.height,
+      size.width * rect.width,
+      size.height * rect.height,
     );
     if (natural.width <= 0 || natural.height <= 0) {
       return const SizedBox.shrink();
@@ -82,7 +83,8 @@ class _ContainedArtState extends State<ContainedArt> {
       width: fitted.width,
       height: fitted.height,
       child: TrimmedArt(
-        data: data,
+        url: url,
+        size: size,
         bounds: _bounds,
         errorBuilder: (context, error, stack) {
           WidgetsBinding.instance.addPostFrameCallback((_) {

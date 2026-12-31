@@ -266,6 +266,26 @@ while :; do sleep 0.05; done
       expect(steps.last, 'start');
     });
 
+    test('keeps when the user wants it updated through a pause', () async {
+      final first = install();
+      final paused = first.run(() {});
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await steamWrites(
+        RegExp('"AutoUpdateBehavior"\\s+"0"')
+            .firstMatch(await manifest.readAsString())![0]!,
+        '"AutoUpdateBehavior" "2"',
+      );
+      await first.stop(pause: true);
+      await paused;
+      expect((await saved())['AutoUpdateBehavior'], '1');
+      final second = install();
+      final resumed = second.run(() {});
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect((await saved())['AutoUpdateBehavior'], '2');
+      await second.stop(pause: false);
+      await resumed;
+    });
+
     test('changes nothing when Steam cannot be closed', () async {
       final failing = install(
         close: () async => throw PlatformExceptionText('Close your game.'),

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../art_cache.dart';
 import '../game_library.dart';
 import '../steam.dart';
@@ -58,7 +59,7 @@ Widget _thumbBox(String key, String? url) {
   return SizedBox(
     width: 90,
     child: Center(
-      child: Container(
+      child: CssBox('art-thumb',
         width: thumbW,
         height: thumbH,
         decoration: BoxDecoration(
@@ -72,7 +73,7 @@ Widget _thumbBox(String key, String? url) {
                 fit: BoxFit.contain,
                 trimTransparent: key == 'logo',
               )
-            : const Center(
+            : Center(
                 child: SymbolIcon('image', size: 22, color: C.onSurface),
               ),
       ),
@@ -81,7 +82,7 @@ Widget _thumbBox(String key, String? url) {
 }
 
 Widget _rowFrame(Widget child) {
-  return Container(
+  return CssBox('art-row',
     margin: const EdgeInsets.only(top: 6),
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
     decoration: BoxDecoration(
@@ -133,9 +134,9 @@ class CustomArtList extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(label,
+                CssText(label,
                     style: gs(16, weight: 700, color: C.onSurface)),
-                Text(size,
+                CssText(size,
                     style: gs(13.33, color: C.onSurfaceVariant)),
               ],
             ),
@@ -204,9 +205,9 @@ class ArtSourceList extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(label,
+                CssText(label,
                     style: gs(16, weight: 700, color: C.onSurface)),
-                Text(size,
+                CssText(size,
                     style: gs(13.33, color: C.onSurfaceVariant)),
               ],
             ),
@@ -280,7 +281,7 @@ class SgdbArtList extends StatelessWidget {
                 : state.hovered
                     ? fade(C.onSurface, 0.08)
                     : Colors.transparent;
-            return AnimatedContainer(
+            return CssBox('art-tab',
               duration: const Duration(milliseconds: 160),
               curve: M.emphasized,
               padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
@@ -295,9 +296,9 @@ class SgdbArtList extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(label,
+                        CssText(label,
                             style: gs(16, weight: 700, color: C.onSurface)),
-                        Text(size,
+                        CssText(size,
                             style: gs(13.33, color: C.onSurfaceVariant)),
                       ],
                     ),
@@ -307,7 +308,7 @@ class SgdbArtList extends StatelessWidget {
                     turns: isCollapsed ? -0.25 : 0,
                     duration: const Duration(milliseconds: 160),
                     curve: M.emphasized,
-                    child: const SymbolIcon('keyboard_arrow_down',
+                    child: SymbolIcon('keyboard_arrow_down',
                         size: 22, color: C.onSurfaceVariant),
                   ),
                 ],
@@ -344,7 +345,7 @@ class SgdbArtList extends StatelessWidget {
             : state.hovered
                 ? mix(C.primary, 0.1, C.surfaceContainerHigh)
                 : C.surfaceContainerHigh;
-        return AnimatedContainer(
+        return CssBox('art-option',
           duration: const Duration(milliseconds: 160),
           curve: M.emphasized,
           width: width,
@@ -374,7 +375,7 @@ class SgdbArtList extends StatelessWidget {
                 ),
               if (selected) ...[
                 IgnorePointer(
-                  child: Container(
+                  child: CssBox('art-option-ring',
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(S.m),
                       border: Border.all(color: C.primary, width: 3),
@@ -384,15 +385,15 @@ class SgdbArtList extends StatelessWidget {
                 Positioned(
                   top: 6,
                   right: 6,
-                  child: Container(
+                  child: CssBox('art-option-mark',
                     width: 24,
                     height: 24,
                     alignment: Alignment.center,
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       color: C.primary,
                       shape: BoxShape.circle,
                     ),
-                    child: const SymbolIcon('check',
+                    child: SymbolIcon('check',
                         size: 16, color: C.onPrimary),
                   ),
                 ),
