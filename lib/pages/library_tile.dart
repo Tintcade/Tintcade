@@ -87,29 +87,23 @@ class _LibraryTileState extends State<LibraryTile> {
             children: [
               AspectRatio(
                 aspectRatio: 3 / 4,
-                child: AnimatedSlide(
-                  offset: Offset(0, pointed && !state.pressed ? -0.018 : 0),
+                child: AnimatedContainer(
                   duration: still
                       ? Duration.zero
                       : const Duration(milliseconds: 320),
-                  curve: easeOutBack,
-                  child: AnimatedContainer(
-                    duration: still
-                        ? Duration.zero
-                        : const Duration(milliseconds: 320),
-                    curve: easeOutCubic,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(S.l),
-                      boxShadow: [
-                        if (pointed)
-                          BoxShadow(
-                            color: fade(C.scrim, 0.45),
-                            blurRadius: 22,
-                            offset: const Offset(0, 10),
-                          ),
-                      ],
-                    ),
-                    child: CoverSpot(
+                  curve: easeOutCubic,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(S.l),
+                    boxShadow: [
+                      if (pointed)
+                        BoxShadow(
+                          color: fade(C.scrim, 0.45),
+                          blurRadius: 22,
+                          offset: const Offset(0, 10),
+                        ),
+                    ],
+                  ),
+                  child: CoverSpot(
                       game: game,
                       place: CoverPlace.library,
                       radius: S.l,
@@ -174,15 +168,14 @@ class _LibraryTileState extends State<LibraryTile> {
                             ),
                           ],
                           if (widget.showProton && game.steamId != null)
-                            Positioned(
-                              left: 6,
-                              bottom: 6,
-                              child: ProtonBadge(appid: game.steamId!),
-                            ),
+                                                      Positioned(
+                            left: 6,
+                            bottom: 6,
+                            child: ProtonBadge(appid: game.steamId!),
+                          ),
                         ],
                       ),
                     ),
-                  ),
                 ),
               ),
               const SizedBox(height: 10),

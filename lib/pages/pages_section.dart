@@ -366,9 +366,12 @@ class _PagesSectionState extends State<PagesSection> {
 
   CoverFlight? _flight;
 
+  bool _flewIn = false;
+
   /// Lets the cover go from the library to the game's page, or back.
   void _fly(PagesSection before) {
     _flight = null;
+    final closing = before.detailId != null && widget.detailId == null;
     final id = widget.detailId ?? before.detailId;
     final game = widget.games.where((game) => game.id == id).firstOrNull;
     final box = context.findRenderObject();
@@ -380,8 +383,10 @@ class _PagesSectionState extends State<PagesSection> {
         MediaQuery.disableAnimationsOf(context) ||
         box is! RenderBox ||
         !box.hasSize) {
+      if (closing) _flewIn = false;
       return;
     }
+    if (closing && !_flewIn) return;
     _flight = CoverFlight.start(
       game,
       widget.detailId == null ? CoverPlace.library : CoverPlace.page,
@@ -390,6 +395,11 @@ class _PagesSectionState extends State<PagesSection> {
         Offset.zero & box.size,
       ),
     );
+    if (closing) {
+      _flewIn = false;
+    } else if (widget.detailId != null) {
+      _flewIn = _flight != null;
+    }
   }
 
   void _maybeRequestDetails() {

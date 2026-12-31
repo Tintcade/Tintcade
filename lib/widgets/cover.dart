@@ -33,7 +33,6 @@ class Cover extends StatefulWidget {
 class _CoverState extends State<Cover> {
   /// How many of the pictures could not be shown.
   int _failed = 0;
-  late bool _grown = widget.hovered;
 
   /// The other one is better than none.
   static List<String> _picturesOf(Game game, bool wide) => {
@@ -45,7 +44,6 @@ class _CoverState extends State<Cover> {
   @override
   void didUpdateWidget(covariant Cover oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.hovered) _grown = true;
     if (!listEquals(
       _picturesOf(oldWidget.game, oldWidget.wide),
       _picturesOf(widget.game, widget.wide),
@@ -93,14 +91,10 @@ class _CoverState extends State<Cover> {
                     scale: widget.hovered && !widget.pressed ? 1.05 : 1,
                     duration: MediaQuery.disableAnimationsOf(context)
                         ? Duration.zero
-                        : const Duration(milliseconds: 420),
-                    curve: easeOutQuint,
-                    onEnd: () {
-                      if (!widget.hovered && _grown) setState(() => _grown = false);
-                    },
+                        : const Duration(milliseconds: 320),
+                    curve: easeOutCubic,
                     child: ArtImage(
                       url: src,
-                      scaled: _grown,
                       fit: whole ? BoxFit.contain : BoxFit.cover,
                       onFailed: () {
                         if (mounted) setState(() => _failed++);

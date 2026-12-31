@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../css.dart';
-import '../easings.dart';
 import '../game_library.dart';
 import '../shelves.dart';
 import '../tokens.dart';
@@ -104,22 +103,11 @@ class CollectionCard extends StatelessWidget {
                             Expanded(
                               child: i >= games.length
                                   ? const SizedBox.shrink()
-                                  : AnimatedSlide(
-                                      offset:
-                                          Offset(0, state.hovered ? -.03 : 0),
-                                      duration: MediaQuery
-                                              .disableAnimationsOf(context)
-                                          ? Duration.zero
-                                          : Duration(
-                                              milliseconds: 260 + 70 * i,
-                                            ),
-                                      curve: easeOutBack,
-                                      child: SizedBox.expand(
-                                        child: Cover(
-                                          game: games[i],
-                                          radius: S.m,
-                                          labelSize: 14,
-                                        ),
+                                  : SizedBox.expand(
+                                      child: Cover(
+                                        game: games[i],
+                                        radius: S.m,
+                                        labelSize: 14,
                                       ),
                                     ),
                             ),

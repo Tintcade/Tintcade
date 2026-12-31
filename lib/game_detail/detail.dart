@@ -521,8 +521,8 @@ class _GameDetailState extends State<GameDetail> {
                   ),
                   Padding(
                     padding: EdgeInsets.fromLTRB(
-                      narrow ? 16 : 28,
-                      height - 148,
+                      16,
+                      height - 148 < 60 ? 60 : height - 148,
                       narrow ? 16 : 28,
                       0,
                     ),
