@@ -1,10 +1,8 @@
 #include <gdk/gdkx.h>
 #include <glib-unix.h>
 #include <gtk/gtk.h>
-#ifdef HAVE_LAYER_SHELL
-#include <gtk-layer-shell.h>
-#endif
 #include <json-glib/json-glib.h>
+#include "layer_shell.h"
 #include "overlay_programs.h"
 #include "overlay_ui.h"
 #include "steam_events.h"
@@ -836,16 +834,15 @@ static void update_crosshair(Overlay* o) {
         gdk_screen_get_rgba_visual(gtk_widget_get_screen(o->crosshair));
     if (visual != nullptr) gtk_widget_set_visual(o->crosshair, visual);
     g_signal_connect(o->crosshair, "draw", G_CALLBACK(on_crosshair_draw), o);
-#ifdef HAVE_LAYER_SHELL
     if (o->layer) {
       // Without an edge to hold on to it is in the middle.
-      gtk_layer_init_for_window(window);
-      gtk_layer_set_namespace(window, "tintcade-crosshair");
-      gtk_layer_set_layer(window, GTK_LAYER_SHELL_LAYER_OVERLAY);
-      gtk_layer_set_exclusive_zone(window, -1);
-      gtk_layer_set_keyboard_mode(window, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
+      const LayerShell& shell = LayerShell::get();
+      shell.init_for_window(window);
+      shell.set_namespace(window, "tintcade-crosshair");
+      shell.set_layer(window, LayerShell::kOverlay);
+      shell.set_exclusive_zone(window, -1);
+      shell.set_keyboard_mode(window, LayerShell::kNoKeyboard);
     }
-#endif
     o->crosshair_place = {};
   }
   if (!gdk_rectangle_equal(&place, &o->crosshair_place)) {
@@ -871,13 +868,11 @@ static void update_popup(Overlay* o) {
     gtk_widget_hide(popup);
     return;
   }
-#ifdef HAVE_LAYER_SHELL
   if (o->layer) {
-    gtk_layer_set_keyboard_mode(
-        o->popup, o->open ? GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE
-                          : GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
+    LayerShell::get().set_keyboard_mode(
+        o->popup, o->open ? LayerShell::kExclusiveKeyboard
+                          : LayerShell::kNoKeyboard);
   }
-#endif
   gtk_window_set_accept_focus(o->popup, o->open);
   gtk_window_set_focus_on_map(o->popup, o->open);
   position_popup(o);
@@ -2043,11 +2038,11 @@ int main(int argc, char** argv) {
                             std::strcmp(argv[4], "-") == 0 ? nullptr : argv[4],
                             static_cast<uint32_t>(g_ascii_strtoull(argv[5], nullptr, 10)));
   }
-#ifdef HAVE_LAYER_SHELL
-  g_setenv("GDK_BACKEND", g_getenv("WAYLAND_DISPLAY") ? "wayland,x11" : "x11", TRUE);
-#else
-  g_setenv("GDK_BACKEND", "x11", TRUE);
-#endif
+  g_setenv("GDK_BACKEND",
+           g_getenv("WAYLAND_DISPLAY") != nullptr && LayerShell::get().found
+               ? "wayland,x11"
+               : "x11",
+           TRUE);
   // Steam's listener can be gone when a message is passed to it.
   std::signal(SIGPIPE, SIG_IGN);
   if (argc < 3 || argc > 5 || !gtk_init_check(&argc, &argv)) {
@@ -2061,15 +2056,13 @@ int main(int argc, char** argv) {
 #endif
   Overlay o;
   o.x11 = gdk_display_get_default();
-#ifdef HAVE_LAYER_SHELL
   if (!GDK_IS_X11_DISPLAY(o.x11)) {
-    o.layer = gtk_layer_is_supported();
+    o.layer = LayerShell::get().found && LayerShell::get().is_supported();
     o.x11 = gdk_display_open(g_getenv("DISPLAY"));
     if (!o.layer && o.x11 != nullptr) {
       gdk_display_manager_set_default_display(gdk_display_manager_get(), o.x11);
     }
   }
-#endif
   if (!GDK_IS_X11_DISPLAY(o.x11)) {
     overlay_log("X11 or XWayland is required for game shortcuts");
     return 1;
@@ -2106,19 +2099,18 @@ int main(int argc, char** argv) {
   o.popup = GTK_WINDOW(
       gtk_window_new(o.layer ? GTK_WINDOW_TOPLEVEL : GTK_WINDOW_POPUP));
   GtkWidget* popup_widget = GTK_WIDGET(o.popup);
-#ifdef HAVE_LAYER_SHELL
   if (o.layer) {
-    gtk_layer_init_for_window(o.popup);
-    gtk_layer_set_namespace(o.popup, "tintcade-game-overlay");
-    gtk_layer_set_layer(o.popup, GTK_LAYER_SHELL_LAYER_OVERLAY);
-    gtk_layer_set_exclusive_zone(o.popup, -1);
-    for (int i = 0; i < GTK_LAYER_SHELL_EDGE_ENTRY_NUMBER; ++i) {
-      gtk_layer_set_anchor(o.popup, static_cast<GtkLayerShellEdge>(i), TRUE);
+    const LayerShell& shell = LayerShell::get();
+    shell.init_for_window(o.popup);
+    shell.set_namespace(o.popup, "tintcade-game-overlay");
+    shell.set_layer(o.popup, LayerShell::kOverlay);
+    shell.set_exclusive_zone(o.popup, -1);
+    for (int edge = 0; edge < LayerShell::kEdges; ++edge) {
+      shell.set_anchor(o.popup, edge, TRUE);
     }
-    gtk_layer_set_keyboard_mode(o.popup, GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
+    shell.set_keyboard_mode(o.popup, LayerShell::kExclusiveKeyboard);
     overlay_log("using Wayland overlay layer");
   }
-#endif
   gtk_window_set_title(o.popup, "Tintcade game overlay");
   gtk_window_set_decorated(o.popup, FALSE);
   gtk_window_set_resizable(o.popup, TRUE);

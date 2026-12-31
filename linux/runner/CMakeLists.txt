@@ -26,7 +26,6 @@ target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
-pkg_check_modules(LAYER_SHELL IMPORTED_TARGET gtk-layer-shell-0>=0.6)
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
 pkg_check_modules(XI REQUIRED IMPORTED_TARGET xi)
 pkg_check_modules(XEXT REQUIRED IMPORTED_TARGET xext)
@@ -60,10 +59,6 @@ target_link_libraries(tintcade-game-overlay PRIVATE
   PkgConfig::SQLITE
   PkgConfig::FONTCONFIG
   ${CMAKE_DL_LIBS})
-if(LAYER_SHELL_FOUND)
-  target_link_libraries(tintcade-game-overlay PRIVATE PkgConfig::LAYER_SHELL)
-  target_compile_definitions(tintcade-game-overlay PRIVATE HAVE_LAYER_SHELL)
-endif()
 if(XCB_PRESENT_FOUND)
   target_link_libraries(tintcade-game-overlay PRIVATE PkgConfig::XCB_PRESENT)
   target_compile_definitions(tintcade-game-overlay PRIVATE HAVE_XCB_PRESENT)
