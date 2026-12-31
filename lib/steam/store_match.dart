@@ -23,16 +23,21 @@ int? cachedSteamStoreMatch(String title) {
   final map = _searchCache();
   if (!map.containsKey(key)) return null;
   final value = map[key];
-  return value is int && value > 0 ? value : 0;
+  if (value is! int) return null;
+  if (value > 0) return value;
+  // A miss is the day it was found, below zero. Older versions kept a bare 0,
+  // also when Steam had only refused to look.
+  final day = _unixNow() ~/ 86400;
+  return value < 0 && day + value < 30 ? 0 : null;
 }
 
 Future<void> _saveSearchCache() async {
   try {
     final file = steamSearchCacheFile();
-    await file.parent.create(recursive: true);
-    final temp = File('${file.path}.tmp');
-    await temp.writeAsString(jsonEncode(_searchCache()));
-    await temp.rename(file.path);
+    await inTurn(
+      file.path,
+      () => replaceFile(file, jsonEncode(_searchCache())),
+    );
   } catch (_) {}
 }
 
@@ -46,32 +51,27 @@ Future<int?> matchSteamStoreTitle(String title) async {
   try {
     final url =
         'https://store.steampowered.com/api/storesearch/?term=${Uri.encodeQueryComponent(title)}&cc=US&l=en';
-    final body = await _httpGet(
+    final (status, body) = await _httpGetWithStatus(
       url,
       timeout: const Duration(seconds: 8),
     );
-    dynamic root;
-    try {
-      root = _decodeJson(body);
-    } catch (_) {
-      root = null;
-    }
+    final root = status == 200 ? _decodeJson(body) : null;
     final items = root is Map ? root['items'] : null;
-    if (items is List) {
-      for (final item in items) {
-        if (item is! Map || item['type'] != 'app') continue;
-        final id = item['id'];
-        final name = item['name'];
-        if (id is int && id > 0 && name is String && steamTitleKey(name) == key) {
-          found = id;
-          break;
-        }
+    // Steam refused to look, which says nothing about the game.
+    if (items is! List) return null;
+    for (final item in items) {
+      if (item is! Map || item['type'] != 'app') continue;
+      final id = item['id'];
+      final name = item['name'];
+      if (id is int && id > 0 && name is String && steamTitleKey(name) == key) {
+        found = id;
+        break;
       }
     }
   } catch (_) {
     return null;
   }
-  _searchCache()[key] = found ?? 0;
+  _searchCache()[key] = found ?? -(_unixNow() ~/ 86400);
   await _saveSearchCache();
   return found;
 }

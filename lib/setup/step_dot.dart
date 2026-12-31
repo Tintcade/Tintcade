@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 
@@ -37,7 +38,7 @@ class StepDot extends StatelessWidget {
             duration: const Duration(milliseconds: 300),
             curve: M.emphasized,
             builder: (context, outerWidth, child) {
-              return Container(
+              return CssBox('step',
                 width: outerWidth,
                 height: 48,
                 decoration: BoxDecoration(
@@ -53,7 +54,7 @@ class StepDot extends StatelessWidget {
               duration: const Duration(milliseconds: 300),
               curve: M.emphasized,
               builder: (context, innerWidth, _) {
-                return Container(
+                return CssBox('step-dot',
                   width: innerWidth,
                   height: 8,
                   decoration: BoxDecoration(

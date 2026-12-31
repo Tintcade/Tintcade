@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../tokens.dart';
 import 'icons.dart';
 import 'pressable.dart';
@@ -60,7 +61,9 @@ class _MdSwitchState extends State<MdSwitch> {
                     clipBehavior: Clip.none,
                     children: [
                       Positioned.fill(
-                        child: AnimatedContainer(
+                        child: CssBox(
+                          'switch',
+                          checked: selected,
                           duration: const Duration(milliseconds: 67),
                           decoration: BoxDecoration(
                             color: bg,
@@ -76,7 +79,9 @@ class _MdSwitchState extends State<MdSwitch> {
                         top: 16 - handleSize / 2,
                         width: handleSize,
                         height: handleSize,
-                        child: AnimatedContainer(
+                        child: CssBox(
+                          'switch-handle',
+                          checked: selected,
                           duration: const Duration(milliseconds: 67),
                           decoration: BoxDecoration(
                             color: handleColor,
@@ -105,7 +110,7 @@ class _MdSwitchState extends State<MdSwitch> {
 
     if (_focused) {
       track = CustomPaint(
-        foregroundPainter: const FocusRingPainter(
+        foregroundPainter: FocusRingPainter(
           width: 3,
           offset: 2,
           radius: S.full,
@@ -117,7 +122,10 @@ class _MdSwitchState extends State<MdSwitch> {
 
     return Semantics(
       toggled: selected,
-      label: widget.semanticLabel,
+      label: switch (widget.semanticLabel) {
+        final label? => tr(label),
+        null => null,
+      },
       child: FocusableActionDetector(
         mouseCursor: SystemMouseCursors.click,
         onShowHoverHighlight: (v) => setState(() => _hovered = v),

@@ -1,0 +1,333 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:tintcade/app/shell.dart';
+import 'package:tintcade/autostart.dart';
+import 'package:tintcade/big_picture/big_picture.dart';
+import 'package:tintcade/big_picture/game_page.dart';
+import 'package:tintcade/big_picture/scale.dart';
+import 'package:tintcade/big_picture/screensaver.dart';
+import 'package:tintcade/big_picture/search_page.dart';
+import 'package:tintcade/big_picture/tile.dart';
+import 'package:tintcade/config.dart';
+import 'package:tintcade/game_library.dart';
+import 'package:tintcade/pages/downloads.dart';
+import 'package:tintcade/paths.dart';
+import 'package:tintcade/steam_wallet.dart';
+import 'package:tintcade/widgets.dart';
+
+Game _game(int id, String name, {int played = 0, bool installed = true}) =>
+    Game(
+      id: id,
+      name: name,
+      store: 'Local',
+      installed: installed,
+      favorite: false,
+      art: GameArt(),
+      description: '',
+      genres: const [],
+      lastPlayedAt: played,
+    );
+
+final _games = [
+  _game(1, 'Anchor Bay', played: 30),
+  _game(2, 'Beacon', played: 20),
+  _game(3, 'Borealis'),
+  _game(4, 'Cinder', installed: false),
+  _game(5, 'Drift'),
+];
+
+/// What the app around it does with pages.
+class _App extends StatefulWidget {
+  const _App();
+
+  @override
+  State<_App> createState() => _AppState();
+}
+
+class _AppState extends State<_App> {
+  String _page = 'Home';
+  int? _detail;
+  bool _big = true;
+
+  @override
+  Widget build(BuildContext context) => Shell(
+        config: Config.defaultConfig.copyWith(soundNotifications: false),
+        games: _games,
+        activeIndex: const [
+          'Home', 'Library', 'Stores', 'Friends', 'Downloads', 'Settings', //
+        ].indexOf(_page),
+        previousPage: null,
+        detailId: _detail,
+        detailOrigin: 'Home',
+        detailTrigger: '',
+        onOpenGame: (id, _) => setState(() {
+          _detail = id;
+          _page = 'Library';
+        }),
+        onBack: () => setState(() => _detail = null),
+        onChange: (_) {},
+        onNavigate: (page) => setState(() => _page = page),
+        onSelectDock: (page) => setState(() => _page = page),
+        updateGames: (_) {},
+        loaded: true,
+        loadError: '',
+        libraryVersion: 0,
+        onReloadLibrary: () {},
+        wallet: SteamWalletModel(signedIn: () async => false),
+        onBigPicture: () => setState(() => _big = true),
+        bigPicture: _big
+            ? (
+                onSelect: (page) => setState(() {
+                      _detail = null;
+                      _page = page;
+                    }),
+                onExit: () => setState(() => _big = false),
+                onQuit: () {},
+              )
+            : null,
+      );
+}
+
+void main() {
+  final told = <String>[];
+
+  setUp(() {
+    told.clear();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('tintcade/big_picture'),
+            (call) async {
+      told.add('${call.method} ${call.arguments}');
+      return null;
+    });
+  });
+
+  Future<void> open(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const MaterialApp(home: Material(child: _App())));
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  Future<void> rest(WidgetTester tester) async {
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 120));
+    }
+  }
+
+  Future<void> press(WidgetTester tester, String key,
+      {String kind = 'xbox'}) async {
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      'tintcade/big_picture',
+      const StandardMethodCodec().encodeMethodCall(
+        MethodCall('pad', {'key': key, 'kind': kind, 'name': 'Pad'}),
+      ),
+      (data) {
+        // An error would be told to the runner only.
+        const StandardMethodCodec().decodeEnvelope(data!);
+      },
+    );
+    await rest(tester);
+  }
+
+  Future<void> hit(WidgetTester tester, LogicalKeyboardKey key) async {
+    await tester.sendKeyEvent(key);
+    await rest(tester);
+  }
+
+  /// The game whose cover has the focus.
+  String? on(WidgetTester tester) => FocusManager.instance.primaryFocus?.context
+      ?.findAncestorWidgetOfExactType<BigTile>()
+      ?.game
+      .name;
+
+  Future<void> close(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  testWidgets('a controller chooses a game, opens it and comes back',
+      (tester) async {
+    await open(tester);
+    expect(told, contains('pads true'));
+    expect(find.text('Continue playing'), findsOneWidget);
+    expect(on(tester), 'Anchor Bay');
+    await press(tester, 'right');
+    expect(on(tester), 'Beacon');
+    // Its name is large above the rows.
+    expect(find.text('Beacon'), findsWidgets);
+    await press(tester, 'accept');
+    expect(find.byType(GamePage), findsOneWidget);
+    expect(find.text('Play'), findsOneWidget);
+    // The button that plays it has the focus.
+    expect(
+      find.descendant(
+        of: find.byWidget(FocusManager.instance.primaryFocus!.context!.widget),
+        matching: find.text('Play'),
+      ),
+      findsOneWidget,
+    );
+    await press(tester, 'back');
+    expect(find.byType(GamePage), findsNothing);
+    expect(on(tester), 'Beacon');
+    await press(tester, 'down');
+    expect(on(tester), isNotNull);
+    await close(tester);
+    expect(told.last, 'pads false');
+  });
+
+  testWidgets('the shoulder buttons change pages and jump to letters',
+      (tester) async {
+    await open(tester);
+    await press(tester, 'r1');
+    expect(find.text('Installed'), findsOneWidget);
+    expect(on(tester), 'Anchor Bay');
+    await press(tester, 'r2');
+    expect(on(tester), 'Beacon');
+    await press(tester, 'r2');
+    expect(on(tester), 'Cinder');
+    await press(tester, 'l2');
+    expect(on(tester), 'Beacon');
+    await press(tester, 'back');
+    expect(find.text('Continue playing'), findsOneWidget);
+    expect(on(tester), 'Anchor Bay');
+    // A page without anything to choose leaves the focus on its tab.
+    for (var i = 0; i < 4; i++) {
+      await press(tester, 'r1');
+    }
+    expect(find.byType(DownloadsView), findsOneWidget);
+    expect(
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<Pressable>()
+          ?.semanticLabel,
+      'Downloads',
+    );
+    await press(tester, 'l1');
+    expect(find.byType(DownloadsView), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('searches with the letters on screen and with a keyboard',
+      (tester) async {
+    await open(tester);
+    await press(tester, 'north');
+    expect(find.byType(SearchPage), findsOneWidget);
+    await press(tester, 'right'); // B
+    await press(tester, 'accept');
+    expect(find.byType(BigTile), findsNWidgets(3));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyO);
+    await rest(tester);
+    expect(find.byType(BigTile), findsOneWidget);
+    await press(tester, 'west');
+    expect(find.byType(BigTile), findsNWidgets(3));
+    // From the letters into what they found, and back to the search.
+    for (var i = 0; i < 5; i++) {
+      await press(tester, 'right');
+    }
+    expect(on(tester), 'Beacon');
+    await press(tester, 'accept');
+    expect(find.byType(GamePage), findsOneWidget);
+    await press(tester, 'back');
+    expect(find.byType(SearchPage), findsOneWidget);
+    expect(on(tester), 'Beacon');
+    await close(tester);
+  });
+
+  testWidgets('the keyboard does the same, and leads back to the desktop',
+      (tester) async {
+    await open(tester);
+    await hit(tester, LogicalKeyboardKey.arrowRight);
+    expect(on(tester), 'Beacon');
+    expect(find.text('Enter'), findsOneWidget);
+    await press(tester, 'left', kind: 'nintendo');
+    expect(find.text('Enter'), findsNothing);
+    await hit(tester, LogicalKeyboardKey.escape);
+    expect(find.text('Switch to the desktop'), findsOneWidget);
+    await press(tester, 'back');
+    expect(find.text('Switch to the desktop'), findsNothing);
+    await press(tester, 'menu');
+    await press(tester, 'accept');
+    expect(find.byType(BigPicture), findsNothing);
+    expect(told.last, 'pads false');
+    expect(find.bySemanticsLabel('Big Picture'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('leaves the controllers alone while another window is used',
+      (tester) async {
+    await open(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(told.last, 'pads false');
+    // What was still on its way is not used.
+    await press(tester, 'right');
+    expect(on(tester), 'Anchor Bay');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(told.last, 'pads true');
+    await close(tester);
+  });
+
+  testWidgets('draws larger on a large screen, but only there', (tester) async {
+    tester.view.physicalSize = const Size(2560, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(() => bigPicture.value = false);
+    late MediaQueryData media;
+    await tester.pumpWidget(MaterialApp(
+      home: ScreenScale(
+        child: Builder(builder: (context) {
+          media = MediaQuery.of(context);
+          return const SizedBox.expand(child: Text('Here'));
+        }),
+      ),
+    ));
+    expect(media.size, const Size(2560, 1600));
+    bigPicture.value = true;
+    await tester.pump();
+    expect(media.size, const Size(1280, 800));
+    expect(media.devicePixelRatio, 2);
+  });
+
+  test('starts with the computer only while it is wanted', () async {
+    final file = autostartFile();
+    expect(file.path, startsWith(configDirForTests!.path));
+    addTearDown(() => file.parent.deleteSync(recursive: true));
+    await setAutostart(false);
+    expect(file.existsSync(), isFalse);
+    await setAutostart(true, program: '/opt/my games/100%/tint"cade');
+    expect(
+      file.readAsLinesSync(),
+      contains(r'Exec="/opt/my games/100%%/tint\\"cade"'),
+    );
+    // The desktop's own changes stay when only the place is another one.
+    file.writeAsStringSync('${file.readAsStringSync()}Hidden=true\n');
+    await setAutostart(true, program: '/usr/bin/tintcade');
+    expect(file.readAsLinesSync(),
+        containsAll(['Exec="/usr/bin/tintcade"', 'Hidden=true']));
+    expect(
+      Directory(file.parent.path).listSync(),
+      hasLength(1),
+    );
+    await setAutostart(false);
+    expect(file.existsSync(), isFalse);
+  });
+
+  testWidgets('the screensaver waits, and the first key only ends it',
+      (tester) async {
+    await open(tester);
+    await tester.pump(const Duration(minutes: 9));
+    expect(find.byType(BigScreensaver), findsNothing);
+    await tester.pump(const Duration(minutes: 2));
+    expect(find.byType(BigScreensaver), findsOneWidget);
+    await press(tester, 'right');
+    expect(find.byType(BigScreensaver), findsNothing);
+    expect(on(tester), 'Anchor Bay');
+    await press(tester, 'right');
+    expect(on(tester), 'Beacon');
+    await close(tester);
+  });
+}

@@ -2,51 +2,26 @@ import 'package:material_ui/material_ui.dart';
 
 import '../art_cache.dart';
 
-class ShellBackdrop extends StatefulWidget {
+class ShellBackdrop extends StatelessWidget {
   const ShellBackdrop({super.key, required this.url, required this.banner});
 
   final String url;
   final bool banner;
 
-  @override
-  State<ShellBackdrop> createState() => _ShellBackdropState();
-}
-
-class _ShellBackdropState extends State<ShellBackdrop> {
-  ArtData? _data;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void didUpdateWidget(covariant ShellBackdrop oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) _load();
-  }
-
-  void _load() {
-    final cached = ArtCache.peek(widget.url);
-    if (cached != null) {
-      _data = cached;
-      return;
-    }
-    final url = widget.url;
-    _data = null;
-    ArtCache.load(url).then((data) {
-      if (mounted && widget.url == url && data != null) {
-        setState(() => _data = data);
-      }
-    });
-  }
+  Widget _picture(double width, double? height, double dpr) => Image(
+        image: ArtPicture(url, width: width * dpr),
+        fit: BoxFit.cover,
+        alignment: Alignment.topCenter,
+        width: height == null ? double.infinity : width,
+        height: height ?? double.infinity,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.low,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      );
 
   @override
   Widget build(BuildContext context) {
-    final data = _data;
-    if (data == null) return const SizedBox.shrink();
-    if (widget.banner) {
+    if (banner) {
       return LayoutBuilder(
         builder: (context, constraints) {
           final width = constraints.maxWidth;
@@ -71,16 +46,7 @@ class _ShellBackdropState extends State<ShellBackdrop> {
                 ).createShader(rect),
                 child: Opacity(
                   opacity: 0.48,
-                  child: Image.memory(
-                    data.bytes,
-                    fit: BoxFit.cover,
-                    alignment: Alignment.topCenter,
-                    width: width,
-                    height: height,
-                    cacheWidth: (width * dpr).round(),
-                    gaplessPlayback: true,
-                    filterQuality: FilterQuality.low,
-                  ),
+                  child: _picture(width, height, dpr),
                 ),
               ),
             ),
@@ -99,16 +65,7 @@ class _ShellBackdropState extends State<ShellBackdrop> {
       ).createShader(rect),
       child: Opacity(
         opacity: 0.48,
-        child: Image.memory(
-          data.bytes,
-          fit: BoxFit.cover,
-          alignment: Alignment.topCenter,
-          width: double.infinity,
-          height: double.infinity,
-          cacheWidth: (width * dpr).round(),
-          gaplessPlayback: true,
-          filterQuality: FilterQuality.low,
-        ),
+        child: _picture(width, null, dpr),
       ),
     );
   }

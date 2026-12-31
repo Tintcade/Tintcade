@@ -4,15 +4,17 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../config.dart';
 import '../epic.dart';
 import '../game_library.dart';
 import '../notifications.dart';
-import '../platform.dart' show errorText, openExternalUrl;
+import '../pages/reader.dart';
+import '../widgets/pressable.dart';
+import '../platform.dart' show errorText;
 import '../pages/friends.dart' show showFriendMenu;
 import '../pages/stores.dart';
 import '../steam.dart';
-import '../steam_wallet.dart';
 import '../tokens.dart';
 import 'data.dart';
 import 'parts.dart';
@@ -29,13 +31,14 @@ class ProfileSidebar extends StatefulWidget {
     required this.onFavorites,
     required this.onChat,
     required this.onSettings,
-    required this.wallet,
-    required this.onWallet,
+    this.onStatistics,
     required this.libraryVersion,
+    this.avatar = '',
   });
 
-  final SteamWalletModel wallet;
-  final VoidCallback onWallet;
+  /// The user's picture, for when Steam keeps none on this computer.
+  final String avatar;
+
   final int libraryVersion;
 
   final bool open;
@@ -49,6 +52,7 @@ class ProfileSidebar extends StatefulWidget {
   /// Opens the conversation with a friend.
   final ValueChanged<String> onChat;
   final VoidCallback onSettings;
+  final VoidCallback? onStatistics;
 
   @override
   State<ProfileSidebar> createState() => _ProfileSidebarState();
@@ -119,25 +123,6 @@ class _ProfileSidebarState extends State<ProfileSidebar>
     } catch (_) {}
   }
 
-  Future<void> _viewProfile() async {
-    final data = _data;
-    var url = '';
-    final steam = data?.displaySteam;
-    if (steam != null && steam.id.isNotEmpty) {
-      url = steamProfileUrl(steam.id);
-    }
-    if (url.isEmpty) url = data?.social?.user.url ?? '';
-    if (url.isEmpty) {
-      notifications.notify(
-        title: 'Profile',
-        body: 'Log in once in Steam to view your profile.',
-        icon: 'error',
-      );
-      return;
-    }
-    await _openPage(url);
-  }
-
   Future<void> _answer(ProfilePerson person, {required bool accept}) async {
     if (!_answering.add(person.id)) return;
     try {
@@ -184,7 +169,7 @@ class _ProfileSidebarState extends State<ProfileSidebar>
         avatar: person.avatar,
         onTap: onAccept == null
             ? () => widget.onChat(person.id)
-            : () => _openPage(steamProfileUrl(person.id)),
+            : () => unawaited(openSteamProfile(context, person.id)),
         onMenu: (at) => unawaited(showFriendMenu(
           context,
           at,
@@ -195,20 +180,6 @@ class _ProfileSidebarState extends State<ProfileSidebar>
         )),
       );
 
-  Future<void> _openPage(String url) async {
-    final opened = await openExternalUrl(url);
-    if (!mounted) return;
-    if (!opened) {
-      notifications.notify(
-        title: 'Profile',
-        body: 'Could not open the page in your browser.',
-        icon: 'error',
-      );
-      return;
-    }
-    widget.onClose();
-  }
-
   Future<void> _signOut() async {
     if (_signingOut) return;
     final confirmed = await showDialog<bool>(
@@ -218,8 +189,8 @@ class _ProfileSidebarState extends State<ProfileSidebar>
         shadowColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         backgroundColor: C.surfaceContainerHigh,
-        title: const Text('Sign out?'),
-        content: const Text(
+        title: const CssText('Sign out?'),
+        content: const CssText(
           'Tintcade disconnects from Steam and signs out of Epic Games. '
           'Steam itself stays logged in. You can connect again from Stores.',
         ),
@@ -227,11 +198,11 @@ class _ProfileSidebarState extends State<ProfileSidebar>
           TextButton(
             autofocus: true,
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: const CssText('Cancel'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Sign out'),
+            child: const CssText('Sign out'),
           ),
         ],
       ),
@@ -265,12 +236,13 @@ class _ProfileSidebarState extends State<ProfileSidebar>
       widget.onClose();
     } catch (error) {
       if (!mounted) return;
-      setState(() => _signingOut = false);
       notifications.notify(
         title: 'Sign out failed',
         body: errorText(error),
         icon: 'error',
       );
+    } finally {
+      if (mounted) setState(() => _signingOut = false);
     }
   }
 
@@ -336,7 +308,7 @@ class _ProfileSidebarState extends State<ProfileSidebar>
     final requests = data?.requests ?? const <ProfilePerson>[];
     final friends = data?.friends ?? const <ProfilePerson>[];
 
-    return Container(
+    return CssBox('sidebar',
       decoration: BoxDecoration(
         color: C.surfaceContainer,
         borderRadius: BorderRadius.circular(S.xl),
@@ -353,41 +325,15 @@ class _ProfileSidebarState extends State<ProfileSidebar>
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      ProfileAvatar(
-                        url: data?.avatarUrl ?? '',
-                        size: 64,
-                        iconSize: 36,
-                      ),
-                      const SizedBox(width: 20),
                       Expanded(
-                        child: SizedBox(
-                          height: 64,
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: gs(
-                                  22,
-                                  weight: 700,
-                                  lineHeight: 28 / 22,
-                                  color: C.onSurface,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                online ? 'Online' : 'Offline',
-                                style: gs(
-                                  13,
-                                  lineHeight: 18 / 13,
-                                  color: online ? C.online : C.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                          ),
+                        child: _Owner(
+                          id: data?.displaySteam?.id ?? '',
+                          name: name,
+                          avatar: switch (data?.avatarUrl ?? '') {
+                            '' => widget.avatar,
+                            final url => url,
+                          },
+                          online: online,
                         ),
                       ),
                       Transform.translate(
@@ -415,26 +361,6 @@ class _ProfileSidebarState extends State<ProfileSidebar>
                     onLibraryChange: widget.onReloadLibrary,
                     libraryVersion: widget.libraryVersion,
                   ),
-                  ValueListenableBuilder(
-                    valueListenable: widget.wallet,
-                    builder: (context, status, _) =>
-                        status.state == WalletState.signedOut
-                            ? const SizedBox.shrink()
-                            : Padding(
-                                padding: const EdgeInsets.only(top: 6),
-                                child: ProfileAccountRow(
-                                  label: 'Steam Wallet',
-                                  name: switch (status.state) {
-                                    WalletState.locked =>
-                                      'Open Steam to see it',
-                                    WalletState.failed => 'Try again',
-                                    _ => status.wallet?.balance ?? 'Loading…',
-                                  },
-                                  connected: false,
-                                  onTap: widget.onWallet,
-                                ),
-                              ),
-                  ),
                   if (requests.isNotEmpty) ...[
                     const SizedBox(height: 18),
                     ProfileSectionLabel('Friend requests · ${requests.length}'),
@@ -459,17 +385,19 @@ class _ProfileSidebarState extends State<ProfileSidebar>
             child: Column(
               children: [
                 ProfileActionRow(
-                  icon: 'account_circle',
-                  label: 'View profile',
-                  onTap: _viewProfile,
-                ),
-                const SizedBox(height: 6),
-                ProfileActionRow(
                   icon: 'favorite',
                   label: 'Favorites',
                   onTap: widget.onFavorites,
                 ),
                 const SizedBox(height: 6),
+                if (widget.onStatistics case final open?) ...[
+                  ProfileActionRow(
+                    icon: 'schedule',
+                    label: 'Statistics',
+                    onTap: open,
+                  ),
+                  const SizedBox(height: 6),
+                ],
                 ProfileActionRow(
                   icon: 'settings',
                   label: 'Settings',
@@ -490,4 +418,70 @@ class _ProfileSidebarState extends State<ProfileSidebar>
       ),
     );
   }
+}
+
+/// The user's picture and name, which open their own Steam profile.
+class _Owner extends StatelessWidget {
+  const _Owner({
+    required this.id,
+    required this.name,
+    required this.avatar,
+    required this.online,
+  });
+
+  final String id;
+  final String name;
+  final String avatar;
+  final bool online;
+
+  Widget _row(bool pointed) => Row(
+        children: [
+          Opacity(
+            opacity: pointed ? .85 : 1,
+            child: ProfileAvatar(url: avatar, size: 64, iconSize: 36),
+          ),
+          const SizedBox(width: 20),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CssText.raw(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: gs(
+                    22,
+                    weight: 700,
+                    lineHeight: 28 / 22,
+                    color: pointed ? C.primary : C.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                CssText(
+                  online ? 'Online' : 'Offline',
+                  style: gs(
+                    13,
+                    lineHeight: 18 / 13,
+                    color: online ? C.online : C.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+
+  @override
+  Widget build(BuildContext context) => id.isEmpty
+      ? _row(false)
+      : CssTip(
+          message: 'View profile',
+          child: Pressable(
+            onTap: () => unawaited(openSteamProfile(context, id)),
+            cursor: SystemMouseCursors.click,
+            focusRadius: S.l,
+            semanticLabel: 'View profile',
+            builder: (context, state) => _row(state.hovered),
+          ),
+        );
 }

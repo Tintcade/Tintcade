@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 
@@ -45,11 +46,11 @@ class _SetupProgressState extends State<SetupProgress>
         : '${(widget.progress! * 100).floor()}%';
     return IgnorePointer(
       child: Semantics(
-        label: widget.message,
+        label: tr(widget.message),
         value: percent,
         liveRegion: true,
         excludeSemantics: true,
-        child: Container(
+        child: CssBox('setup-progress',
           width: 340,
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
@@ -58,15 +59,15 @@ class _SetupProgressState extends State<SetupProgress>
           ),
           child: Row(
             children: [
-              Container(
+              CssBox('setup-progress-bar',
                 width: 38,
                 height: 38,
                 alignment: Alignment.center,
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   color: C.primaryContainer,
                   shape: BoxShape.circle,
                 ),
-                child: const SymbolIcon(
+                child: SymbolIcon(
                   'push_pin',
                   size: 20,
                   color: C.onPrimaryContainer,
@@ -80,7 +81,7 @@ class _SetupProgressState extends State<SetupProgress>
                     Row(
                       children: [
                         Expanded(
-                          child: Text(
+                          child: CssText(
                             widget.message,
                             style: gs(
                               14,
@@ -91,7 +92,7 @@ class _SetupProgressState extends State<SetupProgress>
                           ),
                         ),
                         if (percent != null)
-                          Text(
+                          CssText(
                             percent,
                             style: gs(13, color: C.primary, weight: 500),
                           ),

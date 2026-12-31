@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../css.dart';
 import '../../tokens.dart';
 import '../../widgets.dart';
 
@@ -9,11 +10,18 @@ class PickerDialog extends StatelessWidget {
     required this.title,
     required this.description,
     required this.children,
+    this.close = 'Cancel',
+    this.width = 440,
   });
+
+  final double width;
 
   final String title;
   final String description;
   final List<Widget> children;
+
+  /// What the button that only closes it is called.
+  final String close;
 
   @override
   Widget build(BuildContext context) {
@@ -25,31 +33,32 @@ class PickerDialog extends StatelessWidget {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(S.xl)),
       insetPadding: const EdgeInsets.all(24),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
+        constraints: BoxConstraints(maxWidth: width),
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
+              CssText(
                 title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: gs(24, weight: 700, color: C.onSurface),
               ),
               const SizedBox(height: 8),
-              Text(
-                description,
-                style: gs(14, lineHeight: 20 / 14, color: C.onSurfaceVariant),
-              ),
+              if (description.isNotEmpty)
+                CssText(
+                  description,
+                  style: gs(14, lineHeight: 20 / 14, color: C.onSurfaceVariant),
+                ),
               const SizedBox(height: 16),
               ...children,
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerRight,
                 child: CssButton(
-                  label: 'Cancel',
+                  label: close,
                   kind: CssButtonKind.text,
                   onTap: () => Navigator.of(context).pop(),
                 ),
@@ -70,7 +79,10 @@ class PickerOption extends StatelessWidget {
     required this.onTap,
     this.selected = false,
     this.trailing,
+    this.autofocus = false,
   });
+
+  final bool autofocus;
 
   final String label;
   final Widget leading;
@@ -84,6 +96,7 @@ class PickerOption extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 8),
       child: Pressable(
         onTap: onTap,
+        autofocus: autofocus,
         focusRadius: S.l,
         semanticLabel: label,
         builder: (context, state) {
@@ -95,7 +108,7 @@ class PickerOption extends StatelessWidget {
               ? mix(C.onSurface, 0.08, C.surfaceContainerHigh)
               : C.surfaceContainerHigh;
           final fg = selected ? C.onSecondaryContainer : C.onSurface;
-          return Container(
+          return CssBox('picker-option',
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
               color: bg,
@@ -103,7 +116,7 @@ class PickerOption extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Container(
+                CssBox('picker-icon',
                   width: 40,
                   height: 40,
                   clipBehavior: Clip.antiAlias,
@@ -116,7 +129,7 @@ class PickerOption extends StatelessWidget {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text(
+                  child: CssText(
                     label,
                     overflow: TextOverflow.ellipsis,
                     style: gs(16, weight: 600, lineHeight: 22 / 16, color: fg),

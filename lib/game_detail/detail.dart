@@ -3,21 +3,44 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../collection_actions.dart' show showAddMenu;
+import '../css.dart';
 import '../art_cache.dart';
 import '../game_action.dart';
 import '../game_library.dart';
+import '../game_menu.dart';
 import '../notifications.dart';
+import '../pages/friends_of_game.dart';
+import '../pages/plugins.dart' show PluginCards;
+import '../pages/reader.dart' show openSheet;
+import '../pages/community_card.dart';
+import '../pages/dialogs/shortcut_dialog.dart' show ShortcutDialog;
+import '../pages/notes_card.dart';
+import '../pages/screenshots.dart';
+import '../pages/recordings.dart' show RecordingsPage;
+import '../pages/servers.dart' show ServersPage;
+import '../pages/store_extras.dart';
+import '../pages/steam_panel.dart';
 import '../platform.dart' show errorText;
-import '../steam.dart' show steamBrowserOff;
+import '../shelves.dart';
+import '../steam.dart';
 import '../steam_ready.dart';
+import '../store_install.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'achievement_progress.dart';
 import 'achievement_sets.dart';
 import 'achievements_dialog.dart';
 import 'art_editor_dialog.dart';
+import 'collections_dialog.dart';
 import 'contained_art.dart';
+import 'controller_dialog.dart';
+import 'manage_dialog.dart';
+import 'remote_play_dialog.dart';
 import 'settings_dialog.dart';
+import 'steam_cards.dart';
+import 'store_showcase.dart';
+import 'workshop_dialog.dart';
 
 class GameDetail extends StatefulWidget {
   const GameDetail({
@@ -31,8 +54,15 @@ class GameDetail extends StatefulWidget {
     this.steamGridDbKey = '',
     this.logoOnRight = false,
     this.showProton = false,
+    this.storeCountry,
     this.onRemoved,
+    this.onJob,
+    this.showNews = true,
   });
+
+  /// Updates, checks or moves the game.
+  final void Function(Game game, InstallJob job)? onJob;
+  final bool showNews;
 
   final Game game;
   final String origin;
@@ -43,6 +73,9 @@ class GameDetail extends StatefulWidget {
   final String steamGridDbKey;
   final bool logoOnRight;
   final bool showProton;
+
+  /// Where Steam's store is asked about the game. Null asks nothing.
+  final String? storeCountry;
   final VoidCallback? onRemoved;
 
   @override
@@ -60,6 +93,7 @@ class _GameDetailState extends State<GameDetail> {
   final bool _menuPressed = false;
   final OverlayPortalController _menuPortal = OverlayPortalController();
   final LayerLink _menuLink = LayerLink();
+  final _menuButton = GlobalKey();
   final Object _menuTapGroup = Object();
   final GlobalKey _achievementsKey = GlobalKey();
   late final ValueNotifier<Game> _gameNotifier;
@@ -76,8 +110,61 @@ class _GameDetailState extends State<GameDetail> {
     super.dispose();
   }
 
+  /// Whether the game has a Workshop, asked when the menu is opened.
+  bool _workshop = false;
+
+  /// Whether there are servers to choose from, asked at the same time.
+  bool _servers = false;
+
+  Future<void> _findServers() async {
+    final appid = widget.game.steamId;
+    if (appid == null || widget.game.store != 'Steam' || !widget.game.installed) {
+      return;
+    }
+    final servers = await hasGameServers(appid);
+    if (mounted && servers != _servers) setState(() => _servers = servers);
+  }
+
+  Future<void> _findWorkshop() async {
+    final appid = widget.game.steamId;
+    if (appid == null || widget.game.store != 'Steam') return;
+    final workshop = (await steamApps.info(appid))?.workshop ?? false;
+    if (mounted && workshop != _workshop) setState(() => _workshop = workshop);
+  }
+
+  /// Computers that have the game ready, also asked when the menu is opened.
+  List<RemoteComputer> _elsewhere = const [];
+
+  Future<void> _findComputers() async {
+    final appid = widget.game.steamId;
+    if (appid == null || widget.game.store != 'Steam') return;
+    final computers = (await steamRemote.look(appid))?.computers ?? const [];
+    if (!mounted) return;
+    setState(() => _elsewhere = [
+          for (final computer in computers)
+            if (computer.ready) computer,
+        ]);
+  }
+
+  Future<void> _showMenuDialog(Widget dialog) {
+    _setMenu(false);
+    return showDialog<void>(
+      context: context,
+      barrierColor: fade(C.scrim, 0.65),
+      builder: (_) => dialog,
+    );
+  }
+
+  void _toggleHidden() {
+    _setMenu(false);
+    unawaited(toggleHidden(widget.game));
+  }
+
   void _setMenu(bool open) {
     if (open == _menuOpen) return;
+    if (open) unawaited(_findWorkshop());
+    if (open) unawaited(_findServers());
+    if (open) unawaited(_findComputers());
     setState(() => _menuOpen = open);
     if (open) {
       _menuPortal.show();
@@ -105,36 +192,19 @@ class _GameDetailState extends State<GameDetail> {
   Future<void> _toggleFavorite() async {
     setState(() => _busy = true);
     try {
-      await widget.save(
-        widget.game.copyWith(favorite: !widget.game.favorite),
+      await shelves.favor(
+        [widget.game],
+        !shelves.isFavorite(widget.game),
+        widget.save,
       );
-    } catch (_) {
+    } catch (error) {
       notifications.notify(
         title: widget.game.name,
-        body: 'Could not save favorite.',
+        body: errorText(error),
         icon: 'error',
       );
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _openFolder() async {
-    try {
-      final result = await showGameFolder(widget.game);
-      if (result.isNotEmpty) {
-        notifications.notify(
-          title: widget.game.name,
-          body: result,
-          icon: 'error',
-        );
-      }
-    } catch (e) {
-      notifications.notify(
-        title: widget.game.name,
-        body: errorText(e),
-        icon: 'error',
-      );
     }
   }
 
@@ -156,10 +226,10 @@ class _GameDetailState extends State<GameDetail> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text(
+          title: CssText(
             local ? 'Remove ${game.name}?' : 'Uninstall ${game.name}?',
           ),
-          content: Text(
+          content: CssText(
             local
                 ? 'It will only disappear from Tintcade. The game files stay on your computer.'
                 : 'The game files will be deleted. Saves that are not in the cloud may be lost.',
@@ -168,11 +238,11 @@ class _GameDetailState extends State<GameDetail> {
             TextButton(
               autofocus: true,
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
+              child: const CssText('Cancel'),
             ),
             TextButton(
               onPressed: () => Navigator.pop(context, true),
-              child: Text(local ? 'Remove' : 'Uninstall'),
+              child: CssText(local ? 'Remove' : 'Uninstall'),
             ),
           ],
         ),
@@ -253,7 +323,7 @@ class _GameDetailState extends State<GameDetail> {
         _achievementsKey.currentContext?.findRenderObject() as RenderBox?;
     Rect? startRect;
     if (box != null && box.hasSize) {
-      startRect = box.localToGlobal(Offset.zero) & box.size;
+      startRect = placeInLayer(context, box) & box.size;
     }
     setState(() => _achievementsOpening = true);
     await showGeneralDialog<void>(
@@ -312,7 +382,7 @@ class _GameDetailState extends State<GameDetail> {
                     children: [
                       Positioned.fromRect(
                         rect: rect,
-                        child: Container(
+                        child: CssBox('game-card',
                           decoration: BoxDecoration(
                             color: color,
                             borderRadius: BorderRadius.circular(S.xl),
@@ -381,105 +451,143 @@ class _GameDetailState extends State<GameDetail> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final narrow = constraints.maxWidth <= 680;
-          final aside = SizedBox(
-            width: narrow ? 200 : 300,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                AspectRatio(
-                  aspectRatio: 300 / 420,
+          final height = hasBackdrop ? (narrow ? 220.0 : 300.0) : 150.0;
+          final cover = SizedBox(
+            width: narrow ? 140 : 230,
+            child: AspectRatio(
+              aspectRatio: 300 / 420,
+              child: CoverSpot(
+                game: game,
+                place: CoverPlace.page,
+                radius: S.xl,
+                rises: true,
+                child: _EditableCover(
+                  onEdit: () => unawaited(_openArtEditor()),
+                  onMenu: (at) => unawaited(showPopMenu(context, at, [
+                    (
+                      'image',
+                      'Change art…',
+                      () => unawaited(_openArtEditor()),
+                    ),
+                    ...coverEntries(game, widget.save),
+                    (
+                      'favorite',
+                      shelves.isFavorite(game)
+                          ? 'Remove from favorites'
+                          : 'Add to favorites',
+                      () => unawaited(_toggleFavorite()),
+                    ),
+                    (
+                      'add',
+                      'Add to…',
+                      () => unawaited(showAddMenu(context, at, [game])),
+                    ),
+                  ])),
                   child: Cover(
                     game: game,
                     radius: S.xl,
                     labelSize: L.coverType,
                   ),
                 ),
-                const SizedBox(height: 12),
-                CssButton(
-                  label: 'Back to ${widget.origin}',
-                  kind: CssButtonKind.text,
-                  icon: 'arrow_back',
-                  iconSize: 22,
-                  onTap: widget.onBack,
-                ),
-              ],
+              ),
             ),
           );
-
-          final infoChildren = <Widget>[];
-          void addGap() {
-            if (infoChildren.isNotEmpty) infoChildren.add(const SizedBox(height: 12));
-          }
-
-          final hasLogo = game.art.logo != null &&
-              game.art.logo!.isNotEmpty &&
-              !_logoFailed;
-          addGap();
-          if (widget.logoOnRight && hasLogo) {
-            infoChildren.add(_buildRightHeader(game, hasBackdrop));
-          } else {
-            infoChildren.add(_buildHeading(game, hasBackdrop));
-            addGap();
-            infoChildren.add(_buildActions(game));
-          }
-          if (stats.isNotEmpty) {
-            addGap();
-            infoChildren.add(
-              Row(
+          final tabs = _tabs(game);
+          final tab = tabs.contains(_tab) ? _tab : tabs.first;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Stack(
                 children: [
-                  for (var i = 0; i < stats.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 12),
-                    Expanded(
-                      child: _statCard(stats[i].$1, stats[i].$2!, stats[i].$3),
+                  if (hasBackdrop)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: 0,
+                      height: height,
+                      child: _banner(game),
                     ),
-                  ],
+                  Positioned(
+                    left: 16,
+                    top: 16,
+                    child: CssButton(
+                      label: 'Back to ${widget.origin}',
+                      kind: CssButtonKind.tonal,
+                      icon: 'arrow_back',
+                      iconSize: 20,
+                      height: 36,
+                      onTap: widget.onBack,
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      narrow ? 16 : 28,
+                      height - 148,
+                      narrow ? 16 : 28,
+                      0,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        cover,
+                        SizedBox(width: narrow ? 16 : 28),
+                        Expanded(
+                          child: RiseIn(
+                            order: 1,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                SizedBox(
+                                  height: 132,
+                                  child: Align(
+                                    alignment: widget.logoOnRight
+                                        ? Alignment.bottomRight
+                                        : Alignment.bottomLeft,
+                                    child: _title(game),
+                                  ),
+                                ),
+                                const SizedBox(height: 32),
+                                _buildActions(game),
+                                const SizedBox(height: 14),
+                                Wrap(
+                                  spacing: 28,
+                                  runSpacing: 8,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    for (final (label, value, icon) in stats)
+                                      _stat(label, value!, icon),
+                                    CssText(
+                                      '${game.stores.map(storeLabel).join(' · ')} · ${game.installed ? 'Installed' : 'Not installed'}',
+                                      style: gs(14, color: C.onSurfaceVariant),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
-            );
-          }
-          final about = game.description.isNotEmpty;
-          final achieve = hasAchievements(game);
-          if (about || achieve) {
-            addGap();
-            if (about && achieve) {
-              infoChildren.add(
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(flex: 3, child: _aboutCard(game)),
-                    const SizedBox(width: 12),
-                    Expanded(flex: 1, child: _achievementsCard(game)),
-                  ],
+              if (tabs.length > 1) ...[
+                const SizedBox(height: 20),
+                PageTabs(
+                  tabs: tabs,
+                  current: tab,
+                  onPick: (tab) => setState(() => _tab = tab),
                 ),
-              );
-            } else if (about) {
-              infoChildren.add(_aboutCard(game));
-            } else {
-              infoChildren.add(_achievementsCard(game));
-            }
-          }
-
-          final info = Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: infoChildren,
-          );
-
-          if (narrow) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                aside,
-                const SizedBox(height: 32),
-                info,
               ],
-            );
-          }
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              aside,
-              const SizedBox(width: 32),
-              Expanded(child: info),
+              const SizedBox(height: 4),
+              RiseIn(
+                key: ValueKey(tab),
+                order: 2,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: _tabCards(game, tab),
+                ),
+              ),
             ],
           );
         },
@@ -487,151 +595,305 @@ class _GameDetailState extends State<GameDetail> {
     );
   }
 
-  Widget _buildHeading(Game game, bool hasBackdrop) {
-    final showLogo = game.art.logo != null &&
-        game.art.logo!.isNotEmpty &&
-        !_logoFailed;
-    final fallbackTitle = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (game.art.icon != null && game.art.icon!.isNotEmpty) ...[
-          SizedBox(
-            width: 36,
-            height: 36,
-            child: ArtImage(url: game.art.icon, fit: BoxFit.contain),
-          ),
-          const SizedBox(width: 12),
+  String _tab = 'Overview';
+
+  /// Only games Steam knows have more than one.
+  List<String> _tabs(Game game) => [
+        'Overview',
+        if (game.steamId != null && widget.storeCountry != null) ...[
+          'Community',
+          'Details',
         ],
-        Flexible(
-          child: Text(
-            game.name,
-            style: gs(40,
-                weight: 450,
-                lineHeight: 1.15,
-                letterSpacingEm: -0.035,
-                color: C.onSurface),
+      ];
+
+  List<Widget> _tabCards(Game game, String tab) {
+    final appid = widget.storeCountry == null ? null : game.steamId;
+    final country = widget.storeCountry ?? '';
+    final own = appid != null && game.store == 'Steam';
+    switch (tab) {
+      case 'Community':
+        return [
+          if (!css.hidden('friends-of-game'))
+            FriendsOfGameCard(
+              key: ValueKey('friends-$appid'),
+              appid: appid!,
+              title: game.name,
+              compare: game.store == 'Steam',
+            ),
+          if (!css.hidden('community-card')) CommunityCard(appid: appid!),
+        ];
+      case 'Details':
+        return [
+          if (!css.hidden('steam-panel'))
+            SteamPanel(
+              key: ValueKey(appid),
+              appid: appid!,
+              title: game.name,
+              country: country,
+              topGap: 12,
+            ),
+          GameExtras(
+            key: ValueKey('extras-$appid'),
+            appid: appid!,
+            country: country,
           ),
-        ),
+        ];
+    }
+    final about = game.description.isNotEmpty;
+    final achieve = hasAchievements(game);
+    return [
+      if (about || achieve) ...[
+        const SizedBox(height: 12),
+        if (about && achieve)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 3, child: _aboutCard(game)),
+              const SizedBox(width: 12),
+              Expanded(flex: 1, child: _achievementsCard(game)),
+            ],
+          )
+        else if (about)
+          _aboutCard(game)
+        else
+          _achievementsCard(game),
       ],
-    );
-    final meta = Text(
-      '${game.stores.map(storeLabel).join(' · ')} · ${game.installed ? 'Installed' : 'Not installed'}',
-      style: gs(16, color: C.onSurfaceVariant),
-    );
+      if (!css.hidden('game-notes'))
+        NotesCard(key: ValueKey('notes-${game.id}'), game: game),
+      if (!css.hidden('screenshots'))
+        ScreenshotsCard(key: ValueKey('shots-${game.id}'), game: game),
+      if (!css.hidden('plugin-card'))
+        PluginCards(key: ValueKey('plugins-${game.id}'), game: game),
+      if (own)
+        SteamCards(
+          key: ValueKey('cards-$appid-${game.installed}'),
+          game: game,
+          showNews: widget.showNews && !css.hidden('news-item'),
+        ),
+      if (appid != null && !css.hidden('store-showcase'))
+        StoreShowcase(
+          key: ValueKey('showcase-$appid'),
+          appid: appid,
+          country: country,
+          described: about,
+        ),
+    ];
+  }
 
-    final content = Padding(
-      padding: hasBackdrop
-          ? const EdgeInsets.all(16)
-          : const EdgeInsets.symmetric(vertical: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          showLogo
-              ? ContainedArt(
-                  url: game.art.logo,
-                  maxWidth: 220,
-                  maxHeight: 86,
-                  onFailed: () {
-                    if (mounted) setState(() => _logoFailed = true);
-                  },
-                )
-              : Row(children: [Flexible(child: fallbackTitle)]),
-          const SizedBox(height: 12),
-          meta,
-        ],
-      ),
-    );
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(S.l),
-      child: Stack(
-        children: [
-          if (hasBackdrop)
-            Positioned.fill(
-              child: Opacity(
-                opacity: 0.24,
-                child: ArtImage(
-                  url: game.art.background,
-                  fit: BoxFit.cover,
+  Widget _banner(Game game) => CssBox(
+        'game-banner',
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(S.xl)),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Settles into place, like the camera at the start of a scene.
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 1.06, end: 1),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 900),
+              curve: M.emphasized,
+              builder: (context, scale, child) =>
+                  Transform.scale(scale: scale, child: child),
+              child: ArtImage(url: game.art.background, fit: BoxFit.cover),
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const [.25, 1],
+                  colors: [fade(C.scrim, 0), fade(C.scrim, .72)],
                 ),
               ),
             ),
-          content,
-        ],
-      ),
+          ],
+        ),
+      );
+
+  Widget _title(Game game) {
+    if (game.art.logo != null && game.art.logo!.isNotEmpty && !_logoFailed) {
+      return ContainedArt(
+        url: game.art.logo,
+        maxWidth: 320,
+        maxHeight: 108,
+        onFailed: () {
+          if (mounted) setState(() => _logoFailed = true);
+        },
+      );
+    }
+    final onArt = !widget.useGameBackground &&
+        (game.art.background?.isNotEmpty ?? false);
+    return CssText.raw(
+      game.name,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: gs(40,
+          weight: 600,
+          lineHeight: 1.15,
+          letterSpacingEm: -0.035,
+          color: onArt ? C.artTitle : C.onSurface),
     );
   }
 
-  Widget _buildRightHeader(Game game, bool hasBackdrop) {
-    final meta = Text(
-      '${game.stores.map(storeLabel).join(' · ')} · ${game.installed ? 'Installed' : 'Not installed'}',
-      style: gs(16, color: C.onSurfaceVariant),
-    );
-    final content = Padding(
-      padding: hasBackdrop
-          ? const EdgeInsets.all(16)
-          : const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            flex: 3,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                meta,
-                const SizedBox(height: 12),
-                _buildActions(game),
-              ],
-            ),
-          ),
-          const SizedBox(width: 20),
-          Expanded(
-            flex: 2,
-            child: SizedBox(
-              height: 72,
-              child: ArtImage(
-                url: game.art.logo,
-                fit: BoxFit.contain,
-                alignment: Alignment.centerRight,
-                trimTransparent: true,
-                onFailed: () {
-                  if (mounted) setState(() => _logoFailed = true);
-                },
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+  static const _menuRowHeight = 38.0;
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(S.l),
-      child: Stack(
-        children: [
-          if (hasBackdrop)
-            Positioned.fill(
-              child: Opacity(
-                opacity: 0.24,
-                child: ArtImage(
-                  url: game.art.background,
-                  fit: BoxFit.cover,
-                ),
-              ),
-            ),
-          content,
-        ],
-      ),
+  /// Below its button, or beside it and higher where that would not fit.
+  Offset _menuPlace(BuildContext context, Game game) {
+    final button = _menuButton.currentContext?.findRenderObject();
+    if (button is! RenderBox || !button.hasSize) return const Offset(0, 6);
+    final groups =
+        _menuGroups(game).where((group) => group.isNotEmpty).toList();
+    final rows = groups.fold(0, (all, group) => all + group.length);
+    final height = rows * _menuRowHeight + (groups.length - 1) * 13 + 12;
+    final below =
+        placeInLayer(context, button, Offset(0, button.size.height)).dy;
+    final free = MediaQuery.sizeOf(context).height - below - 12;
+    if (free >= height + 6) return const Offset(0, 6);
+    return Offset(
+      button.size.width + 6,
+      (free - height).clamp(8 - below, 6).toDouble(),
     );
+  }
+
+  Widget _menuRow(String label, String icon, VoidCallback onTap) => Pressable(
+        onTap: onTap,
+        focusRadius: S.m,
+        semanticLabel: label,
+        builder: (context, state) => CssBox(
+          'game-menu-item',
+          height: _menuRowHeight,
+          padding: const EdgeInsets.only(left: 12, right: 18),
+          decoration: BoxDecoration(
+            color: fade(C.onSurface, state.hovered || state.focused ? .08 : 0),
+            borderRadius: BorderRadius.circular(S.m),
+          ),
+          child: Row(
+            spacing: 12,
+            children: [
+              SymbolIcon(icon, size: 20, color: C.onSurfaceVariant),
+              CssText(
+                label,
+                style: gs(14, weight: 600, color: C.onSurface),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  /// What belongs together stays together.
+  List<List<(String, String, VoidCallback)>> _menuGroups(Game game) {
+    final steam = game.store == 'Steam' && game.steamId != null;
+    return [
+      [
+        ('Settings', 'settings', _openSettings),
+        ('Manage Art', 'image', _openArtEditor),
+        if (widget.onJob != null && installedStore(game) != null)
+          (
+            'Manage',
+            'storage',
+            () => unawaited(_showMenuDialog(ManageDialog(
+                  game: game,
+                  onJob: (job) => widget.onJob!(game, job),
+                ))),
+          ),
+      ],
+      [
+        if (steam) ...[
+          for (final computer in _elsewhere)
+            (
+              'Stream from ${computer.name}',
+              'computer',
+              () => unawaited(_showMenuDialog(RemotePlayDialog(
+                    appid: game.steamId!,
+                    title: game.name,
+                    start: computer,
+                  ))),
+            ),
+          if (_elsewhere.isEmpty)
+            (
+              'Remote Play',
+              'computer',
+              () => unawaited(_showMenuDialog(RemotePlayDialog(
+                    appid: game.steamId!,
+                    title: game.name,
+                  ))),
+            ),
+          (
+            'Controller',
+            'sports_esports',
+            () => _openPage(
+                  'Controller',
+                  ControllerDialog(appid: game.steamId!, title: game.name),
+                ),
+          ),
+        ],
+        if (_workshop)
+          (
+            'Workshop',
+            'widgets',
+            () => _openPage(
+                  'Workshop',
+                  WorkshopDialog(appid: game.steamId!, title: game.name),
+                ),
+          ),
+        if (_servers && steam && game.installed)
+          (
+            'Servers',
+            'public',
+            () => _openPage('Servers', ServersPage(game: game)),
+          ),
+        if (game.installed)
+          (
+            'Recordings',
+            'movie',
+            () => _openPage('Recordings', RecordingsPage(game: game)),
+          ),
+      ],
+      [
+        (
+          'Collections',
+          'add',
+          () => unawaited(_showMenuDialog(CollectionsDialog(game: game))),
+        ),
+        if (game.installed)
+          (
+            'Shortcut',
+            'open_in_new',
+            () => unawaited(_showMenuDialog(ShortcutDialog(game: game))),
+          ),
+        (
+          shelves.isHidden(game) ? 'Unhide' : 'Hide',
+          shelves.isHidden(game) ? 'visibility' : 'visibility_off',
+          _toggleHidden,
+        ),
+      ],
+      [
+        if (uninstallMethod(game) case final method?)
+          (
+            method == UninstallMethod.local
+                ? 'Remove from Tintcade'
+                : 'Uninstall',
+            'delete',
+            _uninstall,
+          ),
+      ],
+    ];
+  }
+
+  void _openPage(String name, Widget page) {
+    _setMenu(false);
+    unawaited(openSheet(context, name, (_) => page));
   }
 
   Widget _buildActions(Game game) {
-    final favoriteBg = game.favorite
+    final favoriteBg = shelves.isFavorite(game)
         ? C.primary
         : _busy
             ? C.surfaceContainerHighest
             : C.secondaryContainer;
-    final favoriteFg = game.favorite
+    final favoriteFg = shelves.isFavorite(game)
         ? C.onPrimary
         : _busy
             ? C.onSurfaceVariant
@@ -651,12 +913,12 @@ class _GameDetailState extends State<GameDetail> {
                   link: _menuLink,
                   showWhenUnlinked: false,
                   targetAnchor: Alignment.bottomLeft,
-                  offset: const Offset(0, 6),
+                  offset: _menuPlace(context, game),
                   child: TapRegion(
                     groupId: _menuTapGroup,
                     onTapOutside: (_) => _setMenu(false),
                     child: IntrinsicWidth(
-                      child: Container(
+                      child: CssBox('game-menu',
                         padding: const EdgeInsets.all(6),
                         decoration: BoxDecoration(
                           color: C.surfaceContainerHigh,
@@ -666,39 +928,18 @@ class _GameDetailState extends State<GameDetail> {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            CssButton(
-                              label: 'Settings',
-                              icon: 'settings',
-                              kind: CssButtonKind.text,
-                              borderRadius: S.m,
-                              height: 40,
-                              horizontalPadding: 14,
-                              onTap: _openSettings,
-                            ),
-                            const SizedBox(height: 2),
-                            CssButton(
-                              label: 'Manage Art',
-                              icon: 'image',
-                              kind: CssButtonKind.text,
-                              borderRadius: S.m,
-                              height: 40,
-                              horizontalPadding: 14,
-                              onTap: _openArtEditor,
-                            ),
-                            if (uninstallMethod(game) case final method?) ...[
-                              const SizedBox(height: 2),
-                              CssButton(
-                                label: method == UninstallMethod.local
-                                    ? 'Remove from Tintcade'
-                                    : 'Uninstall',
-                                icon: 'delete',
-                                kind: CssButtonKind.text,
-                                borderRadius: S.m,
-                                height: 40,
-                                horizontalPadding: 14,
-                                onTap: _uninstall,
-                              ),
-                            ],
+                            for (final (at, group) in _menuGroups(game).indexed)
+                              if (group.isNotEmpty) ...[
+                                if (at > 0)
+                                  Container(
+                                    height: 1,
+                                    margin: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 6),
+                                    color: fade(C.onSurface, .1),
+                                  ),
+                                for (final (label, icon, onTap) in group)
+                                  _menuRow(label, icon, onTap),
+                              ],
                           ],
                         ),
                       ),
@@ -707,37 +948,41 @@ class _GameDetailState extends State<GameDetail> {
                 ),
               );
             },
-            child: Pressable(
-              onTap: () => _setMenu(!_menuOpen),
-              focusRadius: S.full,
-              semanticLabel: 'More options',
-              builder: (context, state) {
-                final hovered = _menuHovered || state.hovered;
-                final pressed = _menuPressed || state.pressed;
-                final bg = pressed
-                    ? mix(C.onSecondaryContainer, 0.12, C.secondaryContainer)
-                    : hovered
-                        ? mix(C.onSecondaryContainer, 0.08,
-                            C.secondaryContainer)
-                        : C.secondaryContainer;
-                return MouseRegion(
-                  onEnter: (_) => setState(() => _menuHovered = true),
-                  onExit: (_) => setState(() => _menuHovered = false),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    curve: M.emphasized,
-                    width: 42,
-                    height: 40,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: bg,
-                      borderRadius: BorderRadius.circular(S.full),
+            child: CssTip(
+              message: 'More options',
+              child: Pressable(
+                key: _menuButton,
+                onTap: () => _setMenu(!_menuOpen),
+                focusRadius: S.full,
+                semanticLabel: 'More options',
+                builder: (context, state) {
+                  final hovered = _menuHovered || state.hovered;
+                  final pressed = _menuPressed || state.pressed;
+                  final bg = pressed
+                      ? mix(C.onSecondaryContainer, 0.12, C.secondaryContainer)
+                      : hovered
+                          ? mix(C.onSecondaryContainer, 0.08,
+                              C.secondaryContainer)
+                          : C.secondaryContainer;
+                  return MouseRegion(
+                    onEnter: (_) => setState(() => _menuHovered = true),
+                    onExit: (_) => setState(() => _menuHovered = false),
+                    child: CssBox('icon-button',
+                      duration: const Duration(milliseconds: 160),
+                      curve: M.emphasized,
+                      width: 42,
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: bg,
+                        borderRadius: BorderRadius.circular(S.full),
+                      ),
+                      child: SymbolIcon('more_horiz',
+                          size: 22, color: C.onSecondaryContainer),
                     ),
-                    child: const SymbolIcon('more_horiz',
-                        size: 22, color: C.onSecondaryContainer),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ),
         ),
@@ -749,109 +994,115 @@ class _GameDetailState extends State<GameDetail> {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        GameAction(game: game, onInstall: () => widget.onInstall(game)),
-        Pressable(
-          onTap: _busy ? null : _toggleFavorite,
-          enabled: !_busy,
-          focusRadius: S.full,
-          semanticLabel: 'Favorite',
-          builder: (context, state) {
-            final bg = game.favorite
-                ? favoriteBg
-                : state.pressed
-                    ? (game.favorite
-                        ? favoriteBg
-                        : mix(C.onSecondaryContainer, 0.12,
-                            C.secondaryContainer))
-                    : state.hovered && !_busy
-                        ? mix(C.onSecondaryContainer, 0.08,
-                            C.secondaryContainer)
-                        : C.secondaryContainer;
-            final inner = AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              curve: M.emphasized,
-              width: 42,
-              height: 40,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: game.favorite ? C.primary : bg,
-                borderRadius: BorderRadius.circular(S.full),
-              ),
-              child: SymbolIcon(
-                'favorite',
-                size: 22,
-                color: game.favorite ? favoriteFg : C.onSecondaryContainer,
-              ),
-            );
-            return inner;
-          },
+        GameAction(
+          game: game,
+          onInstall: () => widget.onInstall(game),
+          onUpdate: widget.onJob == null || installedStore(game) == null
+              ? null
+              : () => widget.onJob!(game, InstallJob.update),
         ),
-        if (game.installed)
-          Pressable(
-            onTap: _openFolder,
+        CssTip(
+          message: shelves.isFavorite(game)
+              ? 'Remove from favorites'
+              : 'Add to favorites',
+          child: Pressable(
+            onTap: _busy ? null : _toggleFavorite,
+            enabled: !_busy,
             focusRadius: S.full,
-            semanticLabel: 'Open folder',
+            semanticLabel: 'Favorite',
             builder: (context, state) {
-              final bg = state.pressed
-                  ? mix(C.onSecondaryContainer, 0.12, C.secondaryContainer)
-                  : state.hovered
-                      ? mix(C.onSecondaryContainer, 0.08, C.secondaryContainer)
-                      : C.secondaryContainer;
-              return AnimatedContainer(
+              final bg = shelves.isFavorite(game)
+                  ? favoriteBg
+                  : state.pressed
+                      ? (shelves.isFavorite(game)
+                          ? favoriteBg
+                          : mix(C.onSecondaryContainer, 0.12,
+                              C.secondaryContainer))
+                      : state.hovered && !_busy
+                          ? mix(C.onSecondaryContainer, 0.08,
+                              C.secondaryContainer)
+                          : C.secondaryContainer;
+              final inner = CssBox('icon-button',
                 duration: const Duration(milliseconds: 160),
                 curve: M.emphasized,
                 width: 42,
                 height: 40,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: bg,
+                  color: shelves.isFavorite(game) ? C.primary : bg,
                   borderRadius: BorderRadius.circular(S.full),
                 ),
-                child: const SymbolIcon('folder_open',
-                    size: 22, color: C.onSecondaryContainer),
+                child: SymbolIcon(
+                  'favorite',
+                  size: 22,
+                  color: shelves.isFavorite(game) ? favoriteFg : C.onSecondaryContainer,
+                ),
               );
+              return inner;
             },
+          ),
+        ),
+        if (game.installed)
+          CssTip(
+            message: 'Open folder',
+            child: Pressable(
+              onTap: () => unawaited(openGameFolder(game)),
+              focusRadius: S.full,
+              semanticLabel: 'Open folder',
+              builder: (context, state) {
+                final bg = state.pressed
+                    ? mix(C.onSecondaryContainer, 0.12, C.secondaryContainer)
+                    : state.hovered
+                        ? mix(C.onSecondaryContainer, 0.08, C.secondaryContainer)
+                        : C.secondaryContainer;
+                return CssBox('icon-button',
+                  duration: const Duration(milliseconds: 160),
+                  curve: M.emphasized,
+                  width: 42,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: bg,
+                    borderRadius: BorderRadius.circular(S.full),
+                  ),
+                  child: SymbolIcon('folder_open',
+                      size: 22, color: C.onSecondaryContainer),
+                );
+              },
+            ),
           ),
         moreMenu(),
         if (widget.showProton && game.steamId != null)
           ProtonChip(appid: game.steamId!),
+        if (game.steamId case final appid?) SteamDbChip(appid: appid),
       ],
     );
   }
 
-  Widget _statCard(String label, String value, String icon) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      decoration: BoxDecoration(
-        color: C.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(S.xl),
-      ),
-      child: Row(
-        children: [
-          SymbolIcon(icon, size: 28, color: C.onSurfaceVariant),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
+  Widget _stat(String label, String value, String icon) => CssBox(
+        'stat-card',
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 10,
+          children: [
+            SymbolIcon(icon, size: 24, color: C.onSurfaceVariant),
+            Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(label, style: gs(13.33, color: C.onSurfaceVariant)),
-                Text(
+                CssText(label, style: gs(12, color: C.onSurfaceVariant)),
+                CssText(
                   value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: gs(16, weight: 700, color: C.onSurface),
+                  style: gs(15, weight: 700, color: C.onSurface),
                 ),
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
+          ],
+        ),
+      );
 
   Widget _aboutCard(Game game) {
-    return Container(
+    return CssBox('about-card',
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       decoration: BoxDecoration(
         color: C.surfaceContainerHigh,
@@ -860,13 +1111,13 @@ class _GameDetailState extends State<GameDetail> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
+          CssText(
             'About',
             style: gs(22, weight: 500, lineHeight: 1.3, color: C.onSurface),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
-            child: LinkText(
+            child: LinkText.raw(
               game.description,
               style: gs(16, color: C.onSurfaceVariant),
             ),
@@ -879,7 +1130,7 @@ class _GameDetailState extends State<GameDetail> {
                 runSpacing: 6,
                 children: [
                   for (final genre in game.genres)
-                    Container(
+                    CssBox('genre',
                       constraints: const BoxConstraints(minHeight: 24),
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       decoration: BoxDecoration(
@@ -888,7 +1139,7 @@ class _GameDetailState extends State<GameDetail> {
                       ),
                       child: Align(
                         widthFactor: 1,
-                        child: Text(
+                        child: CssText(
                           genre,
                           style: gs(11,
                               weight: 500,
@@ -920,7 +1171,7 @@ class _GameDetailState extends State<GameDetail> {
       focusRadius: S.xl,
       semanticLabel: 'Open achievements',
       builder: (context, state) {
-        return AnimatedContainer(
+        return CssBox('achievements-card',
           duration: Duration(milliseconds: reduced ? 0 : 160),
           curve: curve,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
@@ -937,7 +1188,7 @@ class _GameDetailState extends State<GameDetail> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                CssText(
                   'Achievements',
                   style: gs(22,
                       weight: 500, lineHeight: 1.3, color: C.onSurface),
@@ -945,7 +1196,7 @@ class _GameDetailState extends State<GameDetail> {
                 if (unlocked != null && total != null) ...[
                   Padding(
                     padding: const EdgeInsets.only(top: 2, bottom: 10),
-                    child: Text(
+                    child: CssText(
                       '$unlocked / $total',
                       style: gs(28,
                           weight: 600, lineHeight: 1.2, color: C.onSurface),
@@ -954,7 +1205,7 @@ class _GameDetailState extends State<GameDetail> {
                   AchievementProgress(value: unlocked, max: total),
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
-                    child: Text(
+                    child: CssText(
                       '${(100 * unlocked / (total == 0 ? 1 : total)).round()}% complete',
                       style: gs(16, color: C.onSurfaceVariant),
                     ),
@@ -962,7 +1213,7 @@ class _GameDetailState extends State<GameDetail> {
                 ] else if (total != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: Text(
+                    child: CssText(
                       '$total achievements',
                       style: gs(16, color: C.onSurfaceVariant),
                     ),
@@ -976,3 +1227,68 @@ class _GameDetailState extends State<GameDetail> {
   }
 }
 
+/// The cover of the page, which can be changed where it is.
+class _EditableCover extends StatefulWidget {
+  const _EditableCover({
+    required this.onEdit,
+    required this.onMenu,
+    required this.child,
+  });
+
+  final VoidCallback onEdit;
+  final ValueChanged<Offset> onMenu;
+  final Widget child;
+
+  @override
+  State<_EditableCover> createState() => _EditableCoverState();
+}
+
+class _EditableCoverState extends State<_EditableCover> {
+  bool _pointed = false;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+        onEnter: (_) => setState(() => _pointed = true),
+        onExit: (_) => setState(() => _pointed = false),
+        child: GestureDetector(
+          onSecondaryTapUp: (tap) => widget.onMenu(tap.globalPosition),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              widget.child,
+              Positioned(
+                right: 12,
+                bottom: 12,
+                child: Springy(
+                  scale: _pointed ? 1 : 0,
+                  child: CssTip(
+                    message: 'Change art',
+                    child: Pressable(
+                      onTap: widget.onEdit,
+                      semanticLabel: 'Change art',
+                      builder: (context, state) => CssBox(
+                        'cover-edit',
+                        width: 42,
+                        height: 42,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: state.hovered
+                              ? C.primary
+                              : C.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(S.full),
+                        ),
+                        child: SymbolIcon(
+                          'edit',
+                          size: 20,
+                          color: state.hovered ? C.onPrimary : C.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+}

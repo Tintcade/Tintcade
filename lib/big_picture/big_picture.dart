@@ -1,0 +1,660 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../css.dart';
+import '../download_queue.dart';
+import '../friends.dart';
+import '../game_action.dart';
+import '../game_library.dart';
+import '../logo.dart';
+import '../pages/controllers_page.dart' show PadBatterySign;
+import '../pages/dialogs/picker_dialog.dart';
+import '../pages/downloads.dart';
+import '../shelves.dart';
+import '../tokens.dart';
+import '../widgets.dart';
+import 'friends_page.dart';
+import 'game_page.dart';
+import 'hints.dart';
+import 'home_page.dart';
+import 'library_page.dart';
+import 'pad.dart';
+import 'screensaver.dart';
+import 'search_page.dart';
+import 'tile.dart';
+
+/// What Big Picture asks of the app around it.
+typedef BigPictureHost = ({
+  /// Shows a page, by its name on the desktop.
+  ValueChanged<String> onSelect,
+  VoidCallback onExit,
+  VoidCallback onQuit,
+});
+
+/// What a page does with the keys of its own. True when it used one.
+typedef PadHandler = bool Function(PadKey key);
+
+const _tabs = ['Home', 'Library', 'Search', 'Friends', 'Downloads'];
+
+/// Tintcade on a television: large, and steered with a controller or the
+/// arrows. It stands in the place of the desktop's pages, which are not kept
+/// meanwhile.
+class BigPicture extends StatefulWidget {
+  const BigPicture({
+    super.key,
+    required this.host,
+    required this.page,
+    required this.games,
+    required this.selected,
+    required this.loaded,
+    required this.onOpenGame,
+    required this.onBack,
+    required this.onInstall,
+    required this.onUpdate,
+    required this.onFavorite,
+    required this.downloads,
+    required this.updates,
+    required this.friends,
+    this.bigArt = false,
+    this.screensaver = Duration.zero,
+  });
+
+  final BigPictureHost host;
+
+  /// The desktop's page, which decides what is shown here.
+  final String page;
+
+  /// Without the hidden ones.
+  final List<Game> games;
+  final Game? selected;
+  final bool loaded;
+  final void Function(int id, String trigger) onOpenGame;
+  final VoidCallback onBack;
+  final ValueChanged<Game> onInstall;
+  final ValueChanged<List<Game>> onUpdate;
+  final ValueChanged<Game> onFavorite;
+  final DownloadQueue downloads;
+  final List<Game> updates;
+  final FriendsModel friends;
+
+  /// Whether the art of a game fills the home page.
+  final bool bigArt;
+
+  /// How long nothing happens before it starts. Zero: never.
+  final Duration screensaver;
+
+  @override
+  State<BigPicture> createState() => _BigPictureState();
+}
+
+class _BigPictureState extends State<BigPicture> {
+  final _tabScope = FocusScopeNode(debugLabel: 'Big Picture');
+  final _gameScope = FocusScopeNode(debugLabel: 'Big Picture game');
+
+  /// The first thing on the page that is shown.
+  final _first = FocusNode();
+
+  /// Of the tabs, for a page that has nothing to choose.
+  final _tabNodes = {for (final tab in _tabs) tab: FocusNode()};
+
+  String _tab = 'Home';
+
+  /// The game whose picture is behind the home page, once the focus rests.
+  Game? _behind;
+  Timer? _rest;
+
+  /// Which games the library shows.
+  String _shelf = '';
+
+  /// What to look for.
+  String _query = '';
+
+  /// The game that has the focus.
+  Game? _on;
+  PadHandler? _handler;
+
+  Timer? _idle;
+  bool _saving = false;
+
+  /// The pointer is hidden until it is moved.
+  bool _pointer = false;
+
+  Game? get _game => widget.page == 'Library' ? widget.selected : null;
+
+  static String _tabOf(String page) => _tabs.contains(page) ? page : 'Home';
+
+  @override
+  void initState() {
+    super.initState();
+    if (_game == null) _tab = _tabOf(widget.page);
+    pads.listen(_onPad);
+    _focusSoon();
+    _wait();
+  }
+
+  /// Something happened, so the screensaver waits again. True when it was
+  /// shown: then nothing else should come of it.
+  bool _wake() {
+    final saving = _saving;
+    if (saving) setState(() => _saving = false);
+    _wait();
+    return saving;
+  }
+
+  void _wait() {
+    _idle?.cancel();
+    if (widget.screensaver <= Duration.zero) return;
+    _idle = Timer(widget.screensaver, () {
+      if (!mounted) return;
+      final watched = WidgetsBinding.instance.lifecycleState;
+      if (widget.games.any(isGameActive) ||
+          watched != null && watched != AppLifecycleState.resumed ||
+          !(ModalRoute.of(context)?.isCurrent ?? true)) {
+        return _wait();
+      }
+      setState(() => _saving = true);
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant BigPicture oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.screensaver != widget.screensaver) _wait();
+    final gameBefore =
+        oldWidget.page == 'Library' ? oldWidget.selected?.id : null;
+    if (oldWidget.page != widget.page && _game == null && gameBefore == null) {
+      // An install shows its download, wherever it was started from.
+      if (_tab != 'Search' || widget.page == 'Downloads') {
+        _tab = _tabOf(widget.page);
+      }
+      _focusSoon();
+    } else if (gameBefore != null && widget.page == 'Downloads') {
+      _tab = 'Downloads';
+      _focusSoon();
+    } else if (gameBefore != _game?.id) {
+      _focusSoon(again: _game == null);
+    } else if (!oldWidget.loaded && widget.loaded) {
+      _focusSoon();
+    }
+  }
+
+  @override
+  void dispose() {
+    pads.ignore(_onPad);
+    _rest?.cancel();
+    _idle?.cancel();
+    _tabScope.dispose();
+    _gameScope.dispose();
+    _first.dispose();
+    for (final node in _tabNodes.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  /// Puts the focus on the first thing of what is shown, or back to where it
+  /// was [again].
+  void _focusSoon({bool again = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      if (_game != null) {
+        _gameScope.requestFocus();
+        if (_gameScope.focusedChild == null) _gameScope.nextFocus();
+      } else if (again && _tabScope.focusedChild != null) {
+        _tabScope.requestFocus();
+      } else if (_first.parent != null) {
+        _first.requestFocus();
+      } else {
+        _tabNodes[_tab]!.requestFocus();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _select(String tab) {
+    if (tab == _tab) return _focusSoon();
+    setState(() {
+      _tab = tab;
+      _on = null;
+      if (tab != 'Library') _shelf = '';
+    });
+    // Search has no page on the desktop.
+    widget.host.onSelect(tab == 'Search' ? 'Library' : tab);
+    _focusSoon();
+  }
+
+  void _openShelf(String shelf) {
+    _select('Library');
+    setState(() => _shelf = shelf);
+  }
+
+  void _open(Game game) => widget.onOpenGame(game.id, 'big-${game.id}');
+
+  void _focused(Game game) {
+    // The hints change with it.
+    if (_on?.id != game.id) setState(() => _on = game);
+    if (_tab != 'Home') return;
+    _rest?.cancel();
+    _rest = Timer(const Duration(milliseconds: 180), () {
+      if (mounted) setState(() => _behind = game);
+    });
+  }
+
+  void _play(Game game) {
+    if (isGameActive(game)) return;
+    game.installed ? unawaited(playGame(context, game)) : widget.onInstall(game);
+  }
+
+  void _back() {
+    if (_game != null) return widget.onBack();
+    if (_tab != 'Home') return _select('Home');
+    unawaited(_menu());
+  }
+
+  Future<void> _menu() async {
+    Widget option(
+      String label,
+      String icon,
+      VoidCallback onTap, {
+      bool first = false,
+    }) =>
+        PickerOption(
+          label: label,
+          autofocus: first,
+          leading: SymbolIcon(icon, size: 24, color: C.onSurfaceVariant),
+          onTap: () {
+            Navigator.pop(context);
+            onTap();
+          },
+        );
+    await showDialog<void>(
+      context: context,
+      barrierColor: fade(C.scrim, .7),
+      builder: (context) => PickerDialog(
+        title: 'Menu',
+        description: 'Big Picture',
+        close: 'Close',
+        children: [
+          option(
+            'Switch to the desktop',
+            'fullscreen_exit',
+            widget.host.onExit,
+            first: true,
+          ),
+          option('Quit Tintcade', 'close', widget.host.onQuit),
+        ],
+      ),
+    );
+  }
+
+  void _onPad(PadKey key) {
+    if (!mounted || _wake()) return;
+    if (_pointer) setState(() => _pointer = false);
+    _key(key);
+  }
+
+  void _key(PadKey key) {
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+      if (key == PadKey.back) {
+        unawaited(Navigator.of(context, rootNavigator: true).maybePop());
+      } else {
+        steer(key);
+      }
+      return;
+    }
+    if (_game == null && (_handler?.call(key) ?? false)) return;
+    if (steer(key)) return;
+    switch (key) {
+      case PadKey.back:
+        _back();
+      case PadKey.menu:
+        unawaited(_menu());
+      case PadKey.l1 || PadKey.r1 when _game == null:
+        final at = _tabs.indexOf(_tab) + (key == PadKey.l1 ? -1 : 1);
+        if (at >= 0 && at < _tabs.length) _select(_tabs[at]);
+      case PadKey.north when _game == null:
+        _select('Search');
+      case PadKey.north:
+        widget.onFavorite(_game!);
+      case PadKey.west:
+        if (_game ?? _on case final game?) _play(game);
+      default:
+        break;
+    }
+  }
+
+  static final _keyboard = {
+    LogicalKeyboardKey.escape: PadKey.back,
+    LogicalKeyboardKey.browserBack: PadKey.back,
+    LogicalKeyboardKey.f10: PadKey.menu,
+    LogicalKeyboardKey.contextMenu: PadKey.menu,
+    LogicalKeyboardKey.f2: PadKey.west,
+    LogicalKeyboardKey.f3: PadKey.north,
+    LogicalKeyboardKey.pageUp: PadKey.l1,
+    LogicalKeyboardKey.pageDown: PadKey.r1,
+    LogicalKeyboardKey.f7: PadKey.l2,
+    LogicalKeyboardKey.f8: PadKey.r2,
+  };
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    if (_wake()) return KeyEventResult.handled;
+    pads.typed();
+    if (_pointer) setState(() => _pointer = false);
+    if (_keyboard[event.logicalKey] case final key?) {
+      if (event is KeyDownEvent) _key(key);
+      return KeyEventResult.handled;
+    }
+    // Nothing is chosen yet.
+    if (event.logicalKey == LogicalKeyboardKey.enter &&
+        FocusManager.instance.primaryFocus is FocusScopeNode) {
+      steer(PadKey.accept);
+      return KeyEventResult.handled;
+    }
+    if (_tab == 'Search' && _game == null) {
+      if (event.logicalKey == LogicalKeyboardKey.backspace) {
+        _type(null);
+        return KeyEventResult.handled;
+      }
+      final letter = event.character;
+      if (letter != null &&
+          letter.trim().isNotEmpty &&
+          !HardwareKeyboard.instance.isControlPressed &&
+          !HardwareKeyboard.instance.isAltPressed) {
+        _type(letter);
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// Takes the last letter away with null.
+  void _type(String? letter) => setState(() {
+        _query = letter != null
+            ? _query + letter
+            : String.fromCharCodes(
+                _query.runes.take(_query.runes.length - 1),
+              );
+      });
+
+  List<Hint> get _hints {
+    final game = _game;
+    if (game != null) {
+      return [
+        (
+          PadKey.north,
+          shelves.isFavorite(game) ? 'Not a favorite' : 'Favorite',
+        ),
+        (PadKey.accept, 'Select'),
+        (PadKey.back, 'Back'),
+      ];
+    }
+    final on = _on;
+    return [
+      (PadKey.menu, 'Menu'),
+      if (_tab == 'Search') ...[
+        (PadKey.west, 'Delete'),
+        (PadKey.north, 'Space'),
+      ] else ...[
+        if (on != null) (PadKey.west, on.installed ? 'Play' : 'Install'),
+        (PadKey.north, 'Search'),
+      ],
+      (PadKey.accept, 'Select'),
+      if (_tab != 'Home') (PadKey.back, 'Back'),
+    ];
+  }
+
+  Widget _page() {
+    if (!widget.loaded) {
+      return Center(
+        child: CssText('Loading your library…',
+            style: gs(20, color: C.onSurfaceVariant)),
+      );
+    }
+    _handler = null;
+    return switch (_tab) {
+      'Library' => LibraryPage(
+          key: const ValueKey('Library'),
+          games: widget.games,
+          shelf: _shelf,
+          onShelf: (shelf) => setState(() => _shelf = shelf),
+          onOpen: _open,
+          onFocus: _focused,
+          first: _first,
+          onHandler: (handler) => _handler = handler,
+        ),
+      'Search' => SearchPage(
+          key: const ValueKey('Search'),
+          games: widget.games,
+          query: _query,
+          onType: _type,
+          onClear: () => setState(() => _query = ''),
+          onOpen: _open,
+          onFocus: _focused,
+          first: _first,
+          onHandler: (handler) => _handler = handler,
+        ),
+      'Friends' => FriendsPage(
+          key: const ValueKey('Friends'),
+          model: widget.friends,
+          games: widget.games,
+          onOpen: _open,
+          first: _first,
+        ),
+      'Downloads' => SingleChildScrollView(
+          key: const ValueKey('Downloads'),
+          padding: const EdgeInsets.fromLTRB(56, 12, 56, 24),
+          child: DownloadsView(
+            queue: widget.downloads,
+            updates: widget.updates,
+            onUpdate: widget.onUpdate,
+          ),
+        ),
+      _ => HomePage(
+          key: const ValueKey('Home'),
+          games: widget.games,
+          bigArt: widget.bigArt,
+          shown: _behind,
+          onOpen: _open,
+          onFocus: _focused,
+          onShelf: _openShelf,
+          first: _first,
+        ),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final game = _game;
+    final home = _tab == 'Home'
+        ? _behind ??
+            recentGames(widget.games, 1).firstOrNull ??
+            widget.games.firstOrNull
+        : null;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: _onKey,
+      child: CssBox(
+        'big-picture',
+        decoration: BoxDecoration(color: C.surface),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Offstage(
+              offstage: game != null,
+              child: TickerMode(
+                enabled: game == null,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (home != null && widget.loaded)
+                      BigBackdrop(game: home, clear: widget.bigArt),
+                    FocusScope(
+                      node: _tabScope,
+                      child: Column(
+                        children: [
+                          _TopBar(
+                            tab: _tab,
+                            nodes: _tabNodes,
+                            onSelect: _select,
+                            onKey: _key,
+                            downloads: widget.downloads,
+                          ),
+                          Expanded(
+                            child: FocusTraversalGroup(
+                              policy: ReadingOrderTraversalPolicy(),
+                              child: _page(),
+                            ),
+                          ),
+                          const SizedBox(height: 48),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (game != null)
+              FocusScope(
+                node: _gameScope,
+                child: GamePage(
+                  key: ValueKey(game.id),
+                  game: game,
+                  onInstall: () => widget.onInstall(game),
+                  onUpdate: () => widget.onUpdate([game]),
+                  onFavorite: () => widget.onFavorite(game),
+                ),
+              ),
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: HintBar(_hints, onKey: _key),
+            ),
+            // Above everything, so that nothing below looks pointed at.
+            Positioned.fill(
+              child: MouseRegion(
+                cursor:
+                    _pointer ? MouseCursor.defer : SystemMouseCursors.none,
+                opaque: !_pointer,
+                hitTestBehavior: _pointer
+                    ? HitTestBehavior.translucent
+                    : HitTestBehavior.opaque,
+                onHover: (event) {
+                  if (event.delta != Offset.zero) _wake();
+                  if (!_pointer && event.delta != Offset.zero) {
+                    setState(() => _pointer = true);
+                  }
+                },
+              ),
+            ),
+            if (_saving)
+              Positioned.fill(
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: (_) => _wake(),
+                  onPointerSignal: (_) => _wake(),
+                  onPointerHover: (event) {
+                    if (event.delta != Offset.zero) _wake();
+                  },
+                  child: BigScreensaver(games: widget.games),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TopBar extends StatelessWidget {
+  const _TopBar({
+    required this.tab,
+    required this.nodes,
+    required this.onSelect,
+    required this.onKey,
+    required this.downloads,
+  });
+
+  final String tab;
+  final Map<String, FocusNode> nodes;
+  final ValueChanged<String> onSelect;
+  final ValueChanged<PadKey> onKey;
+  final DownloadQueue downloads;
+
+  @override
+  Widget build(BuildContext context) => CssBox(
+        'big-top',
+        height: 80,
+        padding: const EdgeInsets.symmetric(horizontal: 56),
+        child: Row(
+          children: [
+            const LogoMark(width: 24, height: 32),
+            const SizedBox(width: 28),
+            const KeyGlyph(PadKey.l1),
+            const SizedBox(width: 10),
+            for (final name in _tabs)
+              Pressable(
+                onTap: () => onSelect(name),
+                focusNode: nodes[name],
+                focusRadius: S.full,
+                semanticLabel: name,
+                builder: (context, state) => CssBox(
+                  'big-tab',
+                  id: name.toLowerCase(),
+                  checked: name == tab,
+                  height: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: name == tab
+                        ? C.secondaryContainer
+                        : state.hovered
+                            ? fade(C.onSurface, .08)
+                            : null,
+                    borderRadius: BorderRadius.circular(S.full),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CssText.raw(
+                        name,
+                        style: gs(18,
+                            weight: 600,
+                            lineHeight: 1.2,
+                            color: name == tab
+                                ? C.onSecondaryContainer
+                                : C.onSurfaceVariant),
+                      ),
+                      if (name == 'Downloads')
+                        ListenableBuilder(
+                          listenable: downloads,
+                          builder: (context, _) =>
+                              switch (downloads.active?.progress.fraction) {
+                            final done?
+                                when downloads.active!.state ==
+                                    DownloadState.running =>
+                              Padding(
+                                padding: const EdgeInsets.only(left: 8),
+                                child: CssText(
+                                  '${(done * 100).floor()}%',
+                                  style: gs(15, weight: 600, color: C.primary),
+                                ),
+                              ),
+                            _ => const SizedBox.shrink(),
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            const SizedBox(width: 10),
+            const KeyGlyph(PadKey.r1),
+            const Spacer(),
+            const PadBatterySign(),
+            const BigClock(),
+          ],
+        ),
+      );
+}

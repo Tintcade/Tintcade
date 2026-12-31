@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../css.dart';
 import '../../art_cache.dart';
 import '../../tokens.dart';
 import '../../widgets.dart';
@@ -44,7 +45,7 @@ class AccountPickerDialog extends StatelessWidget {
         if (accounts.isEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: Text(
+            child: CssText(
               'No saved accounts yet.',
               style: gs(14, color: C.onSurfaceVariant),
             ),
@@ -58,7 +59,7 @@ class AccountPickerDialog extends StatelessWidget {
                   ? ArtImage(url: account.avatar, fit: BoxFit.cover)
                   : StoreIcon(store, size: 24),
               trailing: account.id == currentId
-                  ? const SymbolIcon(
+                  ? SymbolIcon(
                       'check',
                       size: 20,
                       color: C.onSecondaryContainer,

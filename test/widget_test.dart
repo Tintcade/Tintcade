@@ -18,6 +18,14 @@ void main() {
         'sound',
         'bigPicture',
         'startup',
+        'assistant',
+        'downloadHours',
+        'friendNotices',
+        'wishNotices',
+        'epicLimit',
+        'checkUpdates',
+        'language',
+        'mutedNotices',
       ]);
       expect(normalizeConfig(raw).toJson(), raw);
       expect(normalizeConfig(jsonDecode(jsonEncode(raw))).toJson(), raw);

@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'center.dart';
@@ -106,45 +107,48 @@ class _NotificationBellState extends State<NotificationBell> {
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  Pressable(
-                    onTap: _toggle,
-                    focusNode: _focus,
-                    focusRadius: S.full,
-                    semanticLabel: unread > 0
-                        ? 'Notifications, $unread new'
-                        : 'Notifications',
-                    builder: (context, state) {
-                      final bg = state.pressed
-                          ? mix(C.onSecondaryContainer, 0.12,
-                              C.secondaryContainer)
-                          : state.hovered
-                              ? mix(C.onSecondaryContainer, 0.08,
-                                  C.secondaryContainer)
-                              : C.secondaryContainer;
-                      return AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
-                        curve: M.emphasized,
-                        width: 48,
-                        height: 48,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: bg,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const SymbolIcon(
-                          'notifications',
-                          size: 22,
-                          color: C.onSecondaryContainer,
-                        ),
-                      );
-                    },
+                  CssTip(
+                    message: 'Notifications',
+                    child: Pressable(
+                      onTap: _toggle,
+                      focusNode: _focus,
+                      focusRadius: S.full,
+                      semanticLabel: unread > 0
+                          ? 'Notifications, $unread new'
+                          : 'Notifications',
+                      builder: (context, state) {
+                        final bg = state.pressed
+                            ? mix(C.onSecondaryContainer, 0.12,
+                                C.secondaryContainer)
+                            : state.hovered
+                                ? mix(C.onSecondaryContainer, 0.08,
+                                    C.secondaryContainer)
+                                : C.secondaryContainer;
+                        return CssBox('bell',
+                          duration: const Duration(milliseconds: 160),
+                          curve: M.emphasized,
+                          width: 48,
+                          height: 48,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: bg,
+                            shape: BoxShape.circle,
+                          ),
+                          child: SymbolIcon(
+                            'notifications',
+                            size: 22,
+                            color: C.onSecondaryContainer,
+                          ),
+                        );
+                      },
+                    ),
                   ),
                   if (unread > 0)
                     Positioned(
                       right: -2,
                       top: -2,
                       child: IgnorePointer(
-                        child: Container(
+                        child: CssBox('bell-count',
                           constraints: const BoxConstraints(minWidth: 18),
                           height: 18,
                           padding: const EdgeInsets.symmetric(horizontal: 5),
@@ -153,7 +157,7 @@ class _NotificationBellState extends State<NotificationBell> {
                             color: C.primary,
                             borderRadius: BorderRadius.circular(S.full),
                           ),
-                          child: Text(
+                          child: CssText(
                             unread > 9 ? '9+' : '$unread',
                             style: gs(11,
                                 weight: 700,
@@ -180,7 +184,7 @@ class _NotificationPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final items = notifications.items;
     final pinned = notifications.pinned;
-    return Container(
+    return CssBox('notifications',
       width: 380,
       constraints: const BoxConstraints(maxHeight: 440),
       decoration: BoxDecoration(
@@ -197,7 +201,7 @@ class _NotificationPanel extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
+                  child: CssText(
                     'Notifications',
                     style: gs(18,
                         weight: 500,
@@ -230,19 +234,19 @@ class _NotificationPanel extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
               child: Column(
                 children: [
-                  Container(
+                  CssBox('notifications-empty',
                     width: 48,
                     height: 48,
                     alignment: Alignment.center,
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       color: C.surfaceContainerHigh,
                       shape: BoxShape.circle,
                     ),
-                    child: const SymbolIcon('notifications',
+                    child: SymbolIcon('notifications',
                         size: 24, color: C.onSurfaceVariant),
                   ),
                   const SizedBox(height: 12),
-                  Text(
+                  CssText(
                     notifications.enabled
                         ? 'No notifications yet.'
                         : 'Notifications are off.',
@@ -252,7 +256,7 @@ class _NotificationPanel extends StatelessWidget {
                         color: C.onSurface),
                   ),
                   const SizedBox(height: 4),
-                  Text(
+                  CssText(
                     notifications.enabled
                         ? 'Game and store updates show up here.'
                         : 'Turn them on in Settings to see updates here.',
@@ -293,11 +297,11 @@ class _NotificationRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
+          CssBox('notification',
             width: 38,
             height: 38,
             alignment: Alignment.center,
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: C.secondaryContainer,
               shape: BoxShape.circle,
             ),
@@ -314,7 +318,7 @@ class _NotificationRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
-                      child: Text(
+                      child: CssText(
                         item.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -323,7 +327,7 @@ class _NotificationRow extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(
+                    CssText(
                       notificationAge(item.at, DateTime.now()),
                       style: gs(11, color: C.onSurfaceVariant),
                     ),
@@ -332,7 +336,7 @@ class _NotificationRow extends StatelessWidget {
                 if (item.body.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Text(
+                    child: CssText(
                       item.body,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,

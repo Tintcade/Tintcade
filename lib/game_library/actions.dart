@@ -7,7 +7,23 @@ Future<Game?> pickGame() async {
   return localGame(entry);
 }
 
+/// Whether Steam starts the game, and with it counts how long it is played.
+bool startsThroughSteam(Game game) =>
+    game.store == 'Steam' &&
+    game.steamId != null &&
+    ((game.installed && game.epic?.installPath == null) ||
+        (game.installPath != null && game.installPath!.isNotEmpty));
+
 Future<GameProcess> startGame(Game game) async {
+  if (pluginGame(game) case final own?) {
+    if (!own.installed) {
+      throw PlatformExceptionText('Install ${game.name} before playing.');
+    }
+    return playWithOverlay(
+      steamOverlayGameInfo(game),
+      (environment) => launchPluginGame(own, environment),
+    );
+  }
   if (game.store == 'Local') {
     final shortcut = game.shortcut;
     return playWithOverlay(
@@ -18,10 +34,7 @@ Future<GameProcess> startGame(Game game) async {
     );
   }
   final steamId = game.steamId;
-  if (game.store == 'Steam' &&
-      steamId != null &&
-      ((game.installed && game.epic?.installPath == null) ||
-          (game.installPath != null && game.installPath!.isNotEmpty))) {
+  if (steamId != null && startsThroughSteam(game)) {
     if (game.steamOwner case final owner?) await useSteamAccount(owner);
     return launchSteamGame(steamId, gameInfo: steamOverlayGameInfo(game));
   }
@@ -29,7 +42,14 @@ Future<GameProcess> startGame(Game game) async {
   if (epic != null && epic.installPath != null) {
     if (Platform.isLinux && epic.executable != null) {
       final relative = epic.executable!.replaceAll('\\', '/');
-      return followGameImage('${epic.installPath}/$relative', epic.launch);
+      final image = '${epic.installPath}/$relative';
+      // Its windows cannot be told apart without the environment.
+      if (!epic.passesEnvironment) return followGameImage(image, epic.launch);
+      return playWithOverlay(
+        steamOverlayGameInfo(game),
+        (environment) =>
+            followGameImage(image, () => epic.launch(environment)),
+      );
     }
     await epic.launch();
     throw PlatformExceptionText('Opened the launcher. Use it to stop this game.');
@@ -52,6 +72,19 @@ Future<String> showGameFolder(Game game) async {
   return '';
 }
 
+/// Where a Windows game that runs with Proton keeps its saves and settings: the
+/// user's folder on its own drive C. Null for other games and before its first
+/// start.
+String? protonFilesOf(Game game) {
+  final appid = game.steamId;
+  final path = game.installPath ?? '';
+  final library = path.indexOf('/steamapps/common/');
+  if (game.store != 'Steam' || appid == null || library < 0) return null;
+  final files = '${path.substring(0, library)}/steamapps/compatdata/$appid'
+      '/pfx/drive_c/users/steamuser';
+  return Directory(files).existsSync() ? files : null;
+}
+
 Future<void> openTintcadeAppsFolder() async {
   final dir = tintcadeAppsDir();
   await dir.create(recursive: true);
@@ -60,6 +93,9 @@ Future<void> openTintcadeAppsFolder() async {
 
 Future<void> saveGame(Game game) async {
   if (game.store == 'Local' && game.shortcut == null) {
+    final before = (await loadLocalGames())
+        .where((entry) => entry.id == game.id)
+        .firstOrNull;
     final updated = await _updateLocalGame(
       game.id,
       game.name,
@@ -68,6 +104,7 @@ Future<void> saveGame(Game game) async {
       game.achievementPriority,
     );
     if (updated == null) throw PlatformExceptionText('Unknown game.');
+    if (before != null) await _dropOldArt(before.art);
     return;
   }
   await _saveRecord(SavedGame(
@@ -89,6 +126,9 @@ Future<String?> pickImagePath() => pickFile(
 /// Far from the ids of Steam's games, which the overlay keeps notes for too.
 const _localOverlayIds = 0x40000000;
 
+/// Theirs are longer than what the overlay has room for.
+int _pluginOverlayId(Game game) => 0x50000000 + game.id % 0x10000000;
+
 SteamOverlayGameInfo steamOverlayGameInfo(Game game) {
   final set = game.achievementSets['Steam'];
   final items = set?.items ?? const <GameAchievement>[];
@@ -108,10 +148,12 @@ SteamOverlayGameInfo steamOverlayGameInfo(Game game) {
     unlocked = unlocked.clamp(0, total);
   }
   return SteamOverlayGameInfo(
-    appid: game.steamId ??
+    appid: pluginGame(game) != null
+        ? _pluginOverlayId(game)
+        : game.steamId ??
         (game.id < 0 ? -game.id : _localOverlayIds + game.id),
-    onSteam: game.store != 'Local',
-    lastPlayedAt: game.shortcut?.lastPlayedAt ?? 0,
+    onSteam: game.store != 'Local' && (game.steamId != null || game.id < 0),
+    lastPlayedAt: game.store == 'Steam' ? 0 : game.lastPlayedAt,
     name: game.name,
     playtime: game.playtime ?? '',
     achievementsUnlocked: unlocked ?? (total > 0 ? 0 : -1),

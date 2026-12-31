@@ -7,7 +7,7 @@ import 'package:tintcade/steam.dart';
 import 'package:tintcade/steam_wallet.dart';
 
 void main() {
-  testWidgets('the bell stays and the balance sits under the profile',
+  testWidgets('the bell stays and the balance sits beside the profile',
       (tester) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
@@ -46,9 +46,9 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
 
     final profile = tester.getRect(find.byIcon(Icons.person_rounded));
-    final balance = tester.getRect(find.text('1234.56 USD'));
-    expect(balance.top, greaterThan(profile.bottom));
-    expect(balance.center.dx, closeTo(profile.center.dx, 1));
+    final balance = tester.getRect(find.text(r'$1234.56'));
+    expect(balance.right, lessThan(profile.left));
+    expect(balance.center.dy, closeTo(profile.center.dy, 1));
 
     final bell = find.byIcon(Icons.notifications_rounded);
     expect(tester.getRect(bell).right, lessThan(balance.left));

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'paths.dart';
+import 'web.dart';
 
 /// How well a Steam game runs on Linux, according to reports on ProtonDB.
 class ProtonRating {
@@ -134,18 +135,10 @@ class ProtonDb {
   }
 
   static Future<({int status, String body})> _download(int appid) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-    try {
-      final request = await client.getUrl(Uri.parse(
-        'https://www.protondb.com/api/v1/reports/summaries/$appid.json',
-      ));
-      request.headers.set('User-Agent', 'Tintcade/0.1');
-      final response = await request.close().timeout(const Duration(seconds: 15));
-      final body = await response.transform(utf8.decoder).join();
-      return (status: response.statusCode, body: body);
-    } finally {
-      client.close(force: true);
-    }
+    final reply = await webGet(Uri.parse(
+      'https://www.protondb.com/api/v1/reports/summaries/$appid.json',
+    ));
+    return (status: reply.status, body: reply.text);
   }
 }
 

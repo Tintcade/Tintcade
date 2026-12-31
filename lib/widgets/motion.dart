@@ -1,5 +1,9 @@
+import 'dart:async' show unawaited;
+
+import 'package:flutter/gestures.dart' show kBackMouseButton;
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../easings.dart';
 
 /// A dialog that grows into place and goes a little too far.
@@ -27,15 +31,61 @@ class PopDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final plain = CssScope.of(context)?.plain ?? false;
+    final style = css.active && !plain
+        ? css.of(const CssNode('dialog'))
+        : const <String, String>{};
+    final decoration = style.isEmpty
+        ? null
+        : cssDecoration(
+            BoxDecoration(
+              color: backgroundColor,
+              borderRadius: switch (shape) {
+                RoundedRectangleBorder(:final borderRadius) =>
+                  borderRadius.resolve(TextDirection.ltr),
+                _ => null,
+              },
+            ),
+            style,
+          );
+    var child = this.child;
+    if (css.active && !plain && child != null) {
+      child = CssScope(
+        node: const CssNode('dialog'),
+        style: style,
+        child: child,
+      );
+    }
+    if (decoration != null) {
+      child = DecoratedBox(
+        decoration: decoration,
+        child: ClipRRect(
+          borderRadius: decoration.borderRadius ?? BorderRadius.zero,
+          child: child,
+        ),
+      );
+    }
     final dialog = Dialog(
-      backgroundColor: backgroundColor,
+      backgroundColor: decoration == null
+          ? backgroundColor
+          : Colors.transparent,
       elevation: elevation,
       shadowColor: shadowColor,
       surfaceTintColor: surfaceTintColor,
       insetPadding: insetPadding,
       clipBehavior: clipBehavior,
       shape: shape,
-      child: child,
+      child: child == null
+          ? null
+          : Listener(
+              // The back button of the mouse. Next to the dialog it closes it
+              // already.
+              onPointerDown: (event) {
+                if (event.buttons & kBackMouseButton == 0) return;
+                unawaited(Navigator.of(context).maybePop());
+              },
+              child: child,
+            ),
     );
     if (MediaQuery.disableAnimationsOf(context)) return dialog;
     return TweenAnimationBuilder<double>(
@@ -52,9 +102,17 @@ class PopDialog extends StatelessWidget {
 /// Fades in while it rises to its place, once. Those with a higher [order]
 /// follow a moment later.
 class RiseIn extends StatelessWidget {
-  const RiseIn({super.key, this.order = 0, required this.child});
+  const RiseIn({
+    super.key,
+    this.order = 0,
+    this.risen = false,
+    required this.child,
+  });
 
   final int order;
+
+  /// Whether it is there already, as when it was only scrolled away.
+  final bool risen;
   final Widget child;
 
   @override
@@ -63,7 +121,7 @@ class RiseIn extends StatelessWidget {
     final wait = 55 * order;
     final total = wait + 480;
     return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
+      tween: Tween(begin: risen ? 1 : 0, end: 1),
       duration: Duration(milliseconds: total),
       curve: Interval(wait / total, 1, curve: easeOutQuint),
       builder: (context, value, child) => Opacity(

@@ -6,7 +6,10 @@ import 'game_mode.dart';
 
 /// A running game, independent of the page that launched it.
 class GameProcess {
-  GameProcess(this.exited, this.signal);
+  GameProcess(this.exited, this.signal, {this.pid});
+
+  /// The process that is the game, or that started it.
+  final int? pid;
 
   final Future<void> exited;
   final Future<bool> Function(bool force) signal;
@@ -23,7 +26,7 @@ class GameProcess {
         return result.exitCode == 0;
       }
       return child.kill(force ? ProcessSignal.sigkill : ProcessSignal.sigterm);
-    });
+    }, pid: child.pid);
   }
 }
 
@@ -86,6 +89,7 @@ Future<GameProcess> followGameImage(
                 pid,
                 force ? ProcessSignal.sigkill : ProcessSignal.sigterm,
               ),
+          pid: pid,
         );
       } on FileSystemException {
         // Process exited or belongs to another user.

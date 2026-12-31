@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../art_cache.dart';
 import '../config.dart';
 import '../epic.dart';
@@ -534,7 +535,7 @@ class _StoresViewState extends State<StoresView> {
     required String status,
     required Widget button,
   }) {
-    return Container(
+    return CssBox('store-account',
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       decoration: BoxDecoration(
         color: C.surfaceContainerHigh,
@@ -542,7 +543,7 @@ class _StoresViewState extends State<StoresView> {
       ),
       child: Row(
         children: [
-          Container(
+          CssBox('store-icon',
             width: 48,
             height: 48,
             alignment: Alignment.center,
@@ -559,13 +560,13 @@ class _StoresViewState extends State<StoresView> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
+                CssText(
                   title,
                   style: gs(18,
                       weight: 600, lineHeight: 24 / 18, color: C.onSurface),
                 ),
                 const SizedBox(height: 2),
-                Text(
+                CssText(
                   status,
                   style: gs(14,
                       lineHeight: 20 / 14, color: C.onSurfaceVariant),

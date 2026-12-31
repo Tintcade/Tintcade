@@ -112,7 +112,7 @@ void main() {
     var attempts = 0;
     final queue = DownloadQueue(
       onInstalled: (_) => fail('Unexpected install'),
-      prepare: (_, _) async {
+      prepare: (_, _, _) async {
         attempts++;
         throw Exception('Sign in first.');
       },
@@ -152,8 +152,8 @@ void main() {
       await launcher.create();
       await Process.run('chmod', ['700', launcher.path]);
       queue = DownloadQueue(
-        onInstalled: installed.add,
-        prepare: (game, store) async =>
+        onInstalled: (item) => installed.add(item.game),
+        prepare: (game, store, _) async =>
             EpicInstall(game, launcher.path, folder, folder),
       );
     });
@@ -193,8 +193,8 @@ void main() {
           return answer;
         });
         queue = DownloadQueue(
-          onInstalled: installed.add,
-          prepare: (game, _) async => SteamInstall(
+          onInstalled: (item) => installed.add(item.game),
+          prepare: (game, _, _) async => SteamInstall(
             game,
             folder,
             connect: () async => steam,

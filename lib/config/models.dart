@@ -2,7 +2,19 @@ part of '../config.dart';
 
 const gameBackgroundModes = ['Card', 'Full window', 'Half-height banner'];
 const themeOptions = ['Light', 'Dark', 'System'];
-const accentSources = ['Wallpaper', 'Custom color'];
+const accentTintcade = 'Tintcade';
+const accentFromWallpaper = 'Desktop wallpaper';
+const accentFromGame = 'Game art';
+const accentCustom = 'Custom color';
+const accentSources = [
+  accentTintcade,
+  accentFromWallpaper,
+  accentFromGame,
+  accentCustom,
+];
+
+/// Stands for the desktop's own wallpaper.
+const desktopWallpaper = 'Sample wallpaper';
 const tileSizes = ['Small', 'Medium', 'Large'];
 const launchBehaviors = [
   'Keep launcher open',
@@ -11,11 +23,41 @@ const launchBehaviors = [
 ];
 const steamSources = ['integrated', 'existing'];
 
+/// In percent.
+const uiScales = [80, 90, 100, 110, 125, 150];
+const textSizes = [90, 100, 110, 120, 130];
+
+/// The languages of Tintcade, each in its own words.
+const appLanguages = {
+  'System': 'System',
+  'en': 'English',
+  'tr': 'Türkçe',
+  'de': 'Deutsch',
+  'es': 'Español',
+  'fr': 'Français',
+  'pt-BR': 'Português (Brasil)',
+  'ru': 'Русский',
+};
+
+/// What Tintcade tells about, and an example of each. Errors always show.
+const noticeKinds = {
+  'games': ('Games', 'A game was added, installed, or removed.'),
+  'downloads': ('Downloads', 'A download finished or an update is there.'),
+  'friends': ('Friends', 'Someone comes online, plays, or wants to be your friend.'),
+  'chat': ('Chat', 'Someone wrote to you.'),
+  'offers': ('Offers', 'A game you wish for got cheaper.'),
+  'trades': ('Gifts and trades', 'A gift, a trade offer, or a new item.'),
+};
+const assistantServiceIds = ['off', 'gemini', 'ollama', 'other'];
+
 class WallpaperConfig {
   const WallpaperConfig({required this.name, required this.color});
 
   final String name;
   final String color;
+
+  /// Whether the user picked a picture of their own.
+  bool get own => name != desktopWallpaper;
 
   WallpaperConfig copyWith({String? name, String? color}) =>
       WallpaperConfig(name: name ?? this.name, color: color ?? this.color);
@@ -31,7 +73,22 @@ class AppearanceConfig {
     required this.customColor,
     required this.wallpaper,
     this.logoOnRight = false,
+    this.scale = 100,
+    this.bigScale = 100,
+    this.textSize = 100,
+    this.highContrast = false,
+    this.reduceMotion = false,
   });
+
+  /// How large everything is in the window and in Big Picture, and the text
+  /// alone on top of that, in percent.
+  final int scale;
+  final int bigScale;
+  final int textSize;
+  final bool highContrast;
+
+  /// The system can ask for less motion too, which counts either way.
+  final bool reduceMotion;
 
   final String gameBackgroundMode;
   final String theme;
@@ -47,6 +104,11 @@ class AppearanceConfig {
     String? customColor,
     WallpaperConfig? wallpaper,
     bool? logoOnRight,
+    int? scale,
+    int? bigScale,
+    int? textSize,
+    bool? highContrast,
+    bool? reduceMotion,
   }) {
     return AppearanceConfig(
       gameBackgroundMode: gameBackgroundMode ?? this.gameBackgroundMode,
@@ -55,6 +117,11 @@ class AppearanceConfig {
       customColor: customColor ?? this.customColor,
       wallpaper: wallpaper ?? this.wallpaper,
       logoOnRight: logoOnRight ?? this.logoOnRight,
+      scale: scale ?? this.scale,
+      bigScale: bigScale ?? this.bigScale,
+      textSize: textSize ?? this.textSize,
+      highContrast: highContrast ?? this.highContrast,
+      reduceMotion: reduceMotion ?? this.reduceMotion,
     );
   }
 
@@ -65,6 +132,11 @@ class AppearanceConfig {
         'customColor': customColor,
         'wallpaper': wallpaper.toJson(),
         'logoOnRight': logoOnRight,
+        'scale': scale,
+        'bigScale': bigScale,
+        'textSize': textSize,
+        'highContrast': highContrast,
+        'reduceMotion': reduceMotion,
       };
 }
 
@@ -75,7 +147,11 @@ class HomeConfig {
     required this.favorites,
     required this.allGames,
     required this.backgroundMusic,
+    this.hidden = const [],
   });
+
+  /// The parts of the home page that are not shown.
+  final List<String> hidden;
 
   final String tileSize;
   final bool recentlyPlayed;
@@ -89,8 +165,10 @@ class HomeConfig {
     bool? favorites,
     bool? allGames,
     bool? backgroundMusic,
+    List<String>? hidden,
   }) {
     return HomeConfig(
+      hidden: hidden ?? this.hidden,
       tileSize: tileSize ?? this.tileSize,
       recentlyPlayed: recentlyPlayed ?? this.recentlyPlayed,
       favorites: favorites ?? this.favorites,
@@ -105,6 +183,7 @@ class HomeConfig {
         'favorites': favorites,
         'allGames': allGames,
         'backgroundMusic': backgroundMusic,
+        'hidden': hidden,
       };
 }
 
@@ -117,8 +196,33 @@ class LibraryConfig {
     this.ignoreTintcadeSystem = false,
     this.allSteamAccounts = false,
     this.steamGridDbKey = '',
+    this.news = true,
+    this.filter = 'All',
+    this.sort = '',
+    this.covers = 'Medium',
+    this.opened = const [],
+    this.closed = const [],
+    this.narrow = false,
   });
 
+  /// The sections beside the library that are folded up.
+  final List<String> closed;
+
+  /// Whether only icons are beside the library.
+  final bool narrow;
+
+  /// How the library was left.
+  final String filter;
+  final String sort;
+
+  /// One of [tileSizes].
+  final String covers;
+
+  /// The filters whose games are listed beside the library.
+  final List<String> opened;
+
+  /// Whether the library shows what is new in the games played last.
+  final bool news;
   final bool hideUninstalled;
   final bool hideTools;
   final bool steamArtForEpic;
@@ -135,6 +239,13 @@ class LibraryConfig {
     bool? ignoreTintcadeSystem,
     bool? allSteamAccounts,
     String? steamGridDbKey,
+    bool? news,
+    String? filter,
+    String? sort,
+    String? covers,
+    List<String>? opened,
+    List<String>? closed,
+    bool? narrow,
   }) {
     return LibraryConfig(
       hideUninstalled: hideUninstalled ?? this.hideUninstalled,
@@ -145,6 +256,13 @@ class LibraryConfig {
           ignoreTintcadeSystem ?? this.ignoreTintcadeSystem,
       allSteamAccounts: allSteamAccounts ?? this.allSteamAccounts,
       steamGridDbKey: steamGridDbKey ?? this.steamGridDbKey,
+      news: news ?? this.news,
+      filter: filter ?? this.filter,
+      sort: sort ?? this.sort,
+      covers: covers ?? this.covers,
+      opened: opened ?? this.opened,
+      closed: closed ?? this.closed,
+      narrow: narrow ?? this.narrow,
     );
   }
 
@@ -156,6 +274,84 @@ class LibraryConfig {
         'allSteamAccounts': allSteamAccounts,
         'ignoreTintcadeSystem': ignoreTintcadeSystem,
         'steamGridDbKey': steamGridDbKey,
+        'news': news,
+        'filter': filter,
+        'sort': sort,
+        'covers': covers,
+        'opened': opened,
+        'closed': closed,
+        'narrow': narrow,
+      };
+}
+
+/// When Tintcade may download by itself what is in its queue.
+class DownloadHours {
+  const DownloadHours({this.on = false, this.from = 1, this.to = 8});
+
+  final bool on;
+
+  /// Hours of the day. With [to] before [from] the night is in between.
+  final int from;
+  final int to;
+
+  DownloadHours copyWith({bool? on, int? from, int? to}) => DownloadHours(
+        on: on ?? this.on,
+        from: from ?? this.from,
+        to: to ?? this.to,
+      );
+
+  /// When downloads may begin after [now], or null when they may already.
+  DateTime? wait(DateTime now) {
+    if (!on || from == to) return null;
+    final open = from < to
+        ? now.hour >= from && now.hour < to
+        : now.hour >= from || now.hour < to;
+    if (open) return null;
+    final today = DateTime(now.year, now.month, now.day, from);
+    return today.isAfter(now)
+        ? today
+        : DateTime(now.year, now.month, now.day + 1, from);
+  }
+
+  Map<String, dynamic> toJson() => {'on': on, 'from': from, 'to': to};
+}
+
+/// The AI that answers questions from the overlay, see assistant.dart.
+class AssistantConfig {
+  const AssistantConfig({
+    this.service = 'off',
+    this.address = '',
+    this.model = '',
+    this.key = '',
+  });
+
+  final String service;
+
+  /// Only for a service of the user's own.
+  final String address;
+
+  /// Empty uses what fits the service.
+  final String model;
+  final String key;
+
+  AssistantConfig copyWith({
+    String? service,
+    String? address,
+    String? model,
+    String? key,
+  }) =>
+      AssistantConfig(
+        service: service ?? this.service,
+        address: address ?? this.address,
+        model: model ?? this.model,
+        key: key ?? this.key,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'service': service,
+        'address': address,
+        'model': model,
+        'key': key,
       };
 }
 
@@ -229,8 +425,24 @@ class Config {
     required this.soundNotifications,
     required this.volume,
     required this.startInBigPicture,
+    this.bigArt = false,
+    this.screensaver = 10,
     required this.startup,
+    this.assistant = const AssistantConfig(),
+    this.downloadHours = const DownloadHours(),
+    this.friendNotices = true,
+    this.wishNotices = true,
+    this.epicLimit = 0,
+    this.checkUpdates = true,
+    this.language = 'System',
+    this.mutedNotices = const [],
   });
+
+  /// "System" or one of [appLanguages].
+  final String language;
+
+  /// The kinds of notifications that are not shown, out of [noticeKinds].
+  final List<String> mutedNotices;
 
   final int version;
   final bool firstSetupCompleted;
@@ -245,7 +457,27 @@ class Config {
   final bool soundNotifications;
   final int volume;
   final bool startInBigPicture;
+
+  /// Whether the art of a game fills the home page of Big Picture.
+  final bool bigArt;
+
+  /// Minutes until Big Picture shows one, 0 for never.
+  final int screensaver;
   final StartupConfig startup;
+  final AssistantConfig assistant;
+  final DownloadHours downloadHours;
+
+  /// Whether to look for a new Tintcade once a day.
+  final bool checkUpdates;
+
+  /// In kilobits a second, 0 for none. Steam keeps its own.
+  final int epicLimit;
+
+  /// Whether to tell when a friend comes online or starts a game.
+  final bool friendNotices;
+
+  /// Whether to tell when a game on the wishlist gets cheaper.
+  final bool wishNotices;
 
   static const Config defaultConfig = Config(
     version: 1,
@@ -261,9 +493,9 @@ class Config {
     appearance: AppearanceConfig(
       gameBackgroundMode: 'Card',
       theme: 'System',
-      accentSource: 'Wallpaper',
+      accentSource: accentTintcade,
       customColor: '#a4dfcd',
-      wallpaper: WallpaperConfig(name: 'Sample wallpaper', color: '#d3bcfd'),
+      wallpaper: WallpaperConfig(name: desktopWallpaper, color: '#d3bcfd'),
       logoOnRight: false,
     ),
     home: HomeConfig(
@@ -295,7 +527,17 @@ class Config {
     bool? soundNotifications,
     int? volume,
     bool? startInBigPicture,
+    bool? bigArt,
+    int? screensaver,
     StartupConfig? startup,
+    AssistantConfig? assistant,
+    DownloadHours? downloadHours,
+    bool? friendNotices,
+    bool? wishNotices,
+    int? epicLimit,
+    bool? checkUpdates,
+    String? language,
+    List<String>? mutedNotices,
   }) {
     return Config(
       version: version,
@@ -310,7 +552,17 @@ class Config {
           soundNotifications ?? this.soundNotifications,
       volume: volume ?? this.volume,
       startInBigPicture: startInBigPicture ?? this.startInBigPicture,
+      bigArt: bigArt ?? this.bigArt,
+      screensaver: screensaver ?? this.screensaver,
       startup: startup ?? this.startup,
+      assistant: assistant ?? this.assistant,
+      downloadHours: downloadHours ?? this.downloadHours,
+      friendNotices: friendNotices ?? this.friendNotices,
+      wishNotices: wishNotices ?? this.wishNotices,
+      epicLimit: epicLimit ?? this.epicLimit,
+      checkUpdates: checkUpdates ?? this.checkUpdates,
+      language: language ?? this.language,
+      mutedNotices: mutedNotices ?? this.mutedNotices,
     );
   }
 
@@ -328,8 +580,18 @@ class Config {
         'bigPicture': {
           'volume': volume,
           'startInBigPicture': startInBigPicture,
+          'bigArt': bigArt,
+          'screensaver': screensaver,
         },
         'startup': startup.toJson(),
+        'assistant': assistant.toJson(),
+        'downloadHours': downloadHours.toJson(),
+        'friendNotices': friendNotices,
+        'wishNotices': wishNotices,
+        'epicLimit': epicLimit,
+        'checkUpdates': checkUpdates,
+        'language': language,
+        'mutedNotices': mutedNotices,
       };
 }
 

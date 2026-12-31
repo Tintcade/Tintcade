@@ -1,4 +1,5 @@
 import '../game_library.dart';
+import '../plugins/games.dart' show pluginGame;
 
 List<String> _collectArt(
   List<Game> games,
@@ -20,27 +21,42 @@ List<String> artUrls(List<Game> games) => _collectArt(
       (art) => [art.wide, art.cover, art.icon],
     );
 
+/// Games the user adds and removes in Tintcade, which the old list always has right.
+bool _ownGame(Game game) => game.store == 'Local' && game.shortcut == null;
 
+/// Puts what was just read into the library without undoing what happened to it
+/// in the meantime.
 List<Game> mergeFresh(List<Game> old, List<Game> fresh) {
   final byId = {for (final game in old) game.id: game};
   return [
+    ...old.where(_ownGame),
     for (final game in fresh)
-      if (byId[game.id] == null)
-        game
-      else
-        game.copyWith(
-          name: byId[game.id]!.name,
-          favorite: byId[game.id]!.favorite,
-          steamAppId: byId[game.id]!.steamAppId,
-          installPath: byId[game.id]!.installPath,
-          installed: byId[game.id]!.installed || game.installed,
-          description: byId[game.id]!.description,
-          genres: byId[game.id]!.genres,
-          achievements: byId[game.id]!.achievements,
-          achievementTotal: byId[game.id]!.achievementTotal,
-          achievementSets: byId[game.id]!.achievementSets,
-          achievementPriority: byId[game.id]!.achievementPriority,
-          art: mergeArt(byId[game.id]!.art, game.art),
-        ),
+      if (!_ownGame(game))
+        if (byId[game.id] case final before?)
+          game.copyWith(
+            name: before.name,
+            favorite: before.favorite,
+            steamAppId: before.steamAppId,
+            // Steam's own files were read again. Epic's were not.
+            installPath: game.store == 'Steam' || pluginGame(game) != null
+                ? null
+                : before.installPath,
+            epic: before.epic,
+            installed: game.store == 'Steam'
+                ? game.installed || before.epic?.installPath != null
+                : pluginGame(game) != null
+                    ? game.installed
+                    : before.installed,
+            outdated: game.store == 'Steam' ? null : before.outdated,
+            description: before.description,
+            genres: before.genres,
+            achievements: before.achievements,
+            achievementTotal: before.achievementTotal,
+            achievementSets: before.achievementSets,
+            achievementPriority: before.achievementPriority,
+            art: mergeArt(before.art, game.art),
+          )
+        else
+          game,
   ];
 }

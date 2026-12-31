@@ -1,4 +1,3 @@
-export 'pages/add_game.dart';
 export 'pages/downloads.dart';
 export 'pages/friends.dart';
 export 'pages/home.dart';

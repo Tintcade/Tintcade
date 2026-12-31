@@ -36,3 +36,6 @@ dist-ssr
 /linux/flutter/generated_plugin_registrant.cc
 /linux/flutter/generated_plugin_registrant.h
 /linux/flutter/generated_plugins.cmake
+
+# Written by tool/l10n/extract.py
+assets/lang/template.json

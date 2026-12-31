@@ -3,7 +3,8 @@ part of '../steam.dart';
 /// The fields of a protobuf message, by number. Steam's services speak it.
 typedef ProtoFields = Map<int, List<Object>>;
 
-/// Writes [fields]: an int as a varint, a [SteamId] as fixed64, and text.
+/// Writes [fields]: an int or a bool as a varint, a [SteamId] as fixed64, text,
+/// a map as a message of its own, and a list as the field several times.
 Uint8List protoEncode(Map<int, Object> fields) {
   final out = BytesBuilder();
   void varint(int value) {
@@ -15,7 +16,7 @@ Uint8List protoEncode(Map<int, Object> fields) {
     out.addByte(rest);
   }
 
-  for (final MapEntry(key: number, :value) in fields.entries) {
+  void put(int number, Object value) {
     switch (value) {
       case final SteamId id:
         varint(number << 3 | 1);
@@ -32,10 +33,29 @@ Uint8List protoEncode(Map<int, Object> fields) {
       case final int count:
         varint(number << 3);
         varint(count);
+      case final bool on:
+        varint(number << 3);
+        varint(on ? 1 : 0);
+      case final Map<int, Object> message:
+        final bytes = protoEncode(message);
+        varint(number << 3 | 2);
+        varint(bytes.length);
+        out.add(bytes);
+      // Already encoded.
+      case final Uint8List bytes:
+        varint(number << 3 | 2);
+        varint(bytes.length);
+        out.add(bytes);
+      case final List<Object> values:
+        for (final item in values) {
+          put(number, item);
+        }
       default:
         throw ArgumentError.value(value);
     }
   }
+
+  fields.forEach(put);
   return out.takeBytes();
 }
 
@@ -84,6 +104,41 @@ ProtoFields protoDecode(Uint8List bytes) {
   return fields;
 }
 
+/// The message in [bytes] without its field [number], byte for byte.
+Uint8List protoWithout(Uint8List bytes, int number) {
+  final out = BytesBuilder();
+  var at = 0;
+  int varint() {
+    var value = 0;
+    for (var shift = 0; shift < 64; shift += 7) {
+      final byte = bytes[at++];
+      value |= (byte & 0x7f) << shift;
+      if (byte < 0x80) break;
+    }
+    return value;
+  }
+
+  while (at < bytes.length) {
+    final start = at;
+    final key = varint();
+    switch (key & 7) {
+      case 0:
+        varint();
+      case 1:
+        at += 8;
+      case 2:
+        final length = varint();
+        at += length;
+      case 5:
+        at += 4;
+      default:
+        throw const FormatException('wire type');
+    }
+    if (key >> 3 != number) out.add(Uint8List.sublistView(bytes, start, at));
+  }
+  return out.takeBytes();
+}
+
 extension on ProtoFields {
   int number(int field) => switch (this[field]?.last) {
         final int value => value,
@@ -95,8 +150,45 @@ extension on ProtoFields {
         _ => '',
       };
 
+  Iterable<String> texts(int field) => (this[field] ?? const [])
+      .whereType<Uint8List>()
+      .map((value) => utf8.decode(value, allowMalformed: true));
+
+  /// A list of numbers, which may come packed into one field.
+  Iterable<int> numbers(int field) sync* {
+    for (final value in this[field] ?? const <Object>[]) {
+      if (value is int) yield value;
+      if (value is! Uint8List) continue;
+      var number = 0;
+      var shift = 0;
+      for (final byte in value) {
+        number |= (byte & 0x7f) << shift;
+        shift += 7;
+        if (byte < 0x80) {
+          yield number;
+          number = shift = 0;
+        }
+      }
+    }
+  }
+
   Iterable<ProtoFields> messages(int field) =>
       (this[field] ?? const []).whereType<Uint8List>().map(protoDecode);
+}
+
+/// Steam answered with something else than success, an EResult.
+class SteamServiceError extends PlatformExceptionText {
+  SteamServiceError(this.result, [this.answer = const {}])
+      : super(
+          result == 84
+              ? 'Steam wants you to wait a moment.'
+              : 'Steam did not allow it.',
+        );
+
+  final int result;
+
+  /// What came with it, which may tell more.
+  final ProtoFields answer;
 }
 
 /// Sends a request to one of Steam's services and returns its answer.
@@ -127,6 +219,7 @@ class SteamService {
   final String _root;
   final _ready = Completer<bool>();
   final _waiting = <String, Completer<ProtoFields>>{};
+  final _asking = <String, Completer<Map<String, dynamic>?>>{};
   Timer? _idle;
   int _number = 0;
 
@@ -135,7 +228,12 @@ class SteamService {
         (Platform.isLinux ? _overlayExecutable() : null);
     final root = await _currentSteamRoot();
     if (executable == null || root == null) return null;
-    final current = await _current;
+    final known = _current;
+    final current = await known;
+    // It did not start, and would not a second later either.
+    if (known != null && current == null) return null;
+    // Someone else started one in the meantime.
+    if (!identical(known, _current)) return _open();
     if (current != null && current._root == root) return current;
     current?._close();
     return _current = _start(executable, root);
@@ -176,6 +274,27 @@ class SteamService {
     return service._call(method, fields);
   }
 
+  /// Has the helper do something with Steam's own interfaces. Null when Steam
+  /// is closed or cannot.
+  static Future<Map<String, dynamic>?> ask(String command) async {
+    final service = await _open();
+    return service?._do(command);
+  }
+
+  Future<Map<String, dynamic>?> _do(String command) {
+    final number = '${++_number}';
+    final answer = _asking[number] = Completer<Map<String, dynamic>?>();
+    _idle?.cancel();
+    _process.stdin.writeln('do $number $command');
+    return answer.future.timeout(
+      const Duration(seconds: 20),
+      onTimeout: () {
+        _asking.remove(number);
+        return null;
+      },
+    ).whenComplete(_rest);
+  }
+
   Future<ProtoFields> _call(String method, Map<int, Object> fields) {
     final number = '${++_number}';
     final answer = _waiting[number] = Completer<ProtoFields>();
@@ -194,12 +313,26 @@ class SteamService {
 
   void _rest() {
     _idle?.cancel();
-    if (_waiting.isEmpty) _idle = Timer(const Duration(seconds: 20), _close);
+    if (_waiting.isEmpty && _asking.isEmpty) _idle = Timer(const Duration(seconds: 20), _close);
   }
 
   void _read(String line) {
     if (line == 'service') {
       if (!_ready.isCompleted) _ready.complete(true);
+      return;
+    }
+    if (line.startsWith('did ')) {
+      final end = line.indexOf(' ', 4);
+      if (end < 0) return;
+      Object? raw;
+      try {
+        raw = jsonDecode(line.substring(end + 1));
+      } on FormatException {
+        logOverlay('steam service: unreadable answer');
+      }
+      _asking.remove(line.substring(4, end))?.complete(
+            raw is Map ? Map<String, dynamic>.from(raw) : null,
+          );
       return;
     }
     final parts = line.split(' ');
@@ -216,13 +349,16 @@ class SteamService {
             PlatformExceptionText('Steam sent an unexpected reply.'),
           );
         }
-      case '84':
-        answer.completeError(
-          PlatformExceptionText('Steam wants you to wait a moment.'),
-        );
       default:
-        logOverlay('steam service: result ${parts[2]}');
-        answer.completeError(PlatformExceptionText('Steam did not allow it.'));
+        ProtoFields told;
+        try {
+          told = protoDecode(base64Decode(parts[3]));
+        } catch (_) {
+          told = const {};
+        }
+        final error = SteamServiceError(int.tryParse(parts[2]) ?? 0, told);
+        logOverlay('steam service: result ${error.result}');
+        answer.completeError(error);
     }
   }
 
@@ -235,6 +371,10 @@ class SteamService {
   void _ended() {
     _idle?.cancel();
     if (!_ready.isCompleted) _ready.complete(false);
+    for (final answer in _asking.values) {
+      answer.complete(null);
+    }
+    _asking.clear();
     final gone = _waiting.values.toList();
     _waiting.clear();
     for (final answer in gone) {
@@ -282,6 +422,28 @@ Future<void> ignoreSteamRequest(
   await call('Player.RemoveFriend', {1: SteamId(id)});
 }
 
+/// Ends the friendship with [id].
+Future<void> removeSteamFriend(
+  String id, {
+  SteamServiceCall call = SteamService.call,
+}) =>
+    ignoreSteamRequest(id, call: call);
+
+/// Blocks [id], which also ends a friendship: they can no longer write, invite
+/// or comment. With [on] false they can again.
+Future<void> blockSteamPerson(
+  String id, {
+  bool on = true,
+  SteamServiceCall call = SteamService.call,
+}) async {
+  await call('Player.IgnoreFriend', {1: SteamId(id), 2: !on});
+}
+
+/// Steam turns "/sticker" and ":emoticon:" into markup. What the user typed
+/// must not become any.
+String _escapedChat(String text) =>
+    text.replaceAll(r'\', r'\\').replaceAll('[', r'\[');
+
 /// The user's conversations, as Steam keeps them.
 class ServiceChat implements SteamChat {
   ServiceChat(this._user, {this._call = SteamService.call});
@@ -313,9 +475,7 @@ class ServiceChat implements SteamChat {
     await _call('FriendMessages.SendMessage', {
       1: SteamId(friend),
       2: 1,
-      // Steam turns "/sticker" and ":emoticon:" into markup. What the user
-      // typed must not become any.
-      3: text.replaceAll(r'\', r'\\').replaceAll('[', r'\['),
+      3: _escapedChat(text),
       4: 1,
       5: 1,
     });

@@ -74,24 +74,36 @@ const _appInfoPlain = 0x07564428;
 /// `appcache/appinfo/`, or the single `appinfo.vdf` older clients write.
 Map<int, SteamAppInfo> parseSteamAppInfo(Uint8List bytes) {
   final out = <int, SteamAppInfo>{};
+  _eachSteamApp(bytes, (appid, app) {
+    final common = _asMap(app['common']);
+    final name = _nonEmpty(common['name']);
+    if (name == null) return;
+    out[appid] = (
+      name: name,
+      type: '${common['type'] ?? ''}'.toLowerCase(),
+      // The store's "Valve Anti-Cheat enabled".
+      vac: _asInt(_asMap(common['category'])['category_8']) == 1,
+      linux: '${common['oslist'] ?? ''}'.split(',').contains('linux'),
+      installDir: '${_asMap(app['config'])['installdir'] ?? ''}',
+    );
+  });
+  return out;
+}
+
+void _eachSteamApp(
+  Uint8List bytes,
+  void Function(int appid, Map<String, dynamic> app) found, {
+  bool Function(int appid)? wanted,
+}) {
   final data = ByteData.sublistView(bytes);
   int u32(int offset) => data.getUint32(offset, Endian.little);
 
   void add(int appid, int offset, List<String>? strings) {
+    if (wanted != null && !wanted(appid)) return;
     try {
-      final app = _asMap(
-        _BinaryVdf(bytes, offset, strings).object()['appinfo'],
-      );
-      final common = _asMap(app['common']);
-      final name = _nonEmpty(common['name']);
-      if (name == null) return;
-      out[appid] = (
-        name: name,
-        type: '${common['type'] ?? ''}'.toLowerCase(),
-        // The store's "Valve Anti-Cheat enabled".
-        vac: _asInt(_asMap(common['category'])['category_8']) == 1,
-        linux: '${common['oslist'] ?? ''}'.split(',').contains('linux'),
-        installDir: '${_asMap(app['config'])['installdir'] ?? ''}',
+      found(
+        appid,
+        _asMap(_BinaryVdf(bytes, offset, strings).object()['appinfo']),
       );
     } catch (_) {
       // One damaged entry must not hide the others.
@@ -103,7 +115,7 @@ Map<int, SteamAppInfo> parseSteamAppInfo(Uint8List bytes) {
     return [for (var i = 0; i < count; i++) reader.text()];
   }
 
-  if (bytes.length < 16) return out;
+  if (bytes.length < 16) return;
   final magic = u32(0);
   if (magic == _appInfoSharded) {
     const header = 44, entry = 80, checksum = 20;
@@ -128,7 +140,6 @@ Map<int, SteamAppInfo> parseSteamAppInfo(Uint8List bytes) {
       at += 8 + u32(at + 4);
     }
   }
-  return out;
 }
 
 /// The apps in every package this Steam install has a licence for. True marks
@@ -154,15 +165,19 @@ Map<int, bool> parseSteamPackages(Uint8List bytes) {
   }
 }
 
-Map<int, SteamAppInfo> _readSteamApps(String root) {
-  final apps = <int, SteamAppInfo>{};
+List<File> _appInfoFiles(String root) {
   final caches = <File>[File('$root/appcache/appinfo.vdf')];
   try {
     caches.addAll(
       Directory('$root/appcache/appinfo').listSync().whereType<File>(),
     );
   } catch (_) {}
-  for (final file in caches) {
+  return caches;
+}
+
+Map<int, SteamAppInfo> _readSteamApps(String root) {
+  final apps = <int, SteamAppInfo>{};
+  for (final file in _appInfoFiles(root)) {
     try {
       apps.addAll(parseSteamAppInfo(file.readAsBytesSync()));
     } catch (_) {}
@@ -178,7 +193,19 @@ List<SteamGame> readSteamLocalLibrary(
   String root,
   String accountId, {
   List<SteamGame> known = const [],
-}) {
+}) =>
+    _ownedGames(_readLibraryFiles(root), accountId, known).games;
+
+/// What the files can vouch for, and [asides] only the running Steam can.
+typedef _FoundGames = ({List<SteamGame> games, List<SteamGame> asides});
+
+typedef _LibraryFiles = ({
+  Map<int, bool>? packages,
+  Map<int, SteamAppInfo> apps,
+  Map<String, Map<int, SteamPlayed?>> played,
+});
+
+_LibraryFiles _readLibraryFiles(String root) {
   final packagesFile = File('$root/appcache/packageinfo.vdf');
   Map<int, bool>? packages;
   try {
@@ -195,13 +222,23 @@ List<SteamGame> readSteamLocalLibrary(
       played[id] = parseSteamLocalApps(file.readAsStringSync());
     }
   } catch (_) {}
+  return (packages: packages, apps: apps, played: played);
+}
+
+_FoundGames _ownedGames(
+  _LibraryFiles files,
+  String accountId,
+  List<SteamGame> known,
+) {
+  final (:packages, :apps, :played) = files;
   final mine = played[accountId] ?? const {};
   final onlyAccount = played.keys.every((id) => id == accountId);
 
   final out = <int, SteamGame>{};
-  void add(int appid, String name) {
+  final asides = <int, SteamGame>{};
+  void add(int appid, String name, {bool sure = true}) {
     final stats = mine[appid];
-    out[appid] = SteamGame(
+    (sure ? out : asides)[appid] = SteamGame(
       appid: appid,
       name: name,
       playtimeMinutes: stats?.minutes ?? 0,
@@ -221,13 +258,18 @@ List<SteamGame> readSteamLocalLibrary(
     final owned = paid
         ? mine.containsKey(appid) || (onlyAccount && app.type == 'game')
         : mine[appid] != null;
-    if (owned) add(appid, app.name);
+    // A free game that was never started leaves no record.
+    add(appid, app.name, sure: owned);
   }
   // Found by an earlier version or run. A refund takes the licence away.
   for (final game in known) {
     if (out.containsKey(game.appid)) continue;
-    if (packages != null && !packages.containsKey(game.appid)) continue;
-    add(game.appid, apps[game.appid]?.name ?? game.name);
+    asides.remove(game.appid);
+    add(
+      game.appid,
+      apps[game.appid]?.name ?? game.name,
+      sure: packages == null || packages.containsKey(game.appid),
+    );
   }
-  return out.values.toList();
+  return (games: out.values.toList(), asides: asides.values.toList());
 }

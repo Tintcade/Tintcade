@@ -1,0 +1,12 @@
+{
+  "id": "itch-local",
+  "name": "itch.io (installed)",
+  "version": "1.0",
+  "api": 1,
+  "author": "Tintcade",
+  "description": "Games the itch app has installed on this computer. Needs no login.",
+  "store": "itch.io",
+  "run": "plugin.py",
+  "provides": ["library"],
+  "uses": ["reads the folders of the itch app"]
+}

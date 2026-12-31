@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../tokens.dart';
 import 'sample_games.dart';
 import 'toggle.dart';
@@ -89,21 +90,21 @@ class _LibraryStepState extends State<LibraryStep> {
                 runSpacing: 4,
                 children: [
                   for (final store in widget.stores)
-                    Text(
+                    CssText(
                       '$store · ${synced.where((g) => g.store == store).length}',
                       style: gs(16, color: C.primary),
                     ),
                 ],
               ),
             ),
-            Text(
+            CssText(
               complete ? 'Sync complete' : 'Syncing…',
               style: gs(13.33, color: C.onSurfaceVariant),
             ),
           ],
         ),
         const SizedBox(height: 8),
-        Container(
+        CssBox('library-step',
           height: 96,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
@@ -121,8 +122,8 @@ class _LibraryStepState extends State<LibraryStep> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(game.title, style: gs(16)),
-                          Text(
+                          CssText.raw(game.title, style: gs(16)),
+                          CssText(
                             game.store,
                             style: gs(13.33, color: C.onSurfaceVariant),
                           ),
@@ -134,7 +135,7 @@ class _LibraryStepState extends State<LibraryStep> {
                     padding: const EdgeInsets.all(4),
                     child: Row(
                       children: [
-                        Text(
+                        CssText(
                           _count > 0
                               ? 'No games match these filters'
                               : 'Waiting for games…',

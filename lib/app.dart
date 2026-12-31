@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app_screen.dart';
+import 'big_picture/scale.dart';
+import 'css.dart';
+import 'theme/look.dart';
 import 'tokens.dart';
 
 export 'app/brand.dart';
@@ -15,19 +18,23 @@ class TintcadeApp extends StatelessWidget {
   const TintcadeApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: css, builder: (context, _) => _app());
+
+  Widget _app() {
     return MaterialApp(
       title: 'Tintcade',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        brightness: Brightness.dark,
+        brightness: C.light ? Brightness.light : Brightness.dark,
         useMaterial3: true,
-        fontFamily: 'Google Sans',
+        fontFamily: fontFamily,
         scaffoldBackgroundColor: C.surface,
         splashFactory: NoSplash.splashFactory,
         highlightColor: Colors.transparent,
         hoverColor: Colors.transparent,
-        colorScheme: const ColorScheme.dark(
+        colorScheme: ColorScheme.dark(
+          brightness: C.light ? Brightness.light : Brightness.dark,
           primary: C.primary,
           onPrimary: C.onPrimary,
           primaryContainer: C.primaryContainer,
@@ -59,10 +66,16 @@ class TintcadeApp extends StatelessWidget {
           data: MediaQuery.of(context).copyWith(
             textScaler: TextScaler.noScaling,
           ),
-          child: Material(
+          child: LookFade(child: ScreenScale(child: Material(
             color: C.surface,
-            child: child ?? const SizedBox.shrink(),
-          ),
+            child: css.active
+                ? CssBox(
+                    'window',
+                    decoration: BoxDecoration(color: C.surface),
+                    child: child,
+                  )
+                : child ?? const SizedBox.shrink(),
+          ))),
         );
       },
       home: const AppScreen(),

@@ -7,6 +7,7 @@ class InstalledSteamGame {
     required this.installPath,
     this.sizeBytes,
     this.owner,
+    this.outdated = false,
   });
 
   final int appid;
@@ -17,12 +18,16 @@ class InstalledSteamGame {
   /// SteamID64 of the account that installed it.
   final String? owner;
 
+  /// Whether Steam has an update for it.
+  final bool outdated;
+
   Map<String, dynamic> toJson() => {
         'appid': appid,
         'name': name,
         'installPath': installPath,
         'sizeBytes': sizeBytes,
         'owner': owner,
+        if (outdated) 'outdated': true,
       };
 
   factory InstalledSteamGame.fromJson(dynamic raw) {
@@ -33,6 +38,7 @@ class InstalledSteamGame {
       installPath: map['installPath'] is String ? map['installPath'] as String : '',
       sizeBytes: _asInt(map['sizeBytes']),
       owner: _nonEmpty(map['owner']),
+      outdated: map['outdated'] == true,
     );
   }
 }
@@ -100,6 +106,57 @@ List<String> steamLibraryRoots({List<String>? installRoots}) {
   return roots;
 }
 
+/// While a game is still downloading its folder is already there.
+bool _fullyInstalled(Map<String, String> manifest) {
+  final state = int.tryParse(manifest['StateFlags'] ?? '');
+  return state == null || state & 4 != 0;
+}
+
+/// Steam notes the wanted build even when it waits with the update.
+bool steamManifestOutdated(Map<String, String> manifest) {
+  final state = int.tryParse(manifest['StateFlags'] ?? '') ?? 0;
+  if (state & SteamAppState.installed == 0) return false;
+  if (state & SteamAppState.updateRequired != 0) return true;
+  final target = int.tryParse(manifest['TargetBuildID'] ?? '') ?? 0;
+  final build = int.tryParse(manifest['buildid'] ?? '') ?? 0;
+  return target > 0 && build > 0 && target != build;
+}
+
+final _manifests = <String, ({DateTime at, bool installed, bool outdated})>{};
+
+/// The games that are installed now, for noticing what Steam does by itself.
+/// Only manifests that changed are read.
+String _installedStamp() {
+  final installed = <String>[];
+  final seen = <String>{};
+  for (final root in steamLibraryRoots()) {
+    try {
+      for (final entry in Directory('$root/steamapps').listSync()) {
+        final path = entry.path;
+        if (!path.endsWith('.acf') || !path.contains('/appmanifest_')) continue;
+        seen.add(path);
+        final at = entry.statSync().modified;
+        var known = _manifests[path];
+        if (known == null || known.at != at) {
+          final data = parseSteamManifest(File(path).readAsStringSync());
+          known = _manifests[path] = (
+            at: at,
+            installed: _fullyInstalled(data),
+            outdated: steamManifestOutdated(data),
+          );
+        }
+        if (known.installed) {
+          installed.add('${path.split('_').last}${known.outdated ? '!' : ''}');
+        }
+      }
+    } catch (_) {
+      // A library on a drive that is not there.
+    }
+  }
+  _manifests.removeWhere((path, _) => !seen.contains(path));
+  return (installed..sort()).join(',');
+}
+
 List<InstalledSteamGame> scanInstalledSteamGames({List<String>? libraryRoots}) {
   final games = <int, InstalledSteamGame>{};
   for (final root in libraryRoots ?? steamLibraryRoots()) {
@@ -126,6 +183,7 @@ List<InstalledSteamGame> scanInstalledSteamGames({List<String>? libraryRoots}) {
           final installDir = (data['installdir'] ?? '').trim();
           if (appid == null || appid <= 0 || name.isEmpty) continue;
           if (installDir.isEmpty || _steamToolName(name)) continue;
+          if (!_fullyInstalled(data)) continue;
           final installPath = '${steamapps.path}/common/$installDir';
           if (!Directory(installPath).existsSync()) continue;
           final size = int.tryParse(data['SizeOnDisk'] ?? '');
@@ -137,6 +195,7 @@ List<InstalledSteamGame> scanInstalledSteamGames({List<String>? libraryRoots}) {
               installPath: installPath,
               sizeBytes: size != null && size > 0 ? size : null,
               owner: _nonEmpty(data['LastOwner']),
+              outdated: steamManifestOutdated(data),
             ),
           );
         } catch (_) {}
@@ -151,13 +210,10 @@ List<InstalledSteamGame> scanInstalledSteamGames({List<String>? libraryRoots}) {
 Future<void> _writeInstalledSteam(List<InstalledSteamGame> games) async {
   final file = steamInstalledFile();
   try {
-    await file.parent.create(recursive: true);
     final json = const JsonEncoder.withIndent('  ').convert({
       'games': [for (final game in games) game.toJson()],
     });
-    final temp = File('${file.path}.tmp');
-    await temp.writeAsString('$json\n');
-    await temp.rename(file.path);
+    await inTurn(file.path, () => replaceFile(file, '$json\n'));
   } catch (_) {}
 }
 
@@ -186,16 +242,18 @@ Future<List<InstalledSteamGame>> installedSteamGames({
     // Lists from before owners were kept are read again.
     if (saved.isEmpty || saved.any((game) => game.owner != null)) return saved;
   }
-  final games = scanInstalledSteamGames(libraryRoots: libraryRoots);
-  await _writeInstalledSteam(games);
-  return games;
+  return importInstalledSteamGames(libraryRoots: libraryRoots);
 }
+
+// Separate, so the isolate gets nothing but the paths.
+Future<List<InstalledSteamGame>> _scanInBackground(List<String> roots) =>
+    Isolate.run(() => scanInstalledSteamGames(libraryRoots: roots));
 
 Future<List<InstalledSteamGame>> importInstalledSteamGames({
   List<String>? libraryRoots,
   bool write = true,
 }) async {
-  final games = scanInstalledSteamGames(libraryRoots: libraryRoots);
+  final games = await _scanInBackground(libraryRoots ?? steamLibraryRoots());
   if (write) await _writeInstalledSteam(games);
   return games;
 }
@@ -222,6 +280,8 @@ String steamGameUrl(int appid) => 'steam://rungameid/$appid';
 Future<GameProcess> launchSteamGame(
   int appid, {
   SteamOverlayGameInfo? gameInfo,
+  /// Another address that makes Steam start this game.
+  String? url,
 }) async {
   if (!Platform.isLinux) {
     throw PlatformExceptionText(
@@ -238,7 +298,7 @@ Future<GameProcess> launchSteamGame(
   final withoutVac = browserOff &&
       root != null &&
       (await steamAppInfo(root, appid))?.vac == false;
-  if (withoutVac) {
+  if (withoutVac && url == null) {
     GameProcess? game;
     try {
       game = await _playWithAurelia(appid, root);
@@ -248,7 +308,7 @@ Future<GameProcess> launchSteamGame(
     gameFuture =
         game == null ? _playWithSteam(appid, config, log, root) : Future.value(game);
   } else {
-    gameFuture = _playWithSteam(appid, config, log, root);
+    gameFuture = _playWithSteam(appid, config, log, root, url: url);
   }
   if (root == null) return gameFuture;
   return _withOverlay(
@@ -266,8 +326,9 @@ Future<GameProcess> _playWithSteam(
   int appid,
   Config config,
   SteamLaunchLog? log,
-  String? root,
-) async {
+  String? root, {
+  String? url,
+}) async {
   // Steam does not start a game before its browser agreed.
   _browserUsers++;
   try {
@@ -278,6 +339,7 @@ Future<GameProcess> _playWithSteam(
     if (!await steamClient.launchGame(
       appid,
       source: config.startup.steamSource,
+      url: url,
     )) {
       throw PlatformExceptionText('Steam is not ready. Try again.');
     }
@@ -327,8 +389,22 @@ Future<bool> uninstallSteamGame(
   });
   final config = await loadConfig();
   final source = config.startup.steamSource;
+  // Asking is up to Tintcade then.
   if (open == null && config.startup.steamWebHelperOff) {
-    await watch.cancel();
+    try {
+      if (await steamApps.info(appid) != null) {
+        await steamApps.uninstall(appid);
+        if (await removed.future
+            .timeout(const Duration(minutes: 2), onTimeout: () => false)) {
+          await rescan();
+          return true;
+        }
+      }
+    } on PlatformExceptionText {
+      // Aurelia can do it as well.
+    } finally {
+      await watch.cancel();
+    }
     final root = await _currentSteamRoot();
     if (root == null) throw PlatformExceptionText('Steam was not found.');
     await _uninstallWithAurelia(appid, root);

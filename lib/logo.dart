@@ -1,15 +1,19 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'tokens.dart';
+
 class LogoPainter extends CustomPainter {
   const LogoPainter({
     this.droplet = true,
     this.play = true,
-    this.dropletColor = const Color(0xFFD3BCFD),
+    required this.dropletColor,
+    required this.playColor,
   });
 
   final bool droplet;
   final bool play;
   final Color dropletColor;
+  final Color playColor;
 
   static Path dropletPath() {
     final path = Path()
@@ -45,7 +49,6 @@ class LogoPainter extends CustomPainter {
     }
 
     if (play) {
-      const playColor = Color(0xFF2B2150);
       final paint = Paint()
         ..color = playColor
         ..style = PaintingStyle.fill;
@@ -64,7 +67,8 @@ class LogoPainter extends CustomPainter {
   bool shouldRepaint(covariant LogoPainter oldDelegate) {
     return oldDelegate.droplet != droplet ||
         oldDelegate.play != play ||
-        oldDelegate.dropletColor != dropletColor;
+        oldDelegate.dropletColor != dropletColor ||
+        oldDelegate.playColor != playColor;
   }
 }
 
@@ -75,14 +79,14 @@ class LogoMark extends StatelessWidget {
     this.height = 28,
     this.droplet = true,
     this.play = true,
-    this.dropletColor = const Color(0xFFD3BCFD),
+    this.dropletColor,
   });
 
   final double width;
   final double height;
   final bool droplet;
   final bool play;
-  final Color dropletColor;
+  final Color? dropletColor;
 
   @override
   Widget build(BuildContext context) {
@@ -93,7 +97,8 @@ class LogoMark extends StatelessWidget {
         painter: LogoPainter(
           droplet: droplet,
           play: play,
-          dropletColor: dropletColor,
+          dropletColor: dropletColor ?? C.primary,
+          playColor: C.onPrimary,
         ),
       ),
     );

@@ -193,22 +193,7 @@ Future<EpicAccount> _completeEpicAuth(List<String> args) async {
 
 const epicLoginPageUrl = 'https://legendary.gl/epiclogin';
 
-Future<bool> openEpicLoginPage() async {
-  try {
-    final opener = Platform.isWindows
-        ? 'rundll32.exe'
-        : Platform.isMacOS
-            ? 'open'
-            : 'xdg-open';
-    final args = Platform.isWindows
-        ? ['url.dll,FileProtocolHandler', epicLoginPageUrl]
-        : [epicLoginPageUrl];
-    await Process.start(opener, args, mode: ProcessStartMode.detached);
-    return true;
-  } catch (_) {
-    return false;
-  }
-}
+Future<bool> openEpicLoginPage() => showInBrowser(epicLoginPageUrl);
 
 Future<EpicAccount> epicLoginWithCode(String raw) async {
   var value = raw.trim();

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'css.dart';
 import 'notifications.dart';
 import 'steam.dart';
 import 'tokens.dart';
@@ -50,7 +51,33 @@ class SteamWalletModel extends ValueNotifier<WalletStatus> {
   }
 }
 
-/// The balance in small print, sized to sit under the profile button.
+const _currencySigns = {
+  'USD': r'$',
+  'EUR': '€',
+  'GBP': '£',
+  'TRY': '₺',
+  'JPY': '¥',
+  'CNY': '¥',
+  'KRW': '₩',
+  'INR': '₹',
+  'UAH': '₴',
+  'ILS': '₪',
+  'VND': '₫',
+  'PHP': '₱',
+};
+
+/// [balance] with the sign of its currency instead of its code, as on a price.
+/// Steam also writes both, such as "$12.34 USD".
+String shortBalance(String balance) {
+  final match = RegExp(r'^(\D*?)\s*(\d[\d.,\s]*?)\s*([A-Z]{3})$')
+      .firstMatch(balance.trim());
+  final sign = _currencySigns[match?.group(3)];
+  if (match == null || sign == null) return balance;
+  final before = match.group(1)!;
+  return before.isEmpty || before == sign ? '$sign${match.group(2)}' : balance;
+}
+
+/// The balance beside the profile button, in the same pill.
 class WalletLabel extends StatelessWidget {
   const WalletLabel({super.key, required this.wallet, required this.onTap});
 
@@ -72,32 +99,48 @@ class WalletLabel extends StatelessWidget {
               'Could not load your Steam Wallet',
             ),
           _ when status.wallet?.seenAt != null => (
-              status.wallet!.balance,
+              shortBalance(status.wallet!.balance),
               'Steam Wallet, as of '
                   '${notificationAge(status.wallet!.seenAt!, DateTime.now())}. '
                   'Click to refresh',
             ),
-          _ => (status.wallet?.balance ?? '…', 'Steam Wallet. Click to refresh'),
+          _ => (
+              switch (status.wallet) {
+                final wallet? => shortBalance(wallet.balance),
+                _ => '…',
+              },
+              'Steam Wallet. Click to refresh',
+            ),
         };
-        return Tooltip(
+        return CssTip(
           message: hint,
           child: Pressable(
             onTap: onTap,
-            focusRadius: S.xs,
             focusOutlineWidth: 2,
             focusOutlineOffset: 0,
             semanticLabel: '$label. $hint',
-            builder: (context, state) => Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Text(
-                label,
-                maxLines: 1,
-                style: gs(
-                  12,
-                  weight: 600,
-                  lineHeight: 16 / 12,
-                  color: state.hovered ? C.primary : C.onSurface,
-                ),
+            builder: (context, state) => CssBox(
+              'balance',
+              height: 40,
+              padding: const EdgeInsets.fromLTRB(14, 0, 12, 0),
+              decoration: BoxDecoration(
+                color: state.hovered
+                    ? fade(C.onSurface, 0.08)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(S.full),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SymbolIcon('account_balance_wallet',
+                      size: 18, color: C.primary),
+                  const SizedBox(width: 8),
+                  CssText(
+                    label,
+                    maxLines: 1,
+                    style: gs(15, weight: 600, color: C.onSurface),
+                  ),
+                ],
               ),
             ),
           ),

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../config.dart';
 import '../notifications.dart';
 import '../platform.dart' show errorText;
@@ -155,7 +156,7 @@ class _SetupState extends State<Setup> with TickerProviderStateMixin {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
+                              CssText(
                                 'Step ${_step + 1} of ${setupSteps.length}',
                                 style: gs(14,
                                     weight: 600,
@@ -163,7 +164,7 @@ class _SetupState extends State<Setup> with TickerProviderStateMixin {
                                     color: C.primary),
                               ),
                               const SizedBox(height: 8),
-                              Text(
+                              CssText(
                                 current.title,
                                 style: gs(titleSize,
                                     weight: 450,
@@ -174,7 +175,7 @@ class _SetupState extends State<Setup> with TickerProviderStateMixin {
                               Padding(
                                 padding:
                                     const EdgeInsets.only(top: 8, bottom: 16),
-                                child: Text(
+                                child: CssText(
                                   current.hint,
                                   style: gs(16,
                                       lineHeight: 1.45,
@@ -344,7 +345,7 @@ class _SetupState extends State<Setup> with TickerProviderStateMixin {
 
   Widget _buildFooter(List<String> stores) {
     final last = _step == setupSteps.length - 1;
-    final footerText = Text(
+    final footerText = CssText(
       _saving ? 'Saving settings…' : 'Settings save when you finish',
       style: gs(13.33, color: C.onSurfaceVariant),
     );

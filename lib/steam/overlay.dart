@@ -743,11 +743,11 @@ Map<String, dynamic> readOverlayLocalData(
     )[appid];
     if (played != null) {
       if (played.minutes > 0) {
-        local['played'] = '${overlayDuration(played.minutes)} played';
+        local['played'] = tr('${overlayDuration(played.minutes)} played');
       }
       final last = played.lastPlayedAt;
       if (last != null) {
-        local['lastSession'] = overlayLastSession(last, DateTime.now());
+        local['lastSession'] = tr(overlayLastSession(last, DateTime.now()));
       }
     }
   } on Exception {
@@ -783,8 +783,9 @@ Future<SteamOverlaySnapshot> buildSteamOverlaySnapshot({
   SteamOverlayGameInfo? gameInfo,
   String shortcut = '<Shift>Tab',
   OverlayStore? store,
+  SteamLocalSocial? social,
 }) async {
-  final social = readSteamLocalSocial(root);
+  social ??= await steamLocalSocialIn(root);
   var game = _overlayGameInfo(appid, root, gameInfo);
   final account = activeSteamLocalAccount(root).accountId;
   if (account != null) {
@@ -1044,11 +1045,27 @@ class SteamOverlaySession {
   StreamSubscription<String>? _stdout;
   StreamSubscription<String>? _stderr;
   final Set<String> _pendingProfileRequests = {};
+
+  /// The profile that was sent last.
+  ({String id, Map<String, dynamic>? page})? _profilePage;
   final Completer<void> _closed = Completer<void>();
   bool _closing = false;
   bool _opened = false;
 
   SteamOverlaySnapshot get snapshot => _snapshot;
+
+  /// The game being played, while Steam can invite to it.
+  static SteamOverlaySession? _playing;
+
+  /// Whether friends can be invited to the running game.
+  static bool get canInvite => _playing?._liveChat.inviting ?? false;
+
+  /// Invites [friend] to the running game and says how that went.
+  static Future<String> inviteToGame(String friend) async {
+    final playing = _playing;
+    if (playing == null) return 'No game is running.';
+    return playing._inviteFriend(friend);
+  }
 
   static Future<SteamOverlaySession?> start({
     required int appid,
@@ -1063,7 +1080,7 @@ class SteamOverlaySession {
     if (display == null || display.isEmpty) return null;
     final executable = _overlayExecutable();
     if (executable == null) return null;
-    final social = readSteamLocalSocial(root);
+    final social = await steamLocalSocialIn(root);
     final store = OverlayStore();
     final resolvedShortcut =
         shortcut ??
@@ -1075,6 +1092,7 @@ class SteamOverlaySession {
       gameInfo: gameInfo,
       shortcut: resolvedShortcut,
       store: store,
+      social: social,
     );
     try {
       final process = await GameMode.start(
@@ -1100,10 +1118,20 @@ class SteamOverlaySession {
       );
       session._listen();
       session._watchAchievements();
+      // Before the panels, so that what is taken out is never made.
+      await css.load();
+      session._sendStyle();
+      css.addListener(session._sendStyle);
+      session._sendWords();
+      css.addListener(session._sendWords);
       session._send({
         'type': 'init',
         // Otherwise chats open in Steam.
-        'snapshot': {...snapshot.toJson(), 'chat': webHelperOff},
+        'snapshot': {
+          ...snapshot.toJson(),
+          'chat': webHelperOff,
+          'assistant': assistantTarget((await loadConfig()).assistant)?.name ?? '',
+        },
       });
       return session;
     } catch (error) {
@@ -1111,6 +1139,48 @@ class SteamOverlaySession {
       return null;
     }
   }
+
+  /// The user's style sheet, as far as it is about the overlay.
+  void _sendStyle() {
+    final sheet = css.sheet;
+    final plain = sheet.isEmpty && overlayPalette.isEmpty;
+    if (!_styled && plain) return;
+    _styled = !plain;
+    final hadFriends = _friendsShown;
+    _friendsShown = !sheet.overlayHidden.contains('#friends');
+    if (_friendsShown && !hadFriends) unawaited(_checkMessages());
+    if (!_friendsShown) _openChat('');
+    _send({
+      'type': 'style',
+      'css': overlayStyle(sheet),
+      'colors': {
+        for (final MapEntry(:key, :value) in overlayPalette.entries)
+          key: value.toARGB32() & 0xffffff,
+        for (final MapEntry(:key, :value) in sheet.overlayVariables.entries)
+          if (cssColor(value) case final color?)
+            key: color.toARGB32() & 0xffffff,
+      },
+      // Large corners stand for all of them.
+      if (cssLength(sheet.overlayVariables['radius-l']) case final radius?)
+        'corners': radius / 16,
+      'hidden': sheet.overlayHidden,
+    });
+  }
+
+  String _spoken = 'en';
+
+  /// The overlay's texts, when they are not English. Also called when the
+  /// language of the app changes.
+  void _sendWords() {
+    if (words.language == _spoken) return;
+    _spoken = words.language;
+    _send({'type': 'words', 'language': _spoken, 'texts': words.overlay});
+  }
+
+  bool _styled = false;
+
+  /// Without friends in the overlay nothing asks for their messages either.
+  bool _friendsShown = true;
 
   void _listen() {
     // Writing to a helper that already exited fails asynchronously.
@@ -1150,7 +1220,7 @@ class SteamOverlaySession {
   void _send(Map<String, dynamic> message) {
     if (_closing) return;
     try {
-      _process.stdin.writeln(jsonEncode(message));
+      _process.stdin.writeln(jsonEncode(overlayMessage(message)));
     } catch (error) {
       logOverlay('could not write to overlay: $error');
     }
@@ -1189,8 +1259,24 @@ class SteamOverlaySession {
         if (text.isNotEmpty) {
           unawaited(_sendChat(raw['id']?.toString() ?? '', text));
         }
+      } else if (action == 'comment_send') {
+        final text = raw['text']?.toString().trim() ?? '';
+        if (text.isNotEmpty) {
+          unawaited(_changeComments(raw['id']?.toString() ?? '', text: text));
+        }
+      } else if (action == 'comment_delete') {
+        final gid = raw['gid']?.toString() ?? '';
+        if (gid.isNotEmpty) {
+          unawaited(_changeComments(raw['id']?.toString() ?? '', gid: gid));
+        }
       } else if (action == 'join') {
-        unawaited(_join(raw['invite']?.toString() ?? ''));
+        unawaited(_join(
+          raw['id']?.toString() ?? '',
+          raw['invite']?.toString() ?? '',
+        ));
+      } else if (action == 'invite_ignore') {
+        _invites.remove(raw['id']?.toString());
+        unawaited(_sendInvites());
       } else if (action == 'friend_add' || action == 'friend_ignore') {
         unawaited(_answerFriend(
           raw['id']?.toString() ?? '',
@@ -1202,6 +1288,16 @@ class SteamOverlaySession {
         unawaited(_invite(raw['id']?.toString() ?? ''));
       } else if (action == 'stickers') {
         unawaited(_sendStickers());
+      } else if (action == 'ask') {
+        unawaited(_ask(
+          raw['text']?.toString().trim() ?? '',
+          raw['picture']?.toString() ?? '',
+        ));
+      } else if (action == 'ask_clear') {
+        _assistant.clear();
+      } else if (action == 'own_state') {
+        final state = int.tryParse('${raw['state']}');
+        if (steamOwnStates.containsKey(state)) unawaited(_setOwnState(state!));
       } else if (action == 'steam_chat') {
         _onSteamChat(
           '${raw['event']}',
@@ -1228,6 +1324,7 @@ class SteamOverlaySession {
       } else if (action == 'opened') {
         _opened = true;
         _sendLocal();
+        unawaited(_sendAssistant());
         unawaited(_refreshChat());
         unawaited(_checkMessages());
       }
@@ -1252,6 +1349,77 @@ class SteamOverlaySession {
           ? 'Opened in your browser.'
           : 'Could not open the link.',
     });
+  }
+
+  late final _assistant = Assistant(_game.name);
+
+  /// It can be set up while a game runs.
+  Future<void> _sendAssistant() async => _send({
+        'type': 'data',
+        'what': 'assistant',
+        'name': assistantTarget((await loadConfig()).assistant)?.name ?? '',
+      });
+
+  Future<void> _ask(String question, String picture) async {
+    String? answer;
+    var error = '';
+    try {
+      final shot = await _takeQuestionPicture(picture);
+      final target = assistantTarget((await loadConfig()).assistant);
+      if (target == null) {
+        throw PlatformExceptionText('Set up an AI in the settings of Tintcade.');
+      }
+      answer = await _assistant.ask(target, question, picture: shot);
+      if (answer == null) return;
+    } catch (problem) {
+      error = errorText(problem);
+    }
+    _send({
+      'type': 'data',
+      'what': 'answer',
+      'text': answer ?? '',
+      'error': error,
+    });
+  }
+
+  /// The overlay leaves the picture in a file, which is no longer needed after.
+  Future<List<int>?> _takeQuestionPicture(String path) async {
+    final name = path.split('/').last;
+    if (!RegExp(r'^tintcade-question-[\d-]+\.jpg$').hasMatch(name)) return null;
+    final file = File(path);
+    try {
+      return await file.readAsBytes();
+    } on FileSystemException {
+      throw PlatformExceptionText('The picture could not be read.');
+    } finally {
+      try {
+        await file.delete();
+      } on FileSystemException {
+        // It is in a folder that goes with the session.
+      }
+    }
+  }
+
+  DateTime? _signedInAt;
+
+  /// Steam also signs in again after the connection was lost.
+  Future<void> _signIn() async {
+    final now = DateTime.now();
+    if (_signedInAt case final last?
+        when now.difference(last) < const Duration(minutes: 1)) {
+      return;
+    }
+    _signedInAt = now;
+    await signInToSteamFriends(0);
+  }
+
+  Future<void> _setOwnState(int state) async {
+    try {
+      final now = await pickSteamState(state);
+      _send({'type': 'data', 'what': 'state', 'state': now});
+    } catch (error) {
+      _send({'type': 'toast', 'message': errorText(error)});
+    }
   }
 
   void _sendLocal() {
@@ -1308,7 +1476,7 @@ class SteamOverlaySession {
       }
       _send({
         'type': 'notice',
-        'title': 'Achievement unlocked',
+        'title': tr('Achievement unlocked'),
         'message': item.title,
         'image': item.icon,
       });
@@ -1415,29 +1583,14 @@ class SteamOverlaySession {
   Future<Map<String, dynamic>> _loadPage(String url) async {
     final news = _news[url];
     if (news != null) return {'page': news.toJson()};
-    final uri = Uri.tryParse(url);
-    OverlayPage? page;
-    if (uri != null && uri.scheme == 'https' && uri.host == 'steamcommunity.com') {
-      final id = uri.queryParameters['id'] ?? '';
-      if (uri.path.contains('/filedetails') &&
-          RegExp(r'^\d+$').hasMatch(id)) {
-        page = parseSteamGuide(
-          id,
-          await _community('${steamGuideUrl(id)}&l=english'),
-        );
-      } else if (uri.path.contains('/discussions/')) {
-        page = parseSteamTopic(
-          url,
-          await _community(
-            uri.replace(queryParameters: {'l': 'english'}).toString(),
-          ),
-        );
-      }
+    final read = await fetchWebPage(
+      url,
+      country: (await loadConfig()).storeCountry,
+    );
+    if (read.page.blocks.isEmpty && read.profile.isEmpty) {
+      throw PlatformExceptionText('There is nothing to read on this page.');
     }
-    if (page == null || page.blocks.isEmpty) {
-      throw PlatformExceptionText('This page can only be read in your browser.');
-    }
-    return {'page': page.toJson()};
+    return read.toJson();
   }
 
   Future<Map<String, dynamic>> _loadTopics() async {
@@ -1594,9 +1747,12 @@ class SteamOverlaySession {
       case 'on' || 'off':
         _liveChat.ready = event == 'on';
         if (event == 'on') unawaited(_checkMessages());
+      case 'invites':
+        _liveChat.inviting = true;
+        _send({'type': 'data', 'what': 'inviting'});
       case 'reading':
         _liveChat.reading = true;
-        _send({'type': 'data', 'what': 'invites'});
+        _send({'type': 'data', 'what': 'reading'});
         _chatLines = null;
         unawaited(_refreshChat());
       case 'friends':
@@ -1618,6 +1774,7 @@ class SteamOverlaySession {
       logOverlay('messages: ${error.runtimeType}');
     }
     if (friend == _chatWith) unawaited(_refreshChat());
+    _noteInvite(friend, _liveChat.history(friend).last);
     if (chat != null) {
       // It has the whole conversation, and says what is still unread.
       unawaited(_checkMessages());
@@ -1642,23 +1799,35 @@ class SteamOverlaySession {
 
   /// Looks for new messages from anyone while playing.
   Future<void> _checkMessages() async {
-    if (!_webHelperOff || _messagesBusy || _closing) return;
+    if (!_webHelperOff || _messagesBusy || _closing || !_friendsShown) return;
     _messagesTimer?.cancel();
     _messagesBusy = true;
     var wait = _opened ? (_chatWith.isEmpty ? 8 : 3) : 10;
     try {
       final chat = await _steamChat();
       if (chat == null || !await chat.extended) return;
-      for (final session in await chat.sessions(_started)) {
-        if (session.last <= (_lastMessages[session.friend] ?? _started)) {
+      // Someone may have invited the user before the game was started for it.
+      final since = _started - steamInviteLife.inSeconds;
+      for (final session in await chat.sessions(
+        _lastMessages.isEmpty ? since : _started,
+      )) {
+        if (session.last <= (_lastMessages[session.friend] ?? since)) {
           continue;
         }
         _lastMessages[session.friend] = session.last;
+        if (session.last <= _started) {
+          for (final line in await chat.history(session.friend, count: 5)) {
+            _noteInvite(session.friend, line);
+          }
+          continue;
+        }
         final shown = session.friend == _chatWith;
         if (shown) unawaited(_refreshChat());
-        if (!session.unread || shown && _opened) continue;
         final last = (await chat.history(session.friend, count: 1)).lastOrNull;
-        if (last != null && !last.mine) _sendChatNotice(session.friend, last);
+        if (last == null || last.mine) continue;
+        _noteInvite(session.friend, last);
+        if (!session.unread || shown && _opened) continue;
+        _sendChatNotice(session.friend, last);
       }
     } catch (error) {
       wait = 20;
@@ -1674,7 +1843,66 @@ class SteamOverlaySession {
     }
   }
 
+  /// What friends invited to lately, the last invite of each.
+  final _invites = <String, SteamChatLine>{};
+
+  void _noteInvite(String friend, SteamChatLine line) {
+    if (!steamInviteOpen(line) || _invites[friend] == line) return;
+    _invites[friend] = line;
+    unawaited(_sendInvites());
+  }
+
+  Future<String> _gameName(int appid) async =>
+      appid == _game.appid
+          ? _game.name
+          : (await steamAppNames([appid]))[appid] ?? 'a game';
+
+  Future<void> _sendInvites() async {
+    _invites.removeWhere((_, line) => !steamInviteOpen(line));
+    final open = _invites.entries.toList().reversed;
+    final names = {
+      for (final MapEntry(value: line) in open)
+        steamInvite(line.text)!.appid:
+            await _gameName(steamInvite(line.text)!.appid),
+    };
+    _send({
+      'type': 'data',
+      'what': 'invites',
+      'items': [
+        for (final MapEntry(key: friend, value: line) in open)
+          {
+            'id': friend,
+            'name': _snapshot.social.find(friend)?.name ?? 'Steam friend',
+            'avatar': _snapshot.social.find(friend)?.avatar ?? '',
+            'game': [
+              names[steamInvite(line.text)!.appid],
+              if (steamInvite(line.text)!.remotePlay.isNotEmpty)
+                'Remote Play Together',
+            ].join(' · '),
+            'invite': line.text,
+          },
+      ],
+    });
+  }
+
+  Future<void> _sendInviteNotice(String friend, SteamInvite invite) async {
+    final person = _snapshot.social.find(friend);
+    _send({
+      'type': 'notice',
+      'id': friend,
+      'title': tr('${person?.name ?? tr('A friend')} invites you to play '
+          '${await _gameName(invite.appid)}'),
+      'message': tr('Open the overlay to join'),
+      'image': person?.avatar ?? '',
+      'icon': 'chat',
+    });
+  }
+
   void _sendChatNotice(String friend, SteamChatLine line) {
+    if (steamInvite(line.text) case final invite?) {
+      unawaited(_sendInviteNotice(friend, invite));
+      return;
+    }
     final person = _snapshot.social.find(friend);
     final content = steamChatContent(line.text);
     var next = 0;
@@ -1683,7 +1911,7 @@ class SteamOverlaySession {
       'id': friend,
       'title': person?.name ?? 'Steam friend',
       'message': content.sticker.isNotEmpty
-          ? 'Sent a sticker'
+          ? tr('Sent a sticker')
           : content.text.replaceAllMapped(
               '\uFFFC',
               (_) => ':${content.emoticons[next++]}:',
@@ -1725,14 +1953,7 @@ class SteamOverlaySession {
       final before = _chatLines;
       if (friend == _chatWith && !listEquals(before, lines)) {
         _chatLines = lines;
-        // Older ones are for lobbies that are most likely gone.
-        final invited = lines.lastIndexWhere(
-          (line) =>
-              !line.mine &&
-              DateTime.now().millisecondsSinceEpoch ~/ 1000 - line.time <
-                  const Duration(hours: 2).inSeconds &&
-              steamInvite(line.text) != null,
-        );
+        final invited = lines.lastIndexWhere(steamInviteOpen);
         _send({
           'type': 'data',
           'what': 'chat',
@@ -1785,31 +2006,29 @@ class SteamOverlaySession {
 
   /// Accepts an invite. Steam hands it to the running game, also without its
   /// web helper.
-  Future<void> _join(String text) async {
-    final friend = _chatWith;
+  Future<void> _join(String friend, String text) async {
     final invite = steamInvite(text);
+    final lines = [
+      ?_invites[friend],
+      if (friend == _chatWith) ...?_chatLines,
+    ];
     if (invite == null ||
-        !(_chatLines ?? const [])
-            .any((line) => !line.mine && line.text == text)) {
+        !lines.any((line) => !line.mine && line.text == text)) {
       return;
     }
-    if (invite.appid != _game.appid) {
-      _send({
-        'type': 'toast',
-        'message': 'This invite is for another game. Start that one first.',
-      });
-      return;
-    }
+    _send({
+      'type': 'toast',
+      'message': invite.appid == _game.appid && invite.remotePlay.isEmpty
+          ? 'Joining…'
+          : 'Starting ${await _gameName(invite.appid)}…',
+    });
+    _invites.remove(friend);
+    unawaited(_sendInvites());
     try {
-      await steamClient._open(
-        _root,
-        steamInviteUrl(invite, friend),
-        invite.appid,
-      );
-      _send({'type': 'toast', 'message': 'Joining…'});
+      await joinSteamInvite(invite, friend);
     } catch (error) {
       logOverlay('could not join: ${error.runtimeType}');
-      _send({'type': 'toast', 'message': 'Could not join.'});
+      _send({'type': 'toast', 'message': errorText(error)});
     }
   }
 
@@ -1823,6 +2042,7 @@ class SteamOverlaySession {
     }
     final before = _people;
     _people = people;
+    if (people.me == 0) unawaited(_signIn());
     final games = await steamAppNames({
       for (final person in people.friends.followedBy(people.recent))
         ?person.app,
@@ -1832,6 +2052,7 @@ class SteamOverlaySession {
     games[_game.appid] = _game.name;
     final now = DateTime.now();
     Map<String, dynamic> data(Map<String, String> avatars) => {
+      'me': ?people.me,
       'items': [
         for (final person in people.friends)
           {
@@ -1929,7 +2150,7 @@ class SteamOverlaySession {
   void _sendPersonNotice(SteamPerson person, String message) => _send({
         'type': 'notice',
         'title': person.nickname.isEmpty ? person.name : person.nickname,
-        'message': message,
+        'message': tr(message),
         'image': _snapshot.social.find(person.id)?.avatar ?? '',
         'icon': 'account',
       });
@@ -1986,6 +2207,7 @@ class SteamOverlaySession {
               appid: _game.appid,
               lobby: person.lobby,
               connect: person.connect,
+              remotePlay: '',
             ),
             id,
           ),
@@ -2001,15 +2223,20 @@ class SteamOverlaySession {
 
   Future<void> _invite(String friend) async {
     if (steamAccountIdFromId64(friend) == null) return;
-    String message;
+    _send({'type': 'toast', 'message': await _inviteFriend(friend)});
+  }
+
+  Future<String> _inviteFriend(String friend) async {
+    if (_people?.me == 0) {
+      return 'Steam shows you as offline. Change your status first.';
+    }
     try {
-      message = await _liveChat.invite(friend)
+      return await _liveChat.invite(friend)
           ? 'Invite sent'
           : 'Nothing to invite to yet. Open a lobby in the game first.';
     } catch (error) {
-      message = errorText(error);
+      return errorText(error);
     }
-    _send({'type': 'toast', 'message': message});
   }
 
   Future<void> _sendChat(String friend, String text) async {
@@ -2060,6 +2287,33 @@ class SteamOverlaySession {
     return null;
   }
 
+  /// Writes [text] on a profile, or deletes the comment [gid] from it.
+  Future<void> _changeComments(String id, {String text = '', String gid = ''}) async {
+    final shown = _profilePage;
+    final page = shown?.id == id ? shown?.page : null;
+    final answer = {
+      'type': 'data',
+      'what': 'comment',
+      'arg': id,
+      'written': gid.isEmpty,
+    };
+    try {
+      final comments = gid.isEmpty
+          ? await sendSteamComment(id, text, known: page)
+          : await deleteSteamComment(id, gid, known: page);
+      page?['comments'] = comments;
+      _send({...answer, 'items': comments});
+    } catch (error) {
+      logOverlay('comment: ${error.runtimeType}');
+      _send({
+        ...answer,
+        'error': error is PlatformExceptionText
+            ? error.message
+            : 'Could not reach Steam.',
+      });
+    }
+  }
+
   Future<void> _sendProfile(String id) async {
     if (_pendingProfileRequests.contains(id)) return;
     _pendingProfileRequests.add(id);
@@ -2072,8 +2326,22 @@ class SteamOverlaySession {
         _send({'type': 'profile', 'id': id, 'profile': fallback.toJson()});
         return;
       }
-      final profile = await fetchSteamOverlayProfile(id, fallback: fallback);
-      _send({'type': 'profile', 'id': id, 'profile': profile.toJson()});
+      Map<String, dynamic>? page;
+      try {
+        page = await fetchSteamProfilePage(id);
+      } catch (error) {
+        logOverlay('profile page: ${errorText(error)}');
+      }
+      _profilePage = (id: id, page: page);
+      final profile = page == null
+          ? await fetchSteamOverlayProfile(id, fallback: fallback)
+          : null;
+      _send({
+        'type': 'profile',
+        'id': id,
+        'profile':
+            profile?.toJson() ?? {...?page, 'url': steamProfileUrl(id)},
+      });
     } catch (error) {
       _send({
         'type': 'profile',
@@ -2089,6 +2357,7 @@ class SteamOverlaySession {
   /// Stops when the game exits.
   Future<void> run(Future<void> gameExited) async {
     if (_closing) return;
+    _playing = this;
     await Future.any<void>([
       gameExited,
       _closed.future,
@@ -2098,9 +2367,12 @@ class SteamOverlaySession {
   }
 
   Future<void> close() async {
+    if (_playing == this) _playing = null;
     if (_closing) return;
     _send({'type': 'quit'});
     _closing = true;
+    css.removeListener(_sendStyle);
+    css.removeListener(_sendWords);
     _statsTimer?.cancel();
     _chatTimer?.cancel();
     _messagesTimer?.cancel();

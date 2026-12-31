@@ -1,8 +1,8 @@
 part of '../epic.dart';
 
-Future<dynamic> _json(File file) async {
+dynamic _json(File file) {
   try {
-    return jsonDecode(await file.readAsString());
+    return jsonDecode(file.readAsStringSync());
   } on FileSystemException {
     return null;
   } on FormatException {
@@ -67,9 +67,42 @@ Future<({int code, String out, String err})> _runLegendary(
 Future<List<EpicEntry>> legendaryLibrary(
   Directory root, {
   String launcher = 'legendary',
-}) async {
-  final assets = await _json(File('${root.path}/assets.json'));
-  final installs = await _json(File('${root.path}/installed.json'));
+}) =>
+    _readEpicLibrary(root.path, launcher);
+
+// Separate, so the isolate gets nothing but these two values. There is a file
+// for every game.
+Future<List<EpicEntry>> _readEpicLibrary(String root, String launcher) =>
+    Isolate.run(() => _epicGames(Directory(root), launcher));
+
+/// Compares what is installed with what Legendary last heard from Epic.
+bool _outdated(Map install, dynamic record, dynamic assets, String app) {
+  final have = _text(install['version']);
+  final platform = _text(install['platform']) ?? 'Windows';
+  String? latest;
+  final infos = record is Map ? record['asset_infos'] : null;
+  final info = infos is Map ? infos[platform] : null;
+  if (info is Map) latest = _text(info['build_version']);
+  final listed = assets is Map ? assets[platform] : null;
+  if (listed is List) {
+    for (final asset in listed.whereType<Map>()) {
+      if (asset['app_name'] == app) {
+        latest = _text(asset['build_version']) ?? latest;
+      }
+    }
+  }
+  return have != null && latest != null && have != latest;
+}
+
+bool _keepsSaves(dynamic meta) {
+  final more = meta is Map ? meta['customAttributes'] : null;
+  final folder = more is Map ? more['CloudSaveFolder'] : null;
+  return folder is Map && _text(folder['value']) != null;
+}
+
+List<EpicEntry> _epicGames(Directory root, String launcher) {
+  final assets = _json(File('${root.path}/assets.json'));
+  final installs = _json(File('${root.path}/installed.json'));
   final apps = <String>{
     if (installs is Map) ...installs.keys.whereType<String>(),
     if (assets is Map)
@@ -82,7 +115,7 @@ Future<List<EpicEntry>> legendaryLibrary(
     if (app.isEmpty || app.contains(RegExp(r'[/\\]')) || app.startsWith('-')) {
       continue;
     }
-    final record = await _json(File('${root.path}/metadata/$app.json'));
+    final record = _json(File('${root.path}/metadata/$app.json'));
     final meta = record is Map ? record['metadata'] : null;
     final install = installs is Map ? installs[app] : null;
     if (install is Map && install['is_dlc'] == true) continue;
@@ -129,6 +162,8 @@ Future<List<EpicEntry>> legendaryLibrary(
         title,
         description: description,
         launcher: launcher,
+        outdated: install is Map && _outdated(install, record, assets, app),
+        cloudSaves: launcher == 'legendary' && _keepsSaves(meta),
         executable: _text(install is Map ? install['executable'] : null),
         installPath: _text(install is Map ? install['install_path'] : null),
         cover: _resizeEpic(

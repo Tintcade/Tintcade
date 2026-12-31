@@ -25,6 +25,7 @@ Game shortcutGame(SteamShortcut entry) {
     description: '',
     genres: [],
     lastPlayed: formatLastPlayed(entry.lastPlayedAt),
+    lastPlayedAt: entry.lastPlayedAt,
   );
 }
 
@@ -33,6 +34,7 @@ Game steamGame(
   InstalledSteamGame? installed,
   SteamPlayed? played,
   SteamAccount? owner,
+  bool family = false,
 }) {
   final installPath = installed?.installPath ?? entry.installPath;
   return Game(
@@ -41,6 +43,8 @@ Game steamGame(
     store: 'Steam',
     steamAppId: entry.appid,
     steamOwner: owner,
+    family: family,
+    outdated: installed?.outdated ?? false,
     installPath: installPath,
     installed: installed != null || entry.installed,
     favorite: false,
@@ -55,6 +59,7 @@ Game steamGame(
       entry.playtimeMinutes > 0 ? entry.playtimeMinutes : played?.minutes ?? 0,
     ),
     lastPlayed: formatLastPlayed(entry.lastPlayedAt ?? played?.lastPlayedAt),
+    lastPlayedAt: entry.lastPlayedAt ?? played?.lastPlayedAt ?? 0,
     size: installed?.sizeBytes == null
         ? null
         : formatSizeBytes(installed!.sizeBytes!),

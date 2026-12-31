@@ -1,4 +1,5 @@
 #include "overlay_system.h"
+#include "overlay_words.h"
 
 #include <dirent.h>
 #include <dlfcn.h>
@@ -7,6 +8,7 @@
 #include <linux/input.h>
 #include <signal.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #ifdef HAVE_XCB_PRESENT
 #include <xcb/present.h>
@@ -19,9 +21,43 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <set>
+#include <sstream>
 #include <utility>
 
+// NVIDIA's library loads CUDA only to know its version, which takes 6 MB that
+// are never given back. It does without when there is none.
+static bool without_cuda = false;
+
+extern "C" __attribute__((visibility("default"))) void* dlopen(const char* name,
+                                                               int mode) noexcept {
+  using Open = void* (*)(const char*, int);
+  static const auto open = reinterpret_cast<Open>(dlsym(RTLD_NEXT, "dlopen"));
+  if (without_cuda && name != nullptr && std::strstr(name, "libcuda") != nullptr) {
+    return nullptr;
+  }
+  return open(name, mode);
+}
+
 namespace {
+
+// Large blocks of memory that belong to no file, by where they start.
+std::vector<std::pair<char*, size_t>> large_blocks() {
+  constexpr size_t kLarge = 8u << 20;
+  std::vector<std::pair<char*, size_t>> out;
+  std::ifstream maps("/proc/self/maps");
+  std::string line;
+  while (std::getline(maps, line)) {
+    unsigned long from = 0, to = 0, inode = 1;
+    char mode[5] = "";
+    if (std::sscanf(line.c_str(), "%lx-%lx %4s %*s %*s %lu", &from, &to, mode,
+                    &inode) == 4 &&
+        inode == 0 && std::strncmp(mode, "rw", 2) == 0 && to - from >= kLarge) {
+      out.emplace_back(reinterpret_cast<char*>(from), to - from);
+    }
+  }
+  return out;
+}
 
 std::string read_line(const std::string& path) {
   std::ifstream file(path);
@@ -88,6 +124,28 @@ void SystemMonitor::read_cpu() {
   }
   total_ = total;
   idle_ = idle;
+
+  std::string line;
+  std::getline(file, line);
+  std::vector<std::pair<guint64, guint64>> times;
+  core = -1;
+  while (std::getline(file, line) && line.rfind("cpu", 0) == 0) {
+    std::istringstream values(line);
+    values >> label;
+    total = idle = 0;
+    for (int i = 0; i < 8 && values >> value; ++i) {
+      total += value;
+      if (i == 3 || i == 4) idle += value;
+    }
+    const size_t n = times.size();
+    if (n < times_.size() && total > times_[n].second && idle >= times_[n].first) {
+      const double busy = 1.0 - static_cast<double>(idle - times_[n].first) /
+                                    (total - times_[n].second);
+      core = std::max(core, std::clamp<int>(std::lround(busy * 100), 0, 100));
+    }
+    times.emplace_back(idle, total);
+  }
+  times_ = std::move(times);
 }
 
 void SystemMonitor::read_memory() {
@@ -104,15 +162,27 @@ void SystemMonitor::read_memory() {
 bool SystemMonitor::read_nvidia() {
   if (!nvml_tried_) {
     nvml_tried_ = true;
+    std::set<char*> before;
+    for (const auto& block : large_blocks()) before.insert(block.first);
     nvml_ = dlopen("libnvidia-ml.so.1", RTLD_LAZY | RTLD_LOCAL);
     if (nvml_ != nullptr) {
       auto* init = reinterpret_cast<int (*)()>(dlsym(nvml_, "nvmlInit_v2"));
       auto* device = reinterpret_cast<int (*)(unsigned int, void**)>(
           dlsym(nvml_, "nvmlDeviceGetHandleByIndex_v2"));
+      without_cuda = true;
       if (init == nullptr || device == nullptr || init() != 0 ||
           device(0, &nvml_device_) != 0) {
         nvml_device_ = nullptr;
       }
+      without_cuda = false;
+#ifdef MADV_PAGEOUT
+      // It clears 20 MB for its own use and then needs a few pages of them.
+      for (const auto& block : large_blocks()) {
+        if (before.count(block.first) == 0) {
+          madvise(block.first, block.second, MADV_PAGEOUT);
+        }
+      }
+#endif
     }
   }
   if (nvml_device_ == nullptr) return false;
@@ -168,10 +238,11 @@ void SystemMonitor::read_cpu_temperature() {
   }
 }
 
-void SystemMonitor::update() {
+void SystemMonitor::update(bool quick) {
   gpu = temperature = -1;
   read_cpu();
   read_memory();
+  if (quick && nvml_device_ == nullptr) return;
   if (!read_nvidia()) read_sysfs_gpu();
   if (temperature < 0) read_cpu_temperature();
 }
@@ -223,10 +294,9 @@ void FrameCounter::read() {
 
 void FrameCounter::watch(guint32 window) {
   if (window == window_) return;
-  if (source_ != 0) g_source_remove(source_);
   // Dropping the connection also drops every selection made with it.
   if (connection_ != nullptr) xcb_disconnect(xcb(connection_));
-  source_ = 0;
+  follows_ = false;
   connection_ = nullptr;
   frames_.clear();
   window_ = window;
@@ -242,24 +312,13 @@ void FrameCounter::watch(guint32 window) {
       c, xcb_present_query_version(c, 1, 0), nullptr));
   select(window, 0);
   since_ = g_get_monotonic_time();
-  source_ = g_unix_fd_add(
-      xcb_get_file_descriptor(c),
-      static_cast<GIOCondition>(G_IO_IN | G_IO_HUP | G_IO_ERR),
-      [](gint, GIOCondition, gpointer data) -> gboolean {
-        auto* self = static_cast<FrameCounter*>(data);
-        self->read();
-        if (!xcb_connection_has_error(xcb(self->connection_))) {
-          return G_SOURCE_CONTINUE;
-        }
-        self->source_ = 0;
-        return G_SOURCE_REMOVE;
-      },
-      this);
+  // Read once a second in take(): waking up for every frame of the game would take
+  // processor time from it.
+  follows_ = true;
 }
 
 int FrameCounter::take() {
-  if (source_ == 0) return -1;
-  // Replies read elsewhere can leave events in the queue.
+  if (!follows_) return -1;
   read();
   const gint64 now = g_get_monotonic_time();
   const double seconds = (now - since_) / static_cast<double>(G_USEC_PER_SEC);
@@ -409,7 +468,7 @@ void Controller::read() {
                                         name.find("DualSense") != std::string::npos);
         last_button = button != nullptr
                           ? button
-                          : "Button " + std::to_string(event.code - BTN_MISC);
+                          : fill("Button {0}", {std::to_string(event.code - BTN_MISC)});
         changed = true;
       } else if (event.type == EV_ABS && event.value != 0 &&
                  (event.code == ABS_HAT0X || event.code == ABS_HAT0Y)) {
@@ -631,7 +690,7 @@ void MediaPlayer::apply(GVariant* properties, const std::string& from) {
   bus_name_ = from;
   available = true;
   playing = plays;
-  title = new_title.empty() ? "Unknown track" : new_title;
+  title = new_title.empty() ? tr("Unknown track") : new_title;
   artist = new_artist;
   art = new_art;
   track_ = new_track;
@@ -672,124 +731,4 @@ void MediaPlayer::seek(double fraction) {
       bus_, bus_name_.c_str(), kMprisPath, kMprisPlayer, "SetPosition",
       g_variant_new("(ox)", track_.c_str(), position), nullptr,
       G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000, nullptr, nullptr, nullptr);
-}
-
-// ---------------------------------------------------------------------------
-// Recording.
-
-constexpr char kRecorder[] = "gpu-screen-recorder";
-
-Recorder::Recorder(Report report) : report_(std::move(report)) {}
-
-Recorder::~Recorder() {
-  if (process_ == nullptr) return;
-  g_cancellable_cancel(cancel_);
-  g_subprocess_send_signal(process_, SIGINT);
-  g_object_unref(output_);
-  g_object_unref(process_);
-  g_object_unref(cancel_);
-}
-
-bool Recorder::installed() {
-  gchar* path = g_find_program_in_path(kRecorder);
-  const bool found = path != nullptr;
-  g_free(path);
-  return found;
-}
-
-// Capturing a monitor directly needs no permission dialog, but not every
-// desktop allows it. Lines look like "DP-1|1920x1080" or "portal".
-static std::string capture_target(const std::string& monitor) {
-  gchar* output = nullptr;
-  const gchar* argv[] = {kRecorder, "--list-capture-options", nullptr};
-  std::string target = "portal";
-  std::vector<std::string> monitors;
-  if (g_spawn_sync(nullptr, const_cast<gchar**>(argv), nullptr,
-                   static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH |
-                                            G_SPAWN_STDERR_TO_DEV_NULL),
-                   nullptr, nullptr, &output, nullptr, nullptr, nullptr)) {
-    gchar** lines = g_strsplit(output, "\n", -1);
-    for (gchar** line = lines; *line != nullptr; ++line) {
-      gchar* bar = std::strchr(*line, '|');
-      if (bar != nullptr) monitors.emplace_back(*line, bar);
-    }
-    g_strfreev(lines);
-  }
-  g_free(output);
-  if (monitors.size() == 1) return monitors[0];
-  return std::find(monitors.begin(), monitors.end(), monitor) != monitors.end()
-             ? monitor
-             : target;
-}
-
-void Recorder::start(const std::string& folder, const std::string& monitor) {
-  if (process_ != nullptr) return;
-  if (g_mkdir_with_parents(folder.c_str(), 0755) != 0) {
-    report_(false, "Could not create the folder for clips.");
-    return;
-  }
-  const std::string target = capture_target(monitor);
-  const std::string length = std::to_string(seconds);
-  GError* error = nullptr;
-  process_ = g_subprocess_new(
-      static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE |
-                                    G_SUBPROCESS_FLAGS_STDERR_SILENCE),
-      &error, kRecorder, "-w", target.c_str(), "-f", "60", "-r", length.c_str(),
-      "-c", "mp4", "-a", "default_output", "-o", folder.c_str(), nullptr);
-  if (process_ == nullptr) {
-    report_(false, error->message);
-    g_clear_error(&error);
-    return;
-  }
-  stopping_ = false;
-  started_ = g_get_monotonic_time();
-  cancel_ = g_cancellable_new();
-  output_ = g_data_input_stream_new(g_subprocess_get_stdout_pipe(process_));
-  g_data_input_stream_read_line_async(output_, G_PRIORITY_DEFAULT, cancel_,
-                                      on_line, this);
-  g_subprocess_wait_async(process_, cancel_, on_exit, this);
-}
-
-void Recorder::on_line(GObject* source, GAsyncResult* result, gpointer data) {
-  GError* error = nullptr;
-  gchar* line = g_data_input_stream_read_line_finish(G_DATA_INPUT_STREAM(source),
-                                                     result, nullptr, &error);
-  if (error != nullptr || line == nullptr) {
-    g_clear_error(&error);
-    return;
-  }
-  auto* self = static_cast<Recorder*>(data);
-  if (line[0] == '/') self->report_(true, line);
-  g_free(line);
-  if (self->output_ == nullptr) return;
-  g_data_input_stream_read_line_async(self->output_, G_PRIORITY_DEFAULT,
-                                      self->cancel_, on_line, self);
-}
-
-void Recorder::on_exit(GObject* source, GAsyncResult* result, gpointer data) {
-  GError* error = nullptr;
-  g_subprocess_wait_finish(G_SUBPROCESS(source), result, &error);
-  if (error != nullptr) {
-    const bool cancelled = g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
-    g_clear_error(&error);
-    if (cancelled) return;
-  }
-  auto* self = static_cast<Recorder*>(data);
-  const bool wanted = self->stopping_;
-  g_cancellable_cancel(self->cancel_);
-  g_clear_object(&self->output_);
-  g_clear_object(&self->process_);
-  g_clear_object(&self->cancel_);
-  self->started_ = 0;
-  self->report_(false, wanted ? "Recording stopped." : "Recording could not start.");
-}
-
-void Recorder::save() {
-  if (process_ != nullptr) g_subprocess_send_signal(process_, SIGUSR1);
-}
-
-void Recorder::stop() {
-  if (process_ == nullptr) return;
-  stopping_ = true;
-  g_subprocess_send_signal(process_, SIGINT);
 }

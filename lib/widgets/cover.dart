@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../art_cache.dart';
 import '../easings.dart';
 import '../game_library.dart';
@@ -10,7 +12,7 @@ class Cover extends StatefulWidget {
     super.key,
     required this.game,
     this.wide = false,
-    this.radius = S.l,
+    this._radius,
     this.labelSize = 26,
     this.hovered = false,
     this.pressed = false,
@@ -18,7 +20,8 @@ class Cover extends StatefulWidget {
 
   final Game game;
   final bool wide;
-  final double radius;
+  final double? _radius;
+  double get radius => _radius ?? S.l;
   final double labelSize;
   final bool hovered;
   final bool pressed;
@@ -28,27 +31,26 @@ class Cover extends StatefulWidget {
 }
 
 class _CoverState extends State<Cover> {
-  bool _failed = false;
+  /// How many of the pictures could not be shown.
+  int _failed = 0;
+  late bool _grown = widget.hovered;
 
-  String? get _src {
-    final art = widget.game.art;
-    if (widget.wide && art.wide != null && art.wide!.isNotEmpty) {
-      return art.wide;
-    }
-    return art.cover;
-  }
-
-  static String? _srcOf(Game game, bool wide) {
-    final art = game.art;
-    if (wide && art.wide != null && art.wide!.isNotEmpty) return art.wide;
-    return art.cover;
-  }
+  /// The other one is better than none.
+  static List<String> _picturesOf(Game game, bool wide) => {
+        if (wide) game.art.wide,
+        game.art.cover,
+        game.art.wide,
+      }.whereType<String>().where((url) => url.isNotEmpty).toList();
 
   @override
   void didUpdateWidget(covariant Cover oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_srcOf(oldWidget.game, oldWidget.wide) != _src) {
-      _failed = false;
+    if (widget.hovered) _grown = true;
+    if (!listEquals(
+      _picturesOf(oldWidget.game, oldWidget.wide),
+      _picturesOf(widget.game, widget.wide),
+    )) {
+      _failed = 0;
     }
   }
 
@@ -70,8 +72,12 @@ class _CoverState extends State<Cover> {
     final initials = trimmed.isEmpty
         ? '?'
         : String.fromCharCodes(trimmed.runes.take(2)).toUpperCase();
-    final src = _src;
-    final showImage = src != null && src.isNotEmpty && !_failed;
+    final src =
+        _picturesOf(widget.game, widget.wide).skip(_failed).firstOrNull;
+    // Cut to the shape of a cover, only its middle would be left.
+    final whole = !widget.wide &&
+        widget.game.art.cover != src &&
+        widget.game.art.wide == src;
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(widget.radius),
@@ -79,7 +85,7 @@ class _CoverState extends State<Cover> {
         duration: const Duration(milliseconds: 160),
         curve: M.emphasized,
         color: bg,
-        child: showImage
+        child: src != null
             ? Stack(
                 fit: StackFit.expand,
                 children: [
@@ -89,18 +95,22 @@ class _CoverState extends State<Cover> {
                         ? Duration.zero
                         : const Duration(milliseconds: 420),
                     curve: easeOutQuint,
+                    onEnd: () {
+                      if (!widget.hovered && _grown) setState(() => _grown = false);
+                    },
                     child: ArtImage(
                       url: src,
-                      fit: BoxFit.cover,
+                      scaled: _grown,
+                      fit: whole ? BoxFit.contain : BoxFit.cover,
                       onFailed: () {
-                        if (mounted) setState(() => _failed = true);
+                        if (mounted) setState(() => _failed++);
                       },
                     ),
                   ),
                 ],
               )
             : Center(
-                child: Text(
+                child: CssText(
                   initials,
                   style: gs(widget.labelSize,
                       weight: 700,

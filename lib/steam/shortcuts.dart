@@ -262,5 +262,6 @@ Future<GameProcess> launchSteamShortcut(
   return GameProcess(
     exited,
     (force) async => signalProcessTree([process.pid], force: force),
+    pid: process.pid,
   );
 }

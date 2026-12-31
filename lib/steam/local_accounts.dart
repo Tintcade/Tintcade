@@ -9,7 +9,27 @@ typedef SteamLocalAccount = ({
 });
 
 /// Everyone who has signed in to this Steam, most recent first.
+({String path, DateTime at, List<SteamLocalAccount> accounts})? _lastAccounts;
+
 List<SteamLocalAccount> readSteamLocalAccounts(String root) {
+  // It is looked at every few seconds, and hardly ever changes.
+  final file = File('$root/config/loginusers.vdf');
+  final at = file.statSync().modified;
+  final last = _lastAccounts;
+  if (last != null &&
+      last.path == file.path &&
+      last.at == at &&
+      DateTime.now().difference(at) > const Duration(seconds: 2)) {
+    return last.accounts;
+  }
+  final accounts = List<SteamLocalAccount>.unmodifiable(
+    _parseLocalAccounts(root),
+  );
+  _lastAccounts = (path: file.path, at: at, accounts: accounts);
+  return accounts;
+}
+
+List<SteamLocalAccount> _parseLocalAccounts(String root) {
   final Map<String, dynamic> users;
   try {
     users = _asMap(
@@ -167,6 +187,69 @@ Future<void> switchSteamAccount(String? accountId, {bool reopen = true}) async {
   }
 }
 
+/// Whether Steam starts without the internet next time, or already did.
+Future<bool> steamOffline() async {
+  final root = await _currentSteamRoot();
+  if (root == null) return false;
+  final id = activeSteamLocalAccount(root).id;
+  final block = _accountBlock(root, id);
+  return block != null &&
+      RegExp(r'"WantsOfflineMode"\s+"1"', caseSensitive: false).hasMatch(block);
+}
+
+String? _accountBlock(String root, String? id) {
+  if (id == null) return null;
+  try {
+    return RegExp('"$id"' r'\s*\{(?:\s|"(?:[^"\\]|\\.)*")*\}')
+        .firstMatch(File('$root/config/loginusers.vdf').readAsStringSync())?[0];
+  } on FileSystemException {
+    return null;
+  }
+}
+
+/// Has Steam work offline or online, as its own menu does: it closes, and
+/// opens again that way when it was running.
+Future<void> setSteamOffline(bool offline) async {
+  final config = await loadConfig();
+  final root = await _currentSteamRoot();
+  if (root == null) throw PlatformExceptionText('Steam was not found.');
+  final id = activeSteamLocalAccount(root).id;
+  if (_accountBlock(root, id) == null) {
+    throw PlatformExceptionText('Log in to Steam once first.');
+  }
+  if (steamClient._gameRunning()) {
+    throw PlatformExceptionText('Close your game first.');
+  }
+  final wasRunning = await steamClient.shutdown(root);
+  await writeSteamOffline(root, id!, offline);
+  if (wasRunning) {
+    await steamClient.openWindow(
+      source: config.startup.steamSource,
+      silent: true,
+    );
+  }
+}
+
+/// Steam must be closed.
+Future<void> writeSteamOffline(String root, String id, bool offline) async {
+  final block = _accountBlock(root, id);
+  if (block == null) return;
+  var next = block;
+  void set(String key, String value) {
+    final line = RegExp('("$key"\\s+)"[^"]*"', caseSensitive: false);
+    next = line.hasMatch(next)
+        ? next.replaceFirstMapped(line, (match) => '${match[1]}"$value"')
+        : next.replaceFirst(RegExp(r'\s*\}$'), '\n\t\t"$key"\t\t"$value"\n\t}');
+  }
+
+  set('WantsOfflineMode', offline ? '1' : '0');
+  // Nobody is there to answer the question it would ask.
+  set('SkipOfflineModeWarning', offline ? '1' : '0');
+  final file = File('$root/config/loginusers.vdf');
+  final text = await file.readAsString();
+  await _replaceSteamFile(file, text.replaceFirst(block, next));
+}
+
 /// Makes sure Steam uses the account that owns a game before it is needed.
 Future<void> useSteamAccount(SteamAccount owner) async {
   if ((await steamAccount())?.id == owner.id) return;
@@ -191,27 +274,49 @@ Future<List<SteamAccountLibrary>> otherSteamLibraries({
   final root = await _currentSteamRoot();
   if (root == null) return const [];
   final active = activeSteamLocalAccount(root).id;
-  final libraries = <SteamAccountLibrary>[];
-  for (final account in readSteamLocalAccounts(root)) {
-    if (account.id == active) continue;
-    final cache = _asideCache(steamCacheFile(), account.id);
-    var games = await _cachedGames(cache, account.id);
-    if (fresh || games.isEmpty) {
-      games = await _readLibraryInBackground(root, account.accountId, games);
+  final others = [
+    for (final account in readSteamLocalAccounts(root))
+      if (account.id != active) account,
+  ];
+  final games = <String, List<SteamGame>>{};
+  for (final account in others) {
+    games[account.id] = await _cachedGames(
+      _asideCache(steamCacheFile(), account.id),
+      account.id,
+    );
+  }
+  final read = [
+    for (final account in others)
+      if (fresh || games[account.id]!.isEmpty) account,
+  ];
+  if (read.isNotEmpty) {
+    // Together, since Steam's lists of all games take long to read.
+    final found = await _readLibrariesInBackground(root, [
+      for (final account in read)
+        (accountId: account.accountId, known: games[account.id]!),
+    ]);
+    for (final (index, account) in read.indexed) {
+      games[account.id] = found[index];
       try {
-        await _storeGamesCache(cache, account.id, games);
+        await _storeGamesCache(
+          _asideCache(steamCacheFile(), account.id),
+          account.id,
+          found[index],
+        );
       } catch (_) {}
     }
-    libraries.add((
-      account: SteamAccount(
-        id: account.id,
-        name: account.name,
-        avatar: _steamAvatar(root, account.id),
-      ),
-      games: games,
-    ));
   }
-  return libraries;
+  return [
+    for (final account in others)
+      (
+        account: SteamAccount(
+          id: account.id,
+          name: account.name,
+          avatar: _steamAvatar(root, account.id),
+        ),
+        games: games[account.id]!,
+      ),
+  ];
 }
 
 /// Changes whenever Steam signs someone in or learns about new licences.
@@ -233,6 +338,7 @@ Future<String> steamFilesStamp() async {
     File('$root/$config').existsSync(),
     modified('config/loginusers.vdf'),
     modified('appcache/packageinfo.vdf'),
+    _installedStamp(),
     for (final account in readSteamLocalAccounts(root))
       modified('userdata/${account.accountId}/config/shortcuts.vdf'),
   ].join('|');

@@ -1,14 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'achievements.dart';
+import 'files.dart';
 import 'paths.dart';
+import 'open_files.dart';
 import 'platform.dart' show PlatformExceptionText;
 
 part 'epic/library.dart';
 part 'epic/accounts.dart';
 part 'epic/achievements.dart';
+part 'epic/saves.dart';
 
 
 String get legendaryExecutable => Platform.isLinux
@@ -50,6 +54,8 @@ class EpicEntry {
     this.installPath,
     this.executable,
     this.launcher = 'legendary',
+    this.outdated = false,
+    this.cloudSaves = false,
   });
 
   final String app;
@@ -58,12 +64,34 @@ class EpicEntry {
   final String description;
   final String launcher;
 
+  /// Whether the installed version is not the latest one known.
+  final bool outdated;
+
+  /// Whether Epic can keep its saves.
+  final bool cloudSaves;
+
   int get id {
     var hash = 5381;
     for (final byte in utf8.encode(app)) {
       hash = (hash * 33 + byte) & 0x000fffffffffffff;
     }
     return 0x100000000 + hash;
+  }
+
+  /// How much an install takes on the disk, or null when Epic does not say.
+  Future<int?> size() async {
+    final result = await _runLegendary(
+      ['info', app, '--json'],
+      timeout: const Duration(seconds: 30),
+    );
+    if (result.code != 0) return null;
+    try {
+      final info = jsonDecode(result.out);
+      final manifest = info is Map ? info['manifest'] : null;
+      return _int(manifest is Map ? manifest['disk_size'] : null);
+    } on FormatException {
+      return null;
+    }
   }
 
   Future<void> uninstall() async {
@@ -76,12 +104,15 @@ class EpicEntry {
     }
   }
 
-  Future<void> launch() async {
+  /// Whether the game gets the environment given to [launch].
+  bool get passesEnvironment => launcher == 'legendary';
+
+  Future<void> launch([Map<String, String> extra = const {}]) async {
     if (launcher == 'legendary') {
       await Process.start(
         legendaryExecutable,
         ['launch', app],
-        environment: {'LEGENDARY_CONFIG_PATH': legendaryRoot()},
+        environment: {'LEGENDARY_CONFIG_PATH': legendaryRoot(), ...extra},
         mode: ProcessStartMode.detached,
       );
       return;

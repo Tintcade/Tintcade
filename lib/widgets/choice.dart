@@ -1,8 +1,13 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../tokens.dart';
 import 'icons.dart';
+import 'pop_menu.dart';
 import 'pressable.dart';
 import 'rows.dart';
 
@@ -69,13 +74,13 @@ class _ChoiceState extends State<Choice> {
     final box = _buttonKey.currentContext?.findRenderObject() as RenderBox?;
     final overlay = Overlay.of(context);
     if (box == null) return;
-    final offset = box.localToGlobal(Offset.zero);
+    final button = placeInLayer(context, box) & box.size;
     final buttonWidth = box.size.width;
 
     double maxOption = 0;
     for (final option in widget.options) {
       final painter = TextPainter(
-        text: TextSpan(text: option, style: gs(14, weight: 450)),
+        text: TextSpan(text: tr(option), style: gs(14, weight: 450)),
         textDirection: TextDirection.ltr,
         maxLines: 1,
       )..layout();
@@ -92,10 +97,8 @@ class _ChoiceState extends State<Choice> {
       builder: (context) {
         return Stack(
           children: [
-            Positioned(
-              left: offset.dx + buttonWidth - menuWidth,
-              top: offset.dy + box.size.height + 6,
-              width: menuWidth,
+            CustomSingleChildLayout(
+              delegate: _MenuPlace(button, menuWidth),
               child: TapRegion(
                 groupId: _tapGroup,
                 onTapOutside: (_) => _close(),
@@ -127,7 +130,9 @@ class _ChoiceState extends State<Choice> {
       minHeight: 0,
       child: Row(
         children: [
-          Expanded(child: Text(widget.label, style: gs(16, lineHeight: 1.2))),
+          Expanded(
+            child: CssText(widget.label, style: gs(16, lineHeight: 1.2)),
+          ),
           const SizedBox(width: 16),
           SizedBox(
             key: _buttonKey,
@@ -170,7 +175,7 @@ class _ChoiceState extends State<Choice> {
                       cursor: SystemMouseCursors.click,
                       onEnter: (_) => setState(() => _hovered = true),
                       onExit: (_) => setState(() => _hovered = false),
-                      child: AnimatedContainer(
+                      child: CssBox('choice',
                         duration: const Duration(milliseconds: 180),
                         curve: M.emphasized,
                         constraints: const BoxConstraints(minHeight: 40),
@@ -182,7 +187,7 @@ class _ChoiceState extends State<Choice> {
                         child: Row(
                           children: [
                             Expanded(
-                              child: Text(
+                              child: CssText(
                                 widget.value,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -200,7 +205,7 @@ class _ChoiceState extends State<Choice> {
                                 angle: t * 3.141592653589793,
                                 child: child,
                               ),
-                              child: const SymbolIcon('keyboard_arrow_down',
+                              child: SymbolIcon('keyboard_arrow_down',
                                   size: 20, color: C.primary),
                             ),
                           ],
@@ -272,13 +277,13 @@ class _ChoiceButtonState extends State<ChoiceButton> {
     final box = _buttonKey.currentContext?.findRenderObject() as RenderBox?;
     final overlay = Overlay.of(context);
     if (box == null) return;
-    final offset = box.localToGlobal(Offset.zero);
+    final button = placeInLayer(context, box) & box.size;
     final buttonWidth = box.size.width;
 
     double maxOption = 0;
     for (final option in widget.options) {
       final painter = TextPainter(
-        text: TextSpan(text: option, style: gs(14, weight: 450)),
+        text: TextSpan(text: tr(option), style: gs(14, weight: 450)),
         textDirection: TextDirection.ltr,
         maxLines: 1,
       )..layout();
@@ -289,20 +294,14 @@ class _ChoiceButtonState extends State<ChoiceButton> {
     final menuWidth =
         (buttonWidth > maxOption + 12 ? buttonWidth : maxOption + 12)
             .clamp(0.0, 280.0);
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final maxLeft = screenWidth - menuWidth - 8;
-    final left = (offset.dx + buttonWidth - menuWidth)
-        .clamp(8.0, maxLeft < 8.0 ? 8.0 : maxLeft);
 
     setState(() => _open = true);
     _entry = OverlayEntry(
       builder: (context) {
         return Stack(
           children: [
-            Positioned(
-              left: left,
-              top: offset.dy + box.size.height + 6,
-              width: menuWidth,
+            CustomSingleChildLayout(
+              delegate: _MenuPlace(button, menuWidth),
               child: TapRegion(
                 groupId: _tapGroup,
                 onTapOutside: (_) => _close(),
@@ -348,7 +347,8 @@ class _ChoiceButtonState extends State<ChoiceButton> {
               cursor: SystemMouseCursors.click,
               onEnter: (_) => setState(() => _hovered = true),
               onExit: (_) => setState(() => _hovered = false),
-              child: AnimatedContainer(
+              child: CssBox(
+                'select',
                 duration: const Duration(milliseconds: 180),
                 curve: M.emphasized,
                 constraints: const BoxConstraints(minHeight: 40),
@@ -360,7 +360,7 @@ class _ChoiceButtonState extends State<ChoiceButton> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(
+                      child: CssText(
                         widget.value,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -377,7 +377,7 @@ class _ChoiceButtonState extends State<ChoiceButton> {
                         angle: t * 3.141592653589793,
                         child: child,
                       ),
-                      child: const SymbolIcon('keyboard_arrow_down',
+                      child: SymbolIcon('keyboard_arrow_down',
                           size: 20, color: C.primary),
                     ),
                   ],
@@ -397,6 +397,45 @@ class _OpenChoiceIntent extends Intent {
 
 class _DismissChoiceIntent extends Intent {
   const _DismissChoiceIntent();
+}
+
+/// Below the button, or above it where there is more room.
+class _MenuPlace extends SingleChildLayoutDelegate {
+  const _MenuPlace(this.button, this.width);
+
+  final Rect button;
+  final double width;
+
+  static const _gap = 6.0;
+  static const _edge = 8.0;
+  static const _most = 420.0;
+
+  double _below(Size size) => size.height - _edge - button.bottom - _gap;
+  double _above() => button.top - _gap - _edge;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(
+        minWidth: width,
+        maxWidth: width,
+        maxHeight: math.max(_below(constraints.biggest), _above()).clamp(
+              0,
+              _most,
+            ),
+      );
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => Offset(
+        (button.right - width)
+            .clamp(_edge, math.max(_edge, size.width - width - _edge)),
+        childSize.height <= _below(size)
+            ? button.bottom + _gap
+            : button.top - _gap - childSize.height,
+      );
+
+  @override
+  bool shouldRelayout(_MenuPlace old) =>
+      old.button != button || old.width != width;
 }
 
 class _SelectMenu extends StatefulWidget {
@@ -423,11 +462,19 @@ class _SelectMenuState extends State<_SelectMenu>
     duration: const Duration(milliseconds: 160),
   );
   String? _hovered;
+  final _chosen = GlobalKey();
 
   @override
   void initState() {
     super.initState();
     _controller.forward();
+    // A long list starts where the choice is.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final chosen = _chosen.currentContext;
+      if (chosen != null) {
+        unawaited(Scrollable.ensureVisible(chosen, alignment: .5));
+      }
+    });
   }
 
   @override
@@ -463,18 +510,24 @@ class _SelectMenuState extends State<_SelectMenu>
             ),
           );
         },
-        child: Container(
+        child: CssBox(
+          'menu',
           padding: const EdgeInsets.all(6),
           decoration: BoxDecoration(
             color: C.surfaceContainerHighest,
             borderRadius: BorderRadius.circular(S.l),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final option in widget.options)
-                _menuOption(option),
-            ],
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final option in widget.options)
+                  if (option == widget.value)
+                    KeyedSubtree(key: _chosen, child: _menuOption(option))
+                  else
+                    _menuOption(option),
+              ],
+            ),
           ),
         ),
       ),
@@ -500,7 +553,8 @@ class _SelectMenuState extends State<_SelectMenu>
           onExit: (_) => setState(() {
             if (_hovered == option) _hovered = null;
           }),
-          child: AnimatedContainer(
+          child: CssBox(
+            'menu-item',
             duration: const Duration(milliseconds: 120),
             curve: Curves.linear,
             constraints: const BoxConstraints(minHeight: 44),
@@ -512,7 +566,7 @@ class _SelectMenuState extends State<_SelectMenu>
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
+                  child: CssText(
                     option,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -521,7 +575,7 @@ class _SelectMenuState extends State<_SelectMenu>
                 ),
                 if (selected) ...[
                   const SizedBox(width: 12),
-                  const SymbolIcon('check', size: 18, color: C.primary),
+                  SymbolIcon('check', size: 18, color: C.primary),
                 ],
               ],
             ),

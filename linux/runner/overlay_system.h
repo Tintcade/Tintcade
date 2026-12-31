@@ -14,10 +14,13 @@ class SystemMonitor {
  public:
   ~SystemMonitor();
   // Call about once a second; loads are averages since the last call.
-  void update();
+  // The first contact with the graphics driver takes a while; [quick] leaves
+  // it for the next time.
+  void update(bool quick = false);
   // Lets go of the graphics driver's library, which is large.
   void release();
   int cpu = -1;
+  int core = -1;  // The busiest core.
   int gpu = -1;
   int temperature = -1;
   int memory = -1;
@@ -31,6 +34,7 @@ class SystemMonitor {
   void read_sysfs_gpu();
   void read_cpu_temperature();
 
+  std::vector<std::pair<guint64, guint64>> times_;  // Idle and all, per core.
   guint64 idle_ = 0;
   guint64 total_ = 0;
   void* nvml_ = nullptr;
@@ -53,7 +57,7 @@ class FrameCounter {
   void read();
 
   void* connection_ = nullptr;
-  guint source_ = 0;
+  bool follows_ = false;
   guint8 opcode_ = 0;
   guint32 window_ = 0;
   gint64 since_ = 0;
@@ -126,36 +130,6 @@ class MediaPlayer {
   std::string track_;
   std::vector<std::string> candidates_;
   std::function<void()> changed_;
-};
-
-// Keeps the last seconds of the screen with gpu-screen-recorder, but only
-// after the user asked for it.
-class Recorder {
- public:
-  // Reports a finished clip (path) or a problem (text).
-  using Report = std::function<void(bool saved, const std::string& text)>;
-  explicit Recorder(Report report);
-  ~Recorder();
-
-  int seconds = 30;  // Used from the next start on.
-  static bool installed();
-  bool active() const { return process_ != nullptr; }
-  gint64 started_at() const { return started_; }
-  // monitor is the connector the game is on, such as DP-1.
-  void start(const std::string& folder, const std::string& monitor);
-  void save();
-  void stop();
-
- private:
-  static void on_line(GObject* source, GAsyncResult* result, gpointer data);
-  static void on_exit(GObject* source, GAsyncResult* result, gpointer data);
-
-  Report report_;
-  GSubprocess* process_ = nullptr;
-  GDataInputStream* output_ = nullptr;
-  GCancellable* cancel_ = nullptr;
-  gint64 started_ = 0;
-  bool stopping_ = false;
 };
 
 #endif  // TINTCADE_OVERLAY_SYSTEM_H_

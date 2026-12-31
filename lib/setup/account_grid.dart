@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 
@@ -66,7 +67,7 @@ class _AccountCard extends StatelessWidget {
         final smallFg = connected
             ? C.onSecondaryContainer.withValues(alpha: 0.8)
             : C.onSurfaceVariant;
-        return AnimatedContainer(
+        return CssBox('account-card',
           duration: const Duration(milliseconds: 200),
           curve: M.emphasized,
           padding: const EdgeInsets.all(20),
@@ -86,7 +87,7 @@ class _AccountCard extends StatelessWidget {
               TweenColor(
                 color: fg,
                 duration: const Duration(milliseconds: 200),
-                child: Text(
+                child: CssText(
                   name == 'Epic' ? 'Epic Games' : connected ? '$name connected' : 'Connect $name',
                   style: gs(16, weight: 700),
                 ),
@@ -95,7 +96,7 @@ class _AccountCard extends StatelessWidget {
               TweenColor(
                 color: smallFg,
                 duration: const Duration(milliseconds: 200),
-                child: Text(
+                child: CssText(
                   name == 'Epic' ? (connected ? 'Library sync enabled' : 'Enable library sync') : connected
                       ? 'Uses the account in your Steam'
                       : 'No login in Tintcade',

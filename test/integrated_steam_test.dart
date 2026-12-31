@@ -614,7 +614,7 @@ printf '%s\\n' "\$AURELIA_CONFIG_DIR" > "${envFile.path}"
     expect(ge.displayName, 'GE-Proton11-17');
   });
 
-  test('integrated Steam installs and cleans its own files', () async {
+  test('integrated Steam installs and leaves its files alone', () async {
     final root = await Directory.systemTemp.createTemp('steam-own-');
     addTearDown(() => root.delete(recursive: true));
     final own = Directory('${root.path}/own');
@@ -641,19 +641,20 @@ printf '%s\\n' "\$AURELIA_CONFIG_DIR" > "${envFile.path}"
     expect(installed, isTrue);
     expect(client.value.error, isNull);
     expect(await File('${own.path}/steam.sh').exists(), isTrue);
-    expect(await Directory('${own.path}/config/htmlcache').exists(), isFalse);
+    expect(await Directory('${own.path}/config/htmlcache').exists(), isTrue);
     expect(
       await File('${own.path}/steamapps/common/Game/data').exists(),
       isTrue,
     );
     installed = false;
-    final log = File('${own.path}/logs/a.log');
-    await log.parent.create(recursive: true);
-    await log.writeAsString('log');
+    // A download that was only paused.
+    final part = File('${own.path}/steamapps/downloading/570/data');
+    await part.parent.create(recursive: true);
+    await part.writeAsString('half');
     await client.configure(enabled: false, source: steamSourceIntegrated);
     await client.configure(enabled: true, source: steamSourceIntegrated);
     expect(installed, isFalse);
-    expect(await Directory('${own.path}/logs').exists(), isFalse);
+    expect(await part.readAsString(), 'half');
     await client.configure(enabled: false, source: steamSourceIntegrated);
   });
 

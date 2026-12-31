@@ -7,11 +7,17 @@ enum UninstallMethod {
   /// Tintcade asks, then Legendary removes the files.
   epic,
 
+  /// Tintcade asks, then the plugin it is from removes the files.
+  plugin,
+
   /// Only takes the game off the list. Its files were never ours.
   local,
 }
 
 UninstallMethod? uninstallMethod(Game game) {
+  if (pluginGame(game) case final own?) {
+    return own.installed && own.canUninstall ? UninstallMethod.plugin : null;
+  }
   // It would come back as long as Steam has it.
   if (game.shortcut != null) return null;
   if (game.store == 'Local') return UninstallMethod.local;
@@ -32,6 +38,9 @@ Future<bool> uninstallGame(Game game) async {
       return uninstallSteamGame(game.steamId!, game.installPath!);
     case UninstallMethod.epic:
       await game.epic!.uninstall();
+      return true;
+    case UninstallMethod.plugin:
+      await uninstallPluginGame(pluginGame(game)!);
       return true;
     case UninstallMethod.local:
       await _updateLibrary(libraryFile(), (library) async {

@@ -43,10 +43,22 @@ bool _steamGameProcessRunning({int? appid}) {
   return false;
 }
 
+RegExp _steamGamePattern(int appid) =>
+    RegExp('(?:SteamLaunch\\s+AppId=|aurelia\\S* play )$appid(?![0-9])');
+
+bool _isSteamGame(int pid, int appid) {
+  try {
+    return _steamGamePattern(appid).hasMatch(
+      File('/proc/$pid/cmdline').readAsStringSync().replaceAll('\u0000', ' '),
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
 List<int> _steamGamePids(int appid) {
   if (!Platform.isLinux) return const [];
-  final pattern =
-      RegExp('(?:SteamLaunch\\s+AppId=|aurelia\\S* play )$appid(?![0-9])');
+  final pattern = _steamGamePattern(appid);
   final pids = <int>[];
   try {
     for (final entity in Directory('/proc').listSync()) {
@@ -138,7 +150,10 @@ Future<GameProcess> followSteamGame(
     var gone = 0;
     while (gone < 2) {
       await Future<void>.delayed(const Duration(seconds: 1));
-      gone = _steamGameProcessRunning(appid: appid) ? 0 : gone + 1;
+      // Everything that runs is only looked through once these are gone.
+      processes = processes.where((pid) => _isSteamGame(pid, appid)).toList();
+      if (processes.isEmpty) processes = _steamGamePids(appid);
+      gone = processes.isNotEmpty ? 0 : gone + 1;
     }
     exited.complete();
   }());
@@ -280,12 +295,6 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
       return;
     }
     await ensureInstalled();
-    if (!_enabled || load != _load) return;
-    if (!_processRunning()) {
-      try {
-        await cleanSteamFiles(root: home, checkRunning: false);
-      } catch (_) {}
-    }
     if (_enabled && load == _load) value = const SteamClientStatus();
   }
 
@@ -334,8 +343,8 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
     }
   }
 
-  Future<bool> launchGame(int appid, {String? source}) =>
-      _openIn(source, steamGameUrl(appid), appid);
+  Future<bool> launchGame(int appid, {String? source, String? url}) =>
+      _openIn(source, url ?? steamGameUrl(appid), appid);
 
   /// Opens Steam's own dialog for removing a game.
   Future<bool> openUninstall(int appid, {String? source}) =>

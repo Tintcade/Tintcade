@@ -2,12 +2,16 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'css.dart';
+import 'background.dart';
 import 'game_library.dart';
 import 'game_process.dart';
 import 'notifications.dart';
 import 'pages/dialogs/picker_dialog.dart';
+import 'pages/epic_saves.dart';
 import 'platform.dart';
-import 'steam.dart' show SteamRestartRequired;
+import 'playtime/tracker.dart';
+import 'steam.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
@@ -37,7 +41,71 @@ final _sessions = ValueNotifier(<int, _Session>{});
 int _sessionKey(Game game) =>
     game.epic?.installPath != null ? game.epic!.id : game.id;
 
+/// Tells when any game is started or closed.
+Listenable get gameSessions => _sessions;
+bool get anyGameActive => _sessions.value.isNotEmpty;
+
 bool isGameActive(Game game) => _sessions.value.containsKey(_sessionKey(game));
+
+/// Asks which saves to keep when those here and in Steam's cloud both changed.
+/// False when the user did not decide, so the game should not start: Steam
+/// would ask in a window that may not be there.
+Future<bool> settleSaves(BuildContext context, Game game) async {
+  if (hasEpicSaves(game)) return settleEpicSaves(context, game);
+  final appid = game.steamId;
+  if (game.store != 'Steam' || appid == null || !game.installed) return true;
+  final cloud = (await steamApps
+          .info(appid)
+          .timeout(const Duration(seconds: 3), onTimeout: () => null))
+      ?.cloud;
+  if (cloud == null || cloud.state != SteamCloudState.conflict) return true;
+  if (!context.mounted) return false;
+  String at(int time) => time == 0
+      ? 'Unknown date'
+      : '${DateTime.fromMillisecondsSinceEpoch(time * 1000)}'.substring(0, 16);
+  final here = await showDialog<bool>(
+    context: context,
+    barrierColor: fade(C.scrim, 0.65),
+    builder: (context) => PickerDialog(
+      title: 'Which saves do you want?',
+      description: 'The saves of ${game.name} changed on this computer and in '
+          'Steam Cloud. The ones you do not pick are lost.',
+      children: [
+        for (final (label, icon, time, value) in [
+          ('This computer', 'storage', cloud.here, true),
+          ('Steam Cloud', 'cloud', cloud.there, false),
+        ])
+          PickerOption(
+            label: label,
+            leading: SymbolIcon(icon, size: 22, color: C.onSurfaceVariant),
+            trailing: CssText(at(time),
+                style: gs(13, color: C.onSurfaceVariant)),
+            onTap: () => Navigator.pop(context, value),
+          ),
+      ],
+    ),
+  );
+  if (here == null) return false;
+  try {
+    await steamApps.keepSaves(appid, here: here);
+    return true;
+  } catch (error) {
+    notifications.notify(
+      title: game.name,
+      body: errorText(error),
+      icon: 'error',
+    );
+    return false;
+  }
+}
+
+/// Starts [game] as its Play button does, or with [launch].
+Future<void> playGame(
+  BuildContext context,
+  Game game, {
+  Future<GameProcess> Function(Game) launch = startGame,
+}) =>
+    GameAction(game: game, launch: launch)._start(context);
 
 class GameAction extends StatelessWidget {
   const GameAction({
@@ -45,9 +113,13 @@ class GameAction extends StatelessWidget {
     required this.game,
     this.launch = startGame,
     this.onInstall,
+    this.onUpdate,
     this.compact = false,
   });
   final Game game;
+
+  /// Offered before playing when there is an update.
+  final VoidCallback? onUpdate;
   final VoidCallback? onInstall;
   final bool compact;
   final Future<GameProcess> Function(Game) launch;
@@ -57,6 +129,7 @@ class GameAction extends StatelessWidget {
     if (_sessions.value.containsKey(_key)) return;
     final session = _Session();
     _sessions.value = {..._sessions.value, _key: session};
+    backgroundWork.set(session, true);
     if (game.steamOwner case final owner?) {
       notifications.notify(
         title: game.name,
@@ -65,6 +138,7 @@ class GameAction extends StatelessWidget {
       );
     }
     try {
+      if (!await settleSaves(context, game)) return;
       GameProcess process;
       try {
         process = await launch(game);
@@ -92,7 +166,13 @@ class GameAction extends StatelessWidget {
       }
       session.process = process;
       session.phase.value = _Phase.running;
-      await process.exited;
+      final counted = countPlaytime(game, process);
+      try {
+        await process.exited;
+      } finally {
+        unawaited(counted?.end());
+        unawaited(uploadEpicSaves(game));
+      }
       notifications.notify(
         title: game.name,
         body: 'Game closed.',
@@ -108,6 +188,7 @@ class GameAction extends StatelessWidget {
     } finally {
       session.cancelKillDelay();
       _sessions.value = {..._sessions.value}..remove(_key);
+      backgroundWork.set(session, false);
     }
   }
 
@@ -121,17 +202,17 @@ class GameAction extends StatelessWidget {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text('Force quit ${game.name}?'),
-          content: const Text('Are you sure? Unsaved progress may be lost.'),
+          title: CssText('Force quit ${game.name}?'),
+          content: const CssText('Are you sure? Unsaved progress may be lost.'),
           actions: [
             TextButton(
               autofocus: true,
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
+              child: const CssText('Cancel'),
             ),
             TextButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Kill'),
+              child: const CssText('Kill'),
             ),
           ],
         ),
@@ -169,6 +250,21 @@ class GameAction extends StatelessWidget {
       if (session == null) {
         if (compact && game.installed) {
           return DownloadButton('Play', 'play_arrow', () => _start(context), title: game.name);
+        }
+        if (game.installed && game.outdated && onUpdate != null) {
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CssButton(label: 'Update', icon: 'download', onTap: onUpdate),
+              const SizedBox(width: 8),
+              CssButton(
+                label: 'Play',
+                icon: 'play_arrow',
+                kind: CssButtonKind.tonal,
+                onTap: () => _start(context),
+              ),
+            ],
+          );
         }
         return CssButton(
           label: game.installed ? 'Play' : 'Install',

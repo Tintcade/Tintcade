@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tintcade
+Comment=Your games in one place
+Exec=tintcade
+Icon=dev.noxygalaxy.tintcade
+Terminal=false
+Categories=Game;
+Keywords=games;library;launcher;steam;epic;
+StartupWMClass=dev.noxygalaxy.tintcade

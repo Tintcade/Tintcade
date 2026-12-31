@@ -1,18 +1,23 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'achievements.dart';
 import 'epic.dart';
+import 'files.dart';
 import 'game_mode.dart';
 import 'game_process.dart';
 import 'paths.dart';
 import 'platform.dart';
+import 'plugins/games.dart';
+import 'playtime/tracker.dart';
 import 'steam.dart';
 
 part 'game_library/entries.dart';
 part 'game_library/formatting.dart';
 part 'game_library/steam_games.dart';
+part 'game_library/own_art.dart';
 part 'game_library/saved.dart';
 part 'game_library/local.dart';
 part 'game_library/combine.dart';
@@ -114,8 +119,11 @@ class Game {
     this.steamAppId,
     this.steamOwner,
     this.shortcut,
+    this.outdated = false,
+    this.family = false,
     this.installPath,
     this.lastPlayed,
+    this.lastPlayedAt = 0,
     this.playtime,
     this.size,
     this.achievements,
@@ -135,6 +143,12 @@ class Game {
 
   /// Set when the game was added to Steam by hand.
   final SteamShortcut? shortcut;
+
+  /// Whether its store has an update for it.
+  final bool outdated;
+
+  /// Lent by someone in the user's Steam family.
+  final bool family;
   bool get elsewhere => steamOwner != null && !installed && epic == null;
   final String? installPath;
   int? get steamId =>
@@ -146,6 +160,9 @@ class Game {
   String description;
   List<String> genres;
   final String? lastPlayed;
+
+  /// The same in seconds since 1970, or 0.
+  final int lastPlayedAt;
   final String? playtime;
   final String? size;
   List<int>? achievements;
@@ -158,6 +175,7 @@ class Game {
     int? steamAppId,
     String? installPath,
     bool? installed,
+    bool? outdated,
     String? name,
     bool? favorite,
     GameArt? art,
@@ -167,6 +185,9 @@ class Game {
     int? achievementTotal,
     Map<String, AchievementSet>? achievementSets,
     String? achievementPriority,
+    String? playtime,
+    String? lastPlayed,
+    int? lastPlayedAt,
   }) {
     return Game(
       id: id,
@@ -176,6 +197,8 @@ class Game {
       steamAppId: steamAppId ?? this.steamAppId,
       steamOwner: steamOwner,
       shortcut: shortcut,
+      outdated: outdated ?? this.outdated,
+      family: family,
       installPath: installPath ?? this.installPath,
       installed:
           installed ?? (this.installed || epic?.installPath != null),
@@ -183,8 +206,9 @@ class Game {
       art: art ?? this.art,
       description: description ?? this.description,
       genres: genres ?? this.genres,
-      lastPlayed: lastPlayed,
-      playtime: playtime,
+      lastPlayed: lastPlayed ?? this.lastPlayed,
+      lastPlayedAt: lastPlayedAt ?? this.lastPlayedAt,
+      playtime: playtime ?? this.playtime,
       size: size,
       achievements: achievements ?? this.achievements,
       achievementTotal: achievementTotal ?? this.achievementTotal,
@@ -194,3 +218,11 @@ class Game {
   }
 }
 
+/// The games played last, the newest first.
+List<Game> recentGames(List<Game> games, [int count = 5]) {
+  final played = [
+    for (final game in games)
+      if (game.lastPlayedAt > 0) game,
+  ]..sort((a, b) => b.lastPlayedAt.compareTo(a.lastPlayedAt));
+  return played.take(count).toList();
+}

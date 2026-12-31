@@ -69,7 +69,7 @@ Future<ProfileSidebarData> loadProfileSidebarData(Config config) async {
       root = File('$home/steam.sh').existsSync() ? home : null;
     }
     if (root != null && Directory(root).existsSync()) {
-      social = readSteamLocalSocial(root);
+      social = await steamLocalSocialIn(root);
     }
   } catch (_) {}
   return ProfileSidebarData(steam: steam, epic: epic, social: social);

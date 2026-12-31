@@ -3,22 +3,45 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/l10n.dart' show languagesReady;
+import '../css.dart';
+import '../assistant.dart';
 import '../config.dart';
 import '../game_detail.dart';
 import '../game_library.dart';
 import '../notifications.dart';
 import '../paths.dart';
 import '../platform.dart' show errorText;
+import '../setup_steps/appearance_step.dart';
 import '../steam.dart';
 import '../tokens.dart';
+import '../updates/updates.dart';
 import '../widgets.dart';
+import 'app_update.dart';
+import 'controllers_page.dart';
+import 'plugins.dart';
+import 'recording_settings.dart';
+import 'report.dart';
+import 'steam_limit.dart';
+import 'steam_offline.dart';
+import 'steam_options.dart';
+import 'dialogs/style_editor.dart';
 
 const _settingsTabs = [
   ('appearance', 'Appearance'),
+  ('accessibility', 'Accessibility'),
   ('library', 'Library'),
+  ('downloads', 'Downloads'),
   ('sound', 'Sound'),
+  ('notifications', 'Notifications'),
+  ('controllers', 'Controllers'),
+  ('recording', 'Recording'),
+  ('assistant', 'AI'),
   ('startup', 'Startup'),
 ];
+
+/// The part of the settings to show next, asked for from elsewhere.
+final settingsTab = ValueNotifier<String?>(null);
 
 class SettingsView extends StatefulWidget {
   const SettingsView({
@@ -38,7 +61,7 @@ class SettingsView extends StatefulWidget {
 
 class _SettingsViewState extends State<SettingsView>
     with TickerProviderStateMixin {
-  String _tab = 'appearance';
+  late String _tab = settingsTab.value ?? 'appearance';
   bool _leaving = false;
   bool _importing = false;
   bool _cleaning = false;
@@ -54,13 +77,25 @@ class _SettingsViewState extends State<SettingsView>
 
   @override
   void dispose() {
+    settingsTab.removeListener(_asked);
     _leaveTimer?.cancel();
     _tabIn.dispose();
     _leave.dispose();
     super.dispose();
   }
 
+  @override
+  void initState() {
+    super.initState();
+    settingsTab.addListener(_asked);
+  }
+
+  void _asked() {
+    if (settingsTab.value case final tab?) _go(tab);
+  }
+
   void _go(String next) {
+    settingsTab.value = null;
     if (next == _tab || _leaving) return;
     setState(() => _leaving = true);
     _leave.forward(from: 0);
@@ -132,18 +167,18 @@ class _SettingsViewState extends State<SettingsView>
           shadowColor: Colors.transparent,
           surfaceTintColor: Colors.transparent,
           backgroundColor: C.surfaceContainerHigh,
-          title: const Text('Clean Steam files?'),
-          content: Text(
+          title: const CssText('Clean Steam files?'),
+          content: CssText(
             'Remove about $size of Steam caches, logs, shader cache, and unfinished download files? Close Steam first. Steam will rebuild what it needs.',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
+              child: const CssText('Cancel'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Clean'),
+              child: const CssText('Clean'),
             ),
           ],
         ),
@@ -187,23 +222,33 @@ class _SettingsViewState extends State<SettingsView>
 
     final rows = <Widget>[];
     Widget gap() => const SizedBox(height: 8);
+    Widget heading(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
+          child: CssText(
+            text,
+            style: gs(14, weight: 600, color: C.onSurfaceVariant),
+          ),
+        );
 
     if (_tab == 'appearance') {
-      rows.add(ToggleRow(
-        settingsStyle: true,
-        label: 'Dynamic color',
-        title: 'Dynamic color',
-        detail: 'Use colors from your wallpaper.',
-        checked: config.appearance.accentSource == 'Wallpaper',
-        onChanged: (_) {
-          change(config.copyWith(
-            appearance: config.appearance.copyWith(
-              accentSource: config.appearance.accentSource == 'Wallpaper'
-                  ? 'Custom color'
-                  : 'Wallpaper',
-            ),
-          ));
-        },
+      if (languagesReady) {
+        rows.add(Choice(
+          label: 'Language',
+          options: appLanguages.values.toList(),
+          value: appLanguages[config.language] ?? 'System',
+          onChange: (name) => change(config.copyWith(
+            language: appLanguages.entries
+                .firstWhere((entry) => entry.value == name)
+                .key,
+          )),
+        ));
+        rows.add(gap());
+      }
+      rows.add(AppearanceStep(
+        value: config.appearance,
+        onChange: (appearance) =>
+            change(config.copyWith(appearance: appearance)),
+        preview: false,
       ));
       rows.add(gap());
       rows.add(Choice(
@@ -244,6 +289,94 @@ class _SettingsViewState extends State<SettingsView>
           ));
         },
       ));
+      if (Platform.isLinux) {
+        rows.add(gap());
+        rows.add(const _GraphicsCardRow());
+      }
+      rows.add(gap());
+      rows.add(SettingRow(
+        child: Row(children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CssText('Custom CSS',
+                    style: gs(16, weight: 500, lineHeight: 22 / 16)),
+                CssText(
+                  'Change how Tintcade and its overlay look, and take out what '
+                  'you do not use.',
+                  style:
+                      gs(14, lineHeight: 20 / 14, color: C.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+          CssButton(
+            label: 'Edit',
+            kind: CssButtonKind.tonal,
+            onTap: () => showDialog<void>(
+              context: context,
+              barrierColor: Colors.transparent,
+              builder: (_) => const StyleEditor(),
+            ),
+          ),
+        ]),
+      ));
+    } else if (_tab == 'downloads') {
+      if (config.stores.contains('Steam')) {
+        rows.add(const SteamLimitRow());
+        rows.add(gap());
+        rows.add(const SteamDownloadOptions());
+        rows.add(gap());
+      }
+      if (config.stores.contains('Epic')) {
+        rows.add(SpeedChoice(
+          label: 'Epic speed limit',
+          limit: config.epicLimit,
+          onChange: (limit) => change(config.copyWith(epicLimit: limit)),
+        ));
+        rows.add(Padding(
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
+          child: CssText(
+            'A download that already runs without a limit keeps its speed '
+            'until it is paused.',
+            style: gs(13, color: C.onSurfaceVariant),
+          ),
+        ));
+        rows.add(gap());
+      }
+      final hours = config.downloadHours;
+      void setHours(DownloadHours next) {
+        change(config.copyWith(downloadHours: next));
+        if (config.stores.contains('Steam')) {
+          unawaited(tellSteamHours(next));
+        }
+      }
+
+      rows.add(ToggleRow(
+        settingsStyle: true,
+        label: 'Only download at certain hours',
+        title: 'Only download at certain hours',
+        detail: 'The queue waits until then, and you can still start a '
+            'download yourself. Steam uses the same hours for its updates.',
+        checked: hours.on,
+        onChanged: (value) => setHours(hours.copyWith(on: value)),
+      ));
+      if (hours.on) {
+        for (final (label, value, set) in [
+          ('From', hours.from, (int hour) => hours.copyWith(from: hour)),
+          ('Until', hours.to, (int hour) => hours.copyWith(to: hour)),
+        ]) {
+          rows.add(gap());
+          rows.add(Choice(
+            label: label,
+            options: [for (var hour = 0; hour < 24; hour++) hourLabel(hour)],
+            value: hourLabel(value),
+            onChange: (text) => setHours(set(int.parse(text.split(':').first))),
+          ));
+        }
+      }
     } else if (_tab == 'library') {
       if (Platform.isLinux) {
         rows.add(ToggleRow(
@@ -256,6 +389,21 @@ class _SettingsViewState extends State<SettingsView>
           onChanged: (value) {
             change(config.copyWith(
               library: config.library.copyWith(protonDb: value),
+            ));
+          },
+        ));
+        rows.add(gap());
+      }
+      if (config.stores.contains('Steam')) {
+        rows.add(ToggleRow(
+          settingsStyle: true,
+          label: 'Game news',
+          title: 'Game news',
+          detail: 'Show Steam news of the games you played last.',
+          checked: config.library.news,
+          onChanged: (value) {
+            change(config.copyWith(
+              library: config.library.copyWith(news: value),
             ));
           },
         ));
@@ -284,10 +432,10 @@ class _SettingsViewState extends State<SettingsView>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('Installed Steam games',
+                  CssText('Installed Steam games',
                       style: gs(16, weight: 500, lineHeight: 22 / 16)),
                   const SizedBox(height: 2),
-                  Text(
+                  CssText(
                     'Import games installed in Steam. Tintcade uses their Steam folder and launches them with your selected Steam client.',
                     style: gs(14,
                         lineHeight: 20 / 14, color: C.onSurfaceVariant),
@@ -315,16 +463,16 @@ class _SettingsViewState extends State<SettingsView>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('Tintcade games folder',
+                  CssText('Tintcade games folder',
                       style: gs(16, weight: 500, lineHeight: 22 / 16)),
                   const SizedBox(height: 2),
-                  Text(
+                  CssText(
                     'Epic Games downloads use this folder. Steam games use your Steam library.',
                     style: gs(14,
                         lineHeight: 20 / 14, color: C.onSurfaceVariant),
                   ),
                   const SizedBox(height: 4),
-                  Text(
+                  CssText.raw(
                     tintcadeAppsDir().path,
                     style: gs(13, color: C.onSurfaceVariant),
                   ),
@@ -354,10 +502,10 @@ class _SettingsViewState extends State<SettingsView>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('Steam client',
+                    CssText('Steam client',
                         style: gs(16, weight: 500, lineHeight: 22 / 16)),
                     const SizedBox(height: 2),
-                    Text(
+                    CssText(
                       usingExisting
                           ? 'Using your installed Steam at $existingSteam.'
                           : 'Using Tintcade Steam in ${steamClient.home.path}.',
@@ -417,6 +565,8 @@ class _SettingsViewState extends State<SettingsView>
         },
       ));
       rows.add(gap());
+      rows.add(const SteamOfflineRow());
+      rows.add(gap());
       rows.add(SettingRow(
         padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
         child: Row(
@@ -426,10 +576,10 @@ class _SettingsViewState extends State<SettingsView>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('Steam cleanup',
+                  CssText('Steam cleanup',
                       style: gs(16, weight: 500, lineHeight: 22 / 16)),
                   const SizedBox(height: 2),
-                  Text(
+                  CssText(
                     'Remove Steam caches, logs, shader cache, and unfinished download files that Steam can rebuild. Close Steam first.',
                     style: gs(14,
                         lineHeight: 20 / 14, color: C.onSurfaceVariant),
@@ -450,8 +600,12 @@ class _SettingsViewState extends State<SettingsView>
       rows.add(gap());
       rows.add(const _SteamLaunchSettingsPanel());
       rows.add(gap());
-      rows.add(_SteamGridDbRow(
-        apiKey: config.library.steamGridDbKey,
+      rows.add(_TextRow(
+        title: 'SteamGridDB artwork',
+        detail:
+            'Paste your SteamGridDB API key to pick covers and backgrounds from SteamGridDB. Get a key at steamgriddb.com/profile/preferences.',
+        hint: 'SteamGridDB API key',
+        value: config.library.steamGridDbKey,
         onSave: (key) {
           change(config.copyWith(
             library: config.library.copyWith(steamGridDbKey: key),
@@ -482,7 +636,7 @@ class _SettingsViewState extends State<SettingsView>
           change(config.copyWith(soundUiSounds: value));
         },
       ));
-      rows.add(gap());
+    } else if (_tab == 'notifications') {
       rows.add(ToggleRow(
         settingsStyle: true,
         label: 'Notifications',
@@ -493,6 +647,181 @@ class _SettingsViewState extends State<SettingsView>
           change(config.copyWith(soundNotifications: value));
         },
       ));
+      if (config.stores.contains('Steam')) {
+        rows.add(gap());
+        rows.add(ToggleRow(
+          settingsStyle: true,
+          label: 'Friends online',
+          title: 'Friends online',
+          detail: 'Tell when Steam friends come online or start a game while '
+              'you use Tintcade.',
+          checked: config.friendNotices,
+          onChanged: (value) {
+            change(config.copyWith(friendNotices: value));
+          },
+        ));
+        rows.add(gap());
+        rows.add(ToggleRow(
+          settingsStyle: true,
+          label: 'Wishlist offers',
+          title: 'Wishlist offers',
+          detail: 'Tell when a game on your Steam wishlist gets cheaper.',
+          checked: config.wishNotices,
+          onChanged: (value) {
+            change(config.copyWith(wishNotices: value));
+          },
+        ));
+      }
+      rows.add(heading('What Tintcade shows'));
+      for (final MapEntry(key: kind, value: (name, example))
+          in noticeKinds.entries) {
+        rows.add(ToggleRow(
+          settingsStyle: true,
+          label: name,
+          title: name,
+          detail: example,
+          checked: !config.mutedNotices.contains(kind),
+          onChanged: (on) => change(config.copyWith(mutedNotices: [
+            for (final other in noticeKinds.keys)
+              if (other == kind ? !on : config.mutedNotices.contains(other))
+                other,
+          ])),
+        ));
+        rows.add(gap());
+      }
+      if (config.stores.contains('Steam')) {
+        rows.add(heading('What Steam tells you about'));
+        rows.add(const SteamNoticeRows());
+      }
+    } else if (_tab == 'controllers') {
+      rows.add(ControllerRows(steam: config.stores.contains('Steam')));
+    } else if (_tab == 'recording') {
+      rows.add(const RecordingSettings());
+    } else if (_tab == 'accessibility') {
+      final appearance = config.appearance;
+      void set(AppearanceConfig next) =>
+          change(config.copyWith(appearance: next));
+      for (final (label, sizes, value, next) in [
+        (
+          'Size of the window and everything in it',
+          uiScales,
+          appearance.scale,
+          (int size) => appearance.copyWith(scale: size),
+        ),
+        (
+          'Size of Big Picture',
+          uiScales,
+          appearance.bigScale,
+          (int size) => appearance.copyWith(bigScale: size),
+        ),
+        (
+          'Size of text',
+          textSizes,
+          appearance.textSize,
+          (int size) => appearance.copyWith(textSize: size),
+        ),
+      ]) {
+        rows.add(Choice(
+          label: label,
+          options: [for (final size in sizes) '$size%'],
+          value: '$value%',
+          onChange: (text) =>
+              set(next(int.parse(text.substring(0, text.length - 1)))),
+        ));
+        rows.add(gap());
+      }
+      rows.add(ToggleRow(
+        settingsStyle: true,
+        label: 'High contrast',
+        title: 'High contrast',
+        detail: 'Black or white behind everything, clearer text, and lines '
+            'that are easy to see.',
+        checked: appearance.highContrast,
+        onChanged: (on) => set(appearance.copyWith(highContrast: on)),
+      ));
+      rows.add(gap());
+      rows.add(ToggleRow(
+        settingsStyle: true,
+        label: 'Reduce motion',
+        title: 'Reduce motion',
+        detail: 'Pages and pictures change at once. It is also so when your '
+            'system asks for it.',
+        checked: appearance.reduceMotion,
+        onChanged: (on) => set(appearance.copyWith(reduceMotion: on)),
+      ));
+    } else if (_tab == 'assistant') {
+      final assistant = config.assistant;
+      final service = assistantServices
+          .where((item) => item.id == assistant.service)
+          .firstOrNull;
+      void save(AssistantConfig value) =>
+          change(config.copyWith(assistant: value));
+      rows.add(Choice(
+        label: 'AI in the game overlay',
+        options: ['Off', for (final item in assistantServices) item.name],
+        value: service?.name ?? 'Off',
+        onChange: (name) => save(AssistantConfig(
+          service: assistantServices
+                  .where((item) => item.name == name)
+                  .firstOrNull
+                  ?.id ??
+              'off',
+        )),
+      ));
+      rows.add(gap());
+      rows.add(SettingRow(
+        padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+        child: LinkText(
+          switch (service?.id) {
+            'gemini' =>
+              'F10 takes a picture of the game and asks Gemini about it. Your questions and pictures go to Google, which uses them to improve its products when the key is a free one.',
+            'ollama' =>
+              'F10 takes a picture of the game and asks a model on this computer about it. Nothing leaves it. Install Ollama from ollama.com and get the model first. It needs a lot of memory while it answers.',
+            'other' =>
+              'F10 takes a picture of the game and asks the service below about it. It has to understand the chat completions format and, for pictures, have a model that sees.',
+            _ =>
+              'Ask about the game you are playing without leaving it. Off until you choose who answers.',
+          },
+          style: gs(14, lineHeight: 20 / 14, color: C.onSurfaceVariant),
+        ),
+      ));
+      if (service != null) {
+        if (service.id == 'other') {
+          rows.add(gap());
+          rows.add(_TextRow(
+            title: 'Address',
+            detail: 'Starts with https, or with http inside your own network.',
+            hint: 'https://example.com/v1',
+            value: assistant.address,
+            onSave: (value) => save(assistant.copyWith(address: value)),
+          ));
+        }
+        if (service.id != 'ollama') {
+          rows.add(gap());
+          rows.add(_TextRow(
+            key: ValueKey('${service.id} key'),
+            title: 'Key',
+            detail: service.id == 'gemini'
+                ? 'Get a free one at aistudio.google.com/apikey.'
+                : 'Leave it empty when the service needs none.',
+            hint: '${service.name} API key',
+            value: assistant.key,
+            secret: true,
+            onSave: (value) => save(assistant.copyWith(key: value)),
+          ));
+        }
+        rows.add(gap());
+        rows.add(_TextRow(
+          key: ValueKey('${service.id} model'),
+          title: 'Model',
+          detail: service.model.isEmpty
+              ? 'The name the service has for it.'
+              : 'Leave it empty for ${service.model}.',
+          hint: service.model.isEmpty ? 'Model' : service.model,
+          value: assistant.model,
+          onSave: (value) => save(assistant.copyWith(model: value)),
+        ));
+      }
     } else {
       rows.add(ToggleRow(
         settingsStyle: true,
@@ -509,6 +838,20 @@ class _SettingsViewState extends State<SettingsView>
       rows.add(gap());
       rows.add(ToggleRow(
         settingsStyle: true,
+        label: 'Keep in system tray',
+        title: 'Keep in system tray',
+        detail: 'Closing the window leaves a small icon that opens Tintcade '
+            'again. Games and downloads go on.',
+        checked: config.startup.minimizeToTray,
+        onChanged: (value) {
+          change(config.copyWith(
+            startup: config.startup.copyWith(minimizeToTray: value),
+          ));
+        },
+      ));
+      rows.add(gap());
+      rows.add(ToggleRow(
+        settingsStyle: true,
         label: 'Start in Big Picture',
         title: 'Start in Big Picture',
         detail: 'Open straight into couch mode.',
@@ -517,12 +860,49 @@ class _SettingsViewState extends State<SettingsView>
           change(config.copyWith(startInBigPicture: value));
         },
       ));
+      rows.add(gap());
+      rows.add(ToggleRow(
+        settingsStyle: true,
+        label: 'Big Art Mode',
+        title: 'Big Art Mode',
+        detail: 'The home page of Big Picture shows the art of the chosen '
+            'game in full.',
+        checked: config.bigArt,
+        onChanged: (value) => change(config.copyWith(bigArt: value)),
+      ));
+      rows.add(gap());
+      String wait(int minutes) =>
+          minutes == 0 ? 'Never' : 'After $minutes minutes';
+      rows.add(Choice(
+        label: 'Big Picture screensaver',
+        options: [
+          for (final minutes in {0, 5, 10, 20, 30, config.screensaver})
+            wait(minutes),
+        ],
+        value: wait(config.screensaver),
+        onChange: (label) => change(config.copyWith(
+          screensaver: [0, 5, 10, 20, 30, config.screensaver]
+              .firstWhere((minutes) => wait(minutes) == label),
+        )),
+      ));
+      rows.add(gap());
+      rows.add(const PluginsRow());
+      rows.add(gap());
+      rows.add(AppUpdateRow(
+        on: config.checkUpdates,
+        onChanged: (value) {
+          change(config.copyWith(checkUpdates: value));
+          appUpdates.begin(enabled: value);
+        },
+      ));
+      rows.add(gap());
+      rows.add(const ReportRow());
     }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
+        CssText(
           'Settings',
           style: gs(32,
               weight: 500,
@@ -610,7 +990,7 @@ class _SteamLaunchSettingsPanelState
     if (_loading) {
       return SettingRow(
         padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
-        child: Text(
+        child: CssText(
           'Loading Steam games…',
           style: gs(15, color: C.onSurfaceVariant),
         ),
@@ -623,12 +1003,12 @@ class _SteamLaunchSettingsPanelState
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
+            CssText(
               'Steam launch settings',
               style: gs(16, weight: 500, lineHeight: 22 / 16),
             ),
             const SizedBox(height: 2),
-            Text(
+            CssText(
               'No installed Steam games found.',
               style: gs(14, lineHeight: 20 / 14, color: C.onSurfaceVariant),
             ),
@@ -649,12 +1029,12 @@ class _SteamLaunchSettingsPanelState
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
+              CssText(
                 'Steam launch settings',
                 style: gs(16, weight: 500, lineHeight: 22 / 16),
               ),
               const SizedBox(height: 2),
-              Text(
+              CssText(
                 'Change Proton and launch options for an installed Steam game.',
                 style: gs(14, lineHeight: 20 / 14, color: C.onSurfaceVariant),
               ),
@@ -685,26 +1065,79 @@ class _SteamLaunchSettingsPanelState
   }
 }
 
-class _SteamGridDbRow extends StatefulWidget {
-  const _SteamGridDbRow({required this.apiKey, required this.onSave});
+class _GraphicsCardRow extends StatefulWidget {
+  const _GraphicsCardRow();
 
-  final String apiKey;
+  @override
+  State<_GraphicsCardRow> createState() => _GraphicsCardRowState();
+}
+
+class _GraphicsCardRowState extends State<_GraphicsCardRow> {
+  late bool _on = graphicsCardFile().existsSync();
+
+  Future<void> _set(bool on) async {
+    final file = graphicsCardFile();
+    try {
+      if (on) {
+        await file.create(recursive: true);
+      } else if (await file.exists()) {
+        await file.delete();
+      }
+    } on FileSystemException catch (error) {
+      notifications.notify(
+        title: 'Could not change how Tintcade draws',
+        body: errorText(error),
+        icon: 'error',
+      );
+      return;
+    }
+    if (mounted) setState(() => _on = on);
+  }
+
+  @override
+  Widget build(BuildContext context) => ToggleRow(
+        settingsStyle: true,
+        label: 'Draw with the graphics card',
+        title: 'Draw with the graphics card',
+        detail: 'Smoother on fast screens, but Tintcade takes about twice the '
+            'memory. Changes when you start it again.',
+        checked: _on,
+        onChanged: _set,
+      );
+}
+
+class _TextRow extends StatefulWidget {
+  const _TextRow({
+    super.key,
+    required this.title,
+    required this.detail,
+    required this.hint,
+    required this.value,
+    required this.onSave,
+    this.secret = false,
+  });
+
+  final String title;
+  final String detail;
+  final String hint;
+  final String value;
+  final bool secret;
   final ValueChanged<String> onSave;
 
   @override
-  State<_SteamGridDbRow> createState() => _SteamGridDbRowState();
+  State<_TextRow> createState() => _TextRowState();
 }
 
-class _SteamGridDbRowState extends State<_SteamGridDbRow> {
+class _TextRowState extends State<_TextRow> {
   late final TextEditingController _controller =
-      TextEditingController(text: widget.apiKey);
+      TextEditingController(text: widget.value);
 
   @override
-  void didUpdateWidget(covariant _SteamGridDbRow oldWidget) {
+  void didUpdateWidget(covariant _TextRow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.apiKey != widget.apiKey &&
-        _controller.text.trim() != widget.apiKey) {
-      _controller.text = widget.apiKey;
+    if (oldWidget.value != widget.value &&
+        _controller.text.trim() != widget.value) {
+      _controller.text = widget.value;
     }
   }
 
@@ -716,24 +1149,24 @@ class _SteamGridDbRowState extends State<_SteamGridDbRow> {
 
   void _save() {
     final key = _controller.text.trim();
-    if (key == widget.apiKey) return;
+    if (key == widget.value) return;
     widget.onSave(key);
   }
 
   @override
   Widget build(BuildContext context) {
-    final dirty = _controller.text.trim() != widget.apiKey;
+    final dirty = _controller.text.trim() != widget.value;
     return SettingRow(
       padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('SteamGridDB artwork',
+          CssText(widget.title,
               style: gs(16, weight: 500, lineHeight: 22 / 16)),
           const SizedBox(height: 2),
           LinkText(
-            'Paste your SteamGridDB API key to pick covers and backgrounds from SteamGridDB. Get a key at steamgriddb.com/profile/preferences.',
+            widget.detail,
             style: gs(14, lineHeight: 20 / 14, color: C.onSurfaceVariant),
           ),
           const SizedBox(height: 10),
@@ -742,10 +1175,11 @@ class _SteamGridDbRowState extends State<_SteamGridDbRow> {
               Expanded(
                 child: TextField(
                   controller: _controller,
+                  obscureText: widget.secret,
                   style: gs(15, color: C.onSurface),
                   cursorColor: C.primary,
                   decoration: InputDecoration(
-                    hintText: 'SteamGridDB API key',
+                    hintText: tr(widget.hint),
                     hintStyle: gs(15, color: C.onSurfaceVariant),
                     filled: true,
                     fillColor: C.surfaceContainerLow,
@@ -754,11 +1188,11 @@ class _SteamGridDbRowState extends State<_SteamGridDbRow> {
                         horizontal: 12, vertical: 10),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(S.s),
-                      borderSide: const BorderSide(color: C.outline, width: 1),
+                      borderSide: BorderSide(color: C.outline, width: 1),
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(S.s),
-                      borderSide: const BorderSide(color: C.primary, width: 2),
+                      borderSide: BorderSide(color: C.primary, width: 2),
                     ),
                   ),
                   onChanged: (_) => setState(() {}),

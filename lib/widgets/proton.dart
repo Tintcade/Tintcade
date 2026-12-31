@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../platform.dart' show openExternalUrl;
+import '../css.dart';
+import '../pages/reader.dart';
 import '../protondb.dart';
 import '../tokens.dart';
 import 'icons.dart';
@@ -69,12 +70,14 @@ class ProtonBadge extends StatelessWidget {
   final int appid;
 
   @override
-  Widget build(BuildContext context) => ProtonRatingBuilder(
+  Widget build(BuildContext context) => css.hidden('proton-badge')
+      ? const SizedBox.shrink()
+      : ProtonRatingBuilder(
         appid: appid,
         builder: (context, rating) => Semantics(
-          label: 'ProtonDB: ${rating.label}. ${rating.meaning}.',
+          label: tr('ProtonDB: ${rating.label}. ${rating.meaning}.'),
           excludeSemantics: true,
-          child: Container(
+          child: CssBox('proton-badge',
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
               color: C.surfaceContainerHigh,
@@ -84,7 +87,7 @@ class ProtonBadge extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               spacing: 6,
               children: [
-                Container(
+                CssBox('proton-dot',
                   width: 8,
                   height: 8,
                   decoration: BoxDecoration(
@@ -92,7 +95,7 @@ class ProtonBadge extends StatelessWidget {
                     shape: BoxShape.circle,
                   ),
                 ),
-                Text(
+                CssText(
                   rating.label,
                   style: gs(12,
                       weight: 500, lineHeight: 16 / 12, color: C.onSurface),
@@ -110,19 +113,21 @@ class ProtonChip extends StatelessWidget {
   final int appid;
 
   @override
-  Widget build(BuildContext context) => ProtonRatingBuilder(
+  Widget build(BuildContext context) => css.hidden('proton-chip')
+      ? const SizedBox.shrink()
+      : ProtonRatingBuilder(
         appid: appid,
         builder: (context, rating) {
-          final color = _tierColors[rating.tier] ?? C.onSurface;
+          final color = readable(_tierColors[rating.tier] ?? C.onSurface);
           final reports = rating.reports == 1 ? '1 report' : '${rating.reports} reports';
           final description = 'ProtonDB · ${rating.meaning} · $reports';
-          return Tooltip(
+          return CssTip(
             message: description,
             child: Pressable(
-              onTap: () => openExternalUrl(protonDbUrl(appid)),
+              onTap: () => openInside(context, protonDbUrl(appid)),
               semanticLabel: '${rating.label}. $description. Open ProtonDB',
               focusRadius: S.full,
-              builder: (context, state) => Container(
+              builder: (context, state) => CssBox('proton-chip',
                 height: 32,
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 decoration: BoxDecoration(
@@ -136,7 +141,7 @@ class ProtonChip extends StatelessWidget {
                     'bronze' => 'error',
                     _ => 'check',
                   }, size: 16, color: color),
-                  Text(rating.label, style: gs(14, weight: 600, color: color)),
+                  CssText(rating.label, style: gs(14, weight: 600, color: color)),
                 ]),
               ),
             ),

@@ -1,8 +1,8 @@
-import 'dart:async';
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../big_picture/pad.dart';
+import '../css.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'toggle.dart';
@@ -30,19 +30,19 @@ class BigPictureStep extends StatefulWidget {
 class _BigPictureStepState extends State<BigPictureStep> {
   bool _testing = false;
   String _status = '';
-  Timer? _timer;
 
   @override
   void didUpdateWidget(covariant BigPictureStep oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if ((!widget.active || !_testing) && _timer != null) {
-      _stopTest();
+    if (!widget.active && _testing) {
+      pads.ignore(_onPad);
+      _testing = false;
     }
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    pads.ignore(_onPad);
     super.dispose();
   }
 
@@ -51,22 +51,26 @@ class _BigPictureStepState extends State<BigPictureStep> {
       _testing = true;
       _status = 'Connect a controller and press a button.';
     });
-    _timer?.cancel();
-    _timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
-      if (mounted && _status != 'Connect a controller and press a button.') {
-        setState(() => _status = 'Connect a controller and press a button.');
-      }
-    });
+    pads.listen(_onPad);
+  }
+
+  void _onPad(PadKey key) {
+    const names = {
+      PadKey.west: 'Left button',
+      PadKey.north: 'Top button',
+      PadKey.l1: 'Left shoulder',
+      PadKey.r1: 'Right shoulder',
+      PadKey.l2: 'Left trigger',
+      PadKey.r2: 'Right trigger',
+    };
+    final pressed = names[key] ??
+        '${key.name[0].toUpperCase()}${key.name.substring(1)}';
+    setState(() => _status = '${pads.name} works. Pressed: $pressed');
   }
 
   void _stopTest() {
-    _timer?.cancel();
-    _timer = null;
-    if (mounted) {
-      setState(() => _testing = false);
-    } else {
-      _testing = false;
-    }
+    pads.ignore(_onPad);
+    setState(() => _testing = false);
   }
 
   @override
@@ -93,7 +97,7 @@ class _BigPictureStepState extends State<BigPictureStep> {
           ),
         if (_testing) ...[
           const SizedBox(height: 8),
-          Text(_status, style: gs(13.33, color: C.onSurfaceVariant)),
+          CssText(_status, style: gs(13.33, color: C.onSurfaceVariant)),
         ],
         const SizedBox(height: 8),
         _VolumeControl(
@@ -163,8 +167,8 @@ class _VolumeControlState extends State<_VolumeControl> {
         children: [
           Row(
             children: [
-              Expanded(child: Text('Sound volume', style: gs(16))),
-              Text(
+              Expanded(child: CssText('Sound volume', style: gs(16))),
+              CssText(
                 '${widget.volume}%',
                 style: gs(16, weight: 500, color: C.primary).copyWith(
                   fontFeatures: const [FontFeature.tabularFigures()],
@@ -198,7 +202,7 @@ class _RowFocusPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final rect = Rect.fromLTWH(-3.5, -3.5, size.width + 7, size.height + 7);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, const Radius.circular(S.l + 2)),
+      RRect.fromRectAndRadius(rect, Radius.circular(S.l + 2)),
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2
@@ -247,7 +251,7 @@ class _VolumeSliderState extends State<_VolumeSlider> {
   Widget build(BuildContext context) {
     return Semantics(
       slider: true,
-      label: widget.semanticLabel,
+      label: tr(widget.semanticLabel),
       value: '${widget.volume}%',
       child: FocusableActionDetector(
         focusNode: _focusNode,
@@ -327,7 +331,7 @@ class _VolumeSliderState extends State<_VolumeSlider> {
                         top: 20,
                         width: filled,
                         height: 8,
-                        child: DecoratedBox(
+                        child: CssBox('volume-track',
                           decoration: BoxDecoration(
                             color: C.primary,
                             borderRadius: const BorderRadius.only(
@@ -345,7 +349,7 @@ class _VolumeSliderState extends State<_VolumeSlider> {
                         top: 20,
                         width: unfilled,
                         height: 8,
-                        child: DecoratedBox(
+                        child: CssBox('volume-fill',
                           decoration: BoxDecoration(
                             color: C.outlineVariant,
                             borderRadius: const BorderRadius.only(
@@ -362,7 +366,7 @@ class _VolumeSliderState extends State<_VolumeSlider> {
                       top: 8,
                       width: 4,
                       height: 32,
-                      child: DecoratedBox(
+                      child: CssBox('volume-handle',
                         decoration: BoxDecoration(
                           color: C.primary,
                           borderRadius: BorderRadius.circular(2),

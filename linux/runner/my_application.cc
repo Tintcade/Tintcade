@@ -1,19 +1,99 @@
 #include "my_application.h"
 
+#include "idle_memory.h"
+
+#include <dirent.h>
+#include <dlfcn.h>
 #include <malloc.h>
+#include <unistd.h>
 #include <flutter_linux/flutter_linux.h>
 #include <gtk/gtk.h>
 
+#include <cstdlib>
+#include <fstream>
+#include <string>
+
+#include "app_bus.h"
+#include "big_picture.h"
 #include "flutter/generated_plugin_registrant.h"
+#include "open_files.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   GtkWindow* window;
   FlMethodChannel* channel;
+  // Whether closing the window leaves an icon in the system tray.
+  gboolean tray;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+// The library that picks the graphics driver loads all of them to look for
+// screens. With only an NVIDIA card, Mesa and its compiler are 30 MB for nothing.
+static void load_only_needed_driver() {
+  constexpr char kChoice[] = "__EGL_VENDOR_LIBRARY_FILENAMES";
+  constexpr char kNvidia[] = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json";
+  if (getenv(kChoice) != nullptr || access(kNvidia, R_OK) != 0 ||
+      access("/proc/driver/nvidia/version", R_OK) != 0) {
+    return;
+  }
+  DIR* cards = opendir("/sys/class/drm");
+  if (cards == nullptr) return;
+  bool only = true, any = false;
+  while (const dirent* card = readdir(cards)) {
+    const std::string name = card->d_name;
+    if (name.compare(0, 4, "card") != 0 || name.find('-') != std::string::npos) {
+      continue;
+    }
+    std::string vendor;
+    std::ifstream("/sys/class/drm/" + name + "/device/vendor") >> vendor;
+    any = true;
+    only = only && vendor == "0x10de";
+  }
+  closedir(cards);
+  if (!any || !only) return;
+  void* egl = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_GLOBAL);
+  if (egl == nullptr) return;
+  using Query = const char* (*)(void*, int);
+  const auto query = reinterpret_cast<Query>(dlsym(egl, "eglQueryString"));
+  if (query == nullptr) return;
+  // It chooses once, on the first question. Games must not get to see this.
+  setenv(kChoice, kNvidia, 1);
+  constexpr int kExtensions = 0x3055;
+  query(nullptr, kExtensions);
+  unsetenv(kChoice);
+}
+
+// Drivers for graphics cards take more memory than all of Tintcade, 60 MB with
+// NVIDIA. The processor draws a window of this size in time as well, unless it
+// is on a screen with many more pixels. The user can choose the card.
+static bool draws_with_card() {
+  g_autofree gchar* chosen = g_build_filename(g_get_user_config_dir(), "Tintcade",
+                                              "draw-with-graphics-card", nullptr);
+  if (g_file_test(chosen, G_FILE_TEST_EXISTS)) return true;
+  GdkDisplay* display = gdk_display_get_default();
+  for (int i = 0; i < gdk_display_get_n_monitors(display); ++i) {
+    if (gdk_monitor_get_scale_factor(gdk_display_get_monitor(display, i)) > 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static FlView* new_view(FlDartProject* project) {
+  constexpr char kRenderer[] = "FLUTTER_LINUX_RENDERER";
+  // GTK loads it in any case.
+  load_only_needed_driver();
+  if (g_getenv(kRenderer) != nullptr || draws_with_card()) return fl_view_new(project);
+  // Impeller only draws with a card.
+  fl_dart_project_set_enable_impeller(project, FALSE);
+  // It is only read here. Games must not get to see it.
+  g_setenv(kRenderer, "software", TRUE);
+  FlView* view = fl_view_new(project);
+  g_unsetenv(kRenderer);
+  return view;
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
@@ -45,7 +125,8 @@ static void pick_file_response(GtkNativeDialog* dialog,
   g_free(request);
 }
 
-static void handle_pick_file(MyApplication* self, FlMethodCall* method_call) {
+static void handle_pick_file(MyApplication* self, FlMethodCall* method_call,
+                             GtkFileChooserAction action) {
   FlValue* args = fl_method_call_get_args(method_call);
   const gchar* title = "Choose file";
   if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
@@ -55,7 +136,7 @@ static void handle_pick_file(MyApplication* self, FlMethodCall* method_call) {
     }
   }
   GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
-      title, self->window, GTK_FILE_CHOOSER_ACTION_OPEN, "_Open", "_Cancel");
+      title, self->window, action, "_Open", "_Cancel");
   if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
     FlValue* extensions = fl_value_lookup_string(args, "extensions");
     if (extensions != nullptr &&
@@ -92,10 +173,139 @@ static gpointer release_memory(gpointer) {
   return nullptr;
 }
 
+static gpointer set_memory_aside(gpointer) {
+  give_back_memory();
+  return nullptr;
+}
+
 // It can take some milliseconds, which would show in animations.
 static gboolean release_memory_in_background(gpointer) {
   g_thread_unref(g_thread_new("trim", release_memory, nullptr));
   return G_SOURCE_REMOVE;
+}
+
+static void tell_dart(MyApplication* self, const char* what,
+                      FlValue* argument = nullptr) {
+  if (self->channel != nullptr) {
+    fl_method_channel_invoke_method(self->channel, what, argument, nullptr,
+                                    nullptr, nullptr);
+  }
+}
+
+static bool name_exists(GDBusConnection* bus, const char* name) {
+  g_autoptr(GVariant) answer = g_dbus_connection_call_sync(
+      bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+      "org.freedesktop.DBus", "NameHasOwner", g_variant_new("(s)", name),
+      G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NONE, 500, nullptr, nullptr);
+  gboolean exists = FALSE;
+  if (answer != nullptr) g_variant_get(answer, "(b)", &exists);
+  return exists;
+}
+
+// Starts the icon, which is a program of its own, or ends it. False when there
+// is no tray to show it in.
+static bool set_tray(MyApplication* self, bool on, const gchar* open_label,
+                     const gchar* quit_label) {
+  self->tray = FALSE;
+  g_autoptr(GDBusConnection) bus =
+      g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+  if (bus == nullptr) return false;
+  if (!on) {
+    g_dbus_connection_call(bus, kTrayName, kTrayPath, kTrayName, "Quit", nullptr,
+                           nullptr, G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, nullptr,
+                           nullptr, nullptr);
+    return true;
+  }
+  if (!name_exists(bus, "org.kde.StatusNotifierWatcher")) return false;
+  self->tray = TRUE;
+  if (name_exists(bus, kTrayName)) return true;
+  g_autofree gchar* self_path = g_file_read_link("/proc/self/exe", nullptr);
+  if (self_path == nullptr) return false;
+  g_autofree gchar* directory = g_path_get_dirname(self_path);
+  g_autofree gchar* program =
+      g_build_filename(directory, "libexec", "tintcade-tray", nullptr);
+  gchar* arguments[] = {program, self_path, const_cast<gchar*>(open_label),
+                        const_cast<gchar*>(quit_label), nullptr};
+  self->tray = g_spawn_async("/", arguments, nullptr, G_SPAWN_DEFAULT, nullptr,
+                             nullptr, nullptr, nullptr);
+  return self->tray;
+}
+
+// Without its icon nobody could bring the window back.
+static bool tray_is_there(MyApplication* self) {
+  if (!self->tray) return false;
+  g_autoptr(GDBusConnection) bus =
+      g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+  return bus != nullptr && name_exists(bus, kTrayName) &&
+         name_exists(bus, "org.kde.StatusNotifierWatcher");
+}
+
+static gboolean window_closed(GtkWidget* window, GdkEvent*, gpointer data) {
+  MyApplication* self = MY_APPLICATION(data);
+  if (!tray_is_there(self)) return FALSE;
+  gtk_widget_hide(window);
+  // It quits as soon as nothing needs it any more.
+  tell_dart(self, "windowClosed");
+  return TRUE;
+}
+
+static void bus_method_call(GDBusConnection*, const gchar*, const gchar*,
+                            const gchar*, const gchar* method,
+                            GVariant* arguments, GDBusMethodInvocation* invocation, gpointer data) {
+  MyApplication* self = MY_APPLICATION(data);
+  g_dbus_method_invocation_return_value(invocation, nullptr);
+  if (g_strcmp0(method, "Quit") == 0) {
+    tell_dart(self, "quit");
+  } else if (self->window != nullptr) {
+    tell_dart(self, "windowShown");
+    gtk_widget_show(GTK_WIDGET(self->window));
+    gtk_window_present(self->window);
+    if (g_strcmp0(method, "Play") == 0) {
+      const gchar* game = nullptr;
+      g_variant_get(arguments, "(&s)", &game);
+      g_autoptr(FlValue) value = fl_value_new_string(game);
+      tell_dart(self, "play", value);
+    }
+  }
+}
+
+static void bus_acquired(GDBusConnection* bus, const gchar*, gpointer data) {
+  static const GDBusInterfaceVTable table = {bus_method_call, nullptr, nullptr, {}};
+  g_autoptr(GDBusNodeInfo) node = g_dbus_node_info_new_for_xml(
+      "<node><interface name='dev.noxygalaxy.tintcade.App'>"
+      "<method name='Show'/><method name='Quit'/>"
+      "<method name='Play'><arg type='s' direction='in'/></method>"
+      "</interface></node>",
+      nullptr);
+  g_dbus_connection_register_object(bus, kAppPath, node->interfaces[0], &table,
+                                    data, nullptr, nullptr);
+}
+
+// The game in "--play <game>", or null.
+static const char* game_to_play(char** arguments) {
+  for (; arguments != nullptr && *arguments != nullptr; ++arguments) {
+    if (g_str_has_prefix(*arguments, "--play=")) return *arguments + 7;
+    if (g_strcmp0(*arguments, "--play") == 0) return arguments[1];
+  }
+  return nullptr;
+}
+
+// Shows the window of a Tintcade that already runs, maybe without one, and has
+// it play a game.
+static bool show_running(const char* game) {
+  g_autoptr(GDBusConnection) bus =
+      g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+  if (bus == nullptr) return false;
+  if (game != nullptr && g_utf8_validate(game, -1, nullptr)) {
+    g_autoptr(GVariant) played = g_dbus_connection_call_sync(
+        bus, kAppName, kAppPath, kAppName, "Play", g_variant_new("(s)", game),
+        nullptr, G_DBUS_CALL_FLAGS_NO_AUTO_START, 3000, nullptr, nullptr);
+    if (played != nullptr) return true;
+  }
+  g_autoptr(GVariant) answer = g_dbus_connection_call_sync(
+      bus, kAppName, kAppPath, kAppName, "Show", nullptr, nullptr,
+      G_DBUS_CALL_FLAGS_NO_AUTO_START, 3000, nullptr, nullptr);
+  return answer != nullptr;
 }
 
 static void platform_method_call(FlMethodChannel* channel,
@@ -105,10 +315,33 @@ static void platform_method_call(FlMethodChannel* channel,
   MyApplication* self = MY_APPLICATION(user_data);
   const gchar* name = fl_method_call_get_name(method_call);
   if (g_strcmp0(name, "pickFile") == 0) {
-    handle_pick_file(self, method_call);
+    handle_pick_file(self, method_call, GTK_FILE_CHOOSER_ACTION_OPEN);
+  } else if (g_strcmp0(name, "pickFolder") == 0) {
+    handle_pick_file(self, method_call, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER);
+  } else if (g_strcmp0(name, "open") == 0) {
+    open_files(self->window, method_call);
   } else if (g_strcmp0(name, "trimMemory") == 0) {
+    g_thread_unref(g_thread_new("trim", set_memory_aside, nullptr));
+    fl_method_call_respond_success(method_call, nullptr, nullptr);
+  } else if (g_strcmp0(name, "releaseMemory") == 0) {
     release_memory_in_background(nullptr);
     fl_method_call_respond_success(method_call, nullptr, nullptr);
+  } else if (g_strcmp0(name, "setTray") == 0) {
+    // What its menu says, or nothing to take it away.
+    FlValue* labels = fl_method_call_get_args(method_call);
+    const bool wanted = labels != nullptr &&
+                        fl_value_get_type(labels) == FL_VALUE_TYPE_LIST &&
+                        fl_value_get_length(labels) == 2;
+    const auto label = [labels, wanted](size_t index) -> const gchar* {
+      if (!wanted) return nullptr;
+      FlValue* text = fl_value_get_list_value(labels, index);
+      return fl_value_get_type(text) == FL_VALUE_TYPE_STRING
+                 ? fl_value_get_string(text)
+                 : "Tintcade";
+    };
+    g_autoptr(FlValue) done =
+        fl_value_new_bool(set_tray(self, wanted, label(0), label(1)));
+    fl_method_call_respond_success(method_call, done, nullptr);
   } else {
     fl_method_call_respond_not_implemented(method_call, nullptr);
   }
@@ -134,12 +367,16 @@ static void my_application_activate(GApplication* application) {
       window, nullptr, &geometry,
       static_cast<GdkWindowHints>(GDK_HINT_MIN_SIZE | GDK_HINT_MAX_SIZE));
   self->window = window;
+  // Before Flutter's own handler, which ends the app.
+  g_signal_connect(window, "delete-event", G_CALLBACK(window_closed), self);
+  g_bus_own_name(G_BUS_TYPE_SESSION, kAppName, G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE,
+                 bus_acquired, nullptr, nullptr, self, nullptr);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 
-  FlView* view = fl_view_new(project);
+  FlView* view = new_view(project);
   GdkRGBA background_color;
   gdk_rgba_parse(&background_color, "#16131b");
   fl_view_set_background_color(view, &background_color);
@@ -163,6 +400,8 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
       self->channel, platform_method_call, self, nullptr);
 
+  big_picture_register(window, messenger);
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 
   // Once the library is loaded and the start animation is over.
@@ -176,6 +415,11 @@ static gboolean my_application_local_command_line(GApplication* application,
   MyApplication* self = MY_APPLICATION(application);
   // Strip out the first argument as it is the binary name.
   self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+
+  if (show_running(game_to_play(self->dart_entrypoint_arguments))) {
+    *exit_status = 0;
+    return TRUE;
+  }
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {

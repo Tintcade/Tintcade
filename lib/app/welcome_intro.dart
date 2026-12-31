@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 
@@ -33,7 +34,7 @@ class WelcomeIntro extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Text(
+              CssText(
                 'Welcome to Tintcade',
                 textAlign: TextAlign.center,
                 style: gs(titleSize,

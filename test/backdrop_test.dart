@@ -9,7 +9,7 @@ void main() {
   ) async {
     const url =
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAJCAIAAAC0SDtlAAAAE0lEQVR4nGP4TyJgGNXwfzCEEgC7T65gO8f0tAAAAABJRU5ErkJggg==';
-    await tester.runAsync(() => ArtCache.load(url));
+    await tester.runAsync(() => ArtCache.measure(url));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     for (final window in [const Size(1280, 720), const Size(800, 600)]) {
       await tester.binding.setSurfaceSize(window);

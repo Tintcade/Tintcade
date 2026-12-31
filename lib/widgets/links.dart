@@ -1,7 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
-import '../notifications.dart';
-import '../platform.dart' show openExternalUrl;
+import '../css.dart';
+import '../pages/reader.dart';
 import '../tokens.dart';
 import 'pressable.dart';
 
@@ -29,8 +31,19 @@ class LinkText extends StatelessWidget {
     this.textAlign,
     this.maxLines,
     this.overflow = TextOverflow.clip,
-  });
+  }) : raw = false;
 
+  /// As with [CssText.raw].
+  const LinkText.raw(
+    this.text, {
+    super.key,
+    this.style,
+    this.textAlign,
+    this.maxLines,
+    this.overflow = TextOverflow.clip,
+  }) : raw = true;
+
+  final bool raw;
   final String text;
   final TextStyle? style;
   final TextAlign? textAlign;
@@ -39,6 +52,7 @@ class LinkText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final text = raw ? this.text : tr(this.text);
     final base = DefaultTextStyle.of(context).style.merge(style);
     final spans = <InlineSpan>[];
     var last = 0;
@@ -60,7 +74,7 @@ class LinkText extends StatelessWidget {
       last = end;
     }
     if (spans.isEmpty) {
-      return Text(
+      return CssText(
         text,
         style: style,
         textAlign: textAlign,
@@ -92,20 +106,10 @@ class _LinkSpan extends StatelessWidget {
   final String href;
   final TextStyle style;
 
-  Future<void> _open() async {
-    final opened = await openExternalUrl(href);
-    if (opened) return;
-    notifications.notify(
-      title: 'Link',
-      body: 'Could not open the link in your browser.',
-      icon: 'error',
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Pressable(
-      onTap: _open,
+      onTap: () => unawaited(openInside(context, href)),
       focusRadius: S.xs,
       cursor: SystemMouseCursors.click,
       semanticLabel: 'Open $label',
@@ -115,7 +119,7 @@ class _LinkSpan extends StatelessWidget {
             : state.hovered
                 ? mix(C.onSurface, 0.12, C.primary)
                 : C.primary;
-        return Text(
+        return CssText(
           label,
           style: style.copyWith(
             color: color,

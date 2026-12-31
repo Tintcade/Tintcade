@@ -1,41 +1,30 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' as ui;
-import 'dart:ui' show PlatformDispatcher;
+import 'dart:ui' show ImmutableBuffer;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../config.dart';
 import '../game_library.dart' show pickImagePath;
 import '../notifications.dart';
+import '../theme/look.dart';
 import '../tokens.dart';
 import '../widgets.dart';
-
-Future<Color> sampleImageColor(Uint8List bytes) async {
-  final codec = await ui.instantiateImageCodec(
-    bytes,
-    targetWidth: 1,
-    targetHeight: 1,
-  );
-  final frame = await codec.getNextFrame();
-  final data = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
-  frame.image.dispose();
-  codec.dispose();
-  if (data == null) throw StateError('No image data');
-  final pixels = data.buffer.asUint8List();
-  return Color.fromARGB(255, pixels[0], pixels[1], pixels[2]);
-}
 
 class AppearanceStep extends StatefulWidget {
   const AppearanceStep({
     super.key,
     required this.value,
     required this.onChange,
+    this.preview = true,
   });
 
   final AppearanceConfig value;
   final ValueChanged<AppearanceConfig> onChange;
+
+  /// Whether it shows what a library looks like in the colours.
+  final bool preview;
 
   @override
   State<AppearanceStep> createState() => _AppearanceStepState();
@@ -63,14 +52,14 @@ class _AppearanceStepState extends State<AppearanceStep> {
     }
     if (path == null) return;
     try {
-      final bytes = await File(path).readAsBytes();
-      final color = await sampleImageColor(bytes);
+      final color =
+          await pictureSeed(await ImmutableBuffer.fromFilePath(path));
+      if (color == null) throw const FormatException();
       if (!mounted || request != _latestFile) return;
-      final name = path.split(Platform.pathSeparator).last;
       _update(widget.value.copyWith(
         wallpaper: WallpaperConfig(
-          name: name,
-          color: 'rgb(${color.r}, ${color.g}, ${color.b})',
+          name: path.split(Platform.pathSeparator).last,
+          color: colorHex(color),
         ),
       ));
     } catch (_) {
@@ -98,21 +87,7 @@ class _AppearanceStepState extends State<AppearanceStep> {
   @override
   Widget build(BuildContext context) {
     final value = widget.value;
-    final darkPreview = !(value.theme == 'Light' ||
-        (value.theme == 'System' &&
-            PlatformDispatcher.instance.platformBrightness == Brightness.light));
-    final previewContainer = darkPreview ? C.surfaceContainer : const Color(0xFFF3EDF7);
-    final previewOnSurface = darkPreview ? C.onSurface : const Color(0xFF1D1B20);
-    final previewVariant = darkPreview ? C.onSurfaceVariant : const Color(0xFF49454F);
-    final previewOutline = darkPreview ? C.outlineVariant : const Color(0xFFCAC4D0);
-    final accentRaw = value.accentSource == 'Wallpaper'
-        ? value.wallpaper.color
-        : value.customColor;
-    final accent = parseCssColor(accentRaw) ?? C.primary;
-    final accentLabel = value.accentSource == 'Wallpaper'
-        ? value.wallpaper.name
-        : 'Custom accent';
-
+    final own = value.wallpaper.own;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -124,14 +99,14 @@ class _AppearanceStepState extends State<AppearanceStep> {
         ),
         const SizedBox(height: 8),
         Choice(
-          label: 'Accent source',
+          label: 'Colors',
           options: accentSources,
           value: value.accentSource,
           onChange: (accentSource) =>
               _update(value.copyWith(accentSource: accentSource)),
         ),
-        const SizedBox(height: 8),
-        if (value.accentSource == 'Wallpaper') ...[
+        if (value.accentSource == accentFromWallpaper) ...[
+          const SizedBox(height: 8),
           SettingRow(
             padding: const EdgeInsets.fromLTRB(20, 8, 8, 8),
             child: Row(
@@ -141,10 +116,12 @@ class _AppearanceStepState extends State<AppearanceStep> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text('Wallpaper image', style: gs(16)),
+                      CssText('Wallpaper', style: gs(16)),
                       const SizedBox(height: 2),
-                      Text(
-                        value.wallpaper.name,
+                      CssText(
+                        own
+                            ? value.wallpaper.name
+                            : 'The one on your desktop',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: gs(13.33, color: C.onSurfaceVariant),
@@ -153,6 +130,19 @@ class _AppearanceStepState extends State<AppearanceStep> {
                   ),
                 ),
                 const SizedBox(width: 16),
+                if (own) ...[
+                  MDButton(
+                    label: 'Use desktop',
+                    kind: MDButtonKind.text,
+                    height: 40,
+                    leadingSpace: 16,
+                    trailingSpace: 16,
+                    onTap: () => _update(value.copyWith(
+                      wallpaper: Config.defaultConfig.appearance.wallpaper,
+                    )),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 MDButton(
                   label: 'Choose image',
                   kind: MDButtonKind.tonal,
@@ -170,16 +160,17 @@ class _AppearanceStepState extends State<AppearanceStep> {
             ),
           ),
         ],
-        if (value.accentSource == 'Custom color') ...[
+        if (value.accentSource == accentCustom) ...[
+          const SizedBox(height: 8),
           SettingRow(
             padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
             cursor: SystemMouseCursors.click,
             onTap: _pickColor,
             child: Row(
               children: [
-                Expanded(child: Text('Accent color', style: gs(16))),
+                Expanded(child: CssText('Accent color', style: gs(16))),
                 const SizedBox(width: 16),
-                Container(
+                CssBox('wallpaper',
                   width: 40,
                   height: 40,
                   padding: const EdgeInsets.all(4),
@@ -187,7 +178,7 @@ class _AppearanceStepState extends State<AppearanceStep> {
                     shape: BoxShape.circle,
                     border: Border.all(color: C.outlineVariant, width: 2),
                   ),
-                  child: DecoratedBox(
+                  child: CssBox('wallpaper-shade',
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: parseCssColor(value.customColor) ?? C.primary,
@@ -198,34 +189,35 @@ class _AppearanceStepState extends State<AppearanceStep> {
             ),
           ),
         ],
-        const SizedBox(height: 8),
-        Container(
+        if (widget.preview) ...[
+          const SizedBox(height: 8),
+          CssBox('wallpaper-card',
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: previewContainer,
+            color: C.surfaceContainer,
             borderRadius: BorderRadius.circular(S.m),
-            border: Border.all(color: previewOutline, width: 1),
+            border: Border.all(color: C.outlineVariant, width: 1),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
+              CssText(
                 'Library preview',
-                style: gs(16, weight: 600, color: previewOnSurface),
+                style: gs(16, weight: 600, color: C.onSurface),
               ),
-              Text(
-                ' $accentLabel',
-                style: gs(13, color: previewVariant),
+              CssText(
+                value.accentSource,
+                style: gs(13, color: C.onSurfaceVariant),
               ),
               const SizedBox(height: 12),
               LayoutBuilder(
                 builder: (context, constraints) {
                   final tileWidth = constraints.maxWidth * 0.28;
-                  Widget tile(double opacity) => Container(
+                  Widget tile(double opacity) => CssBox('color-dot',
                         width: tileWidth,
                         height: 24,
                         decoration: BoxDecoration(
-                          color: accent.withValues(alpha: opacity),
+                          color: C.primary.withValues(alpha: opacity),
                           borderRadius: BorderRadius.circular(6),
                         ),
                       );
@@ -242,7 +234,8 @@ class _AppearanceStepState extends State<AppearanceStep> {
               ),
             ],
           ),
-        ),
+          ),
+        ],
       ],
     );
   }
@@ -311,7 +304,7 @@ class _ColorDialogState extends State<_ColorDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Accent color',
+            CssText('Accent color',
                 style: gs(20, weight: 500, color: C.onSurface)),
             const SizedBox(height: 16),
             Wrap(
@@ -324,7 +317,7 @@ class _ColorDialogState extends State<_ColorDialog> {
                     semanticLabel: swatch,
                     builder: (context, state) {
                       final selected = swatch == _color.toLowerCase();
-                      return Container(
+                      return CssBox('color-field',
                         width: 40,
                         height: 40,
                         decoration: BoxDecoration(
@@ -343,7 +336,7 @@ class _ColorDialogState extends State<_ColorDialog> {
             const SizedBox(height: 16),
             Row(
               children: [
-                Container(
+                CssBox('color-preview',
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
@@ -368,12 +361,12 @@ class _ColorDialogState extends State<_ColorDialog> {
                           horizontal: 12, vertical: 10),
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(S.s),
-                        borderSide: const BorderSide(
+                        borderSide: BorderSide(
                             color: C.outline, width: 1),
                       ),
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(S.s),
-                        borderSide: const BorderSide(
+                        borderSide: BorderSide(
                             color: C.primary, width: 2),
                       ),
                     ),

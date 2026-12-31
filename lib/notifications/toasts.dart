@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../css.dart';
 import '../easings.dart';
 import '../tokens.dart';
 import '../widgets.dart';
@@ -207,7 +208,7 @@ class _ToastTileState extends State<_ToastTile> {
               ? Duration.zero
               : const Duration(milliseconds: 200),
           curve: M.emphasized,
-          child: Container(
+          child: CssBox('toast',
             width: 340,
             padding: const EdgeInsets.fromLTRB(12, 12, 6, 12),
             decoration: BoxDecoration(
@@ -217,11 +218,11 @@ class _ToastTileState extends State<_ToastTile> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
+                CssBox('toast-icon',
                   width: 38,
                   height: 38,
                   alignment: Alignment.center,
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     color: C.primaryContainer,
                     shape: BoxShape.circle,
                   ),
@@ -236,7 +237,7 @@ class _ToastTileState extends State<_ToastTile> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
+                        CssText(
                           item.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -248,7 +249,7 @@ class _ToastTileState extends State<_ToastTile> {
                         if (item.body.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(top: 2),
-                            child: Text(
+                            child: CssText(
                               item.body,
                               maxLines: 3,
                               overflow: TextOverflow.ellipsis,
@@ -272,7 +273,7 @@ class _ToastTileState extends State<_ToastTile> {
                         : state.hovered
                             ? fade(C.onSurface, 0.08)
                             : Colors.transparent;
-                    return AnimatedContainer(
+                    return CssBox('toast-close',
                       duration: const Duration(milliseconds: 140),
                       curve: M.emphasized,
                       width: 28,
@@ -282,7 +283,7 @@ class _ToastTileState extends State<_ToastTile> {
                         color: bg,
                         shape: BoxShape.circle,
                       ),
-                      child: const SymbolIcon('close',
+                      child: SymbolIcon('close',
                           size: 18, color: C.onSurfaceVariant),
                     );
                   },

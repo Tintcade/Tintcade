@@ -41,17 +41,34 @@ StorePrice? _steamPrice(dynamic current, dynamic original, dynamic currency) {
 List<StoreSection> parseSteamFeatured(String body) {
   final root = _map(_decode(body, 'Steam'));
   const names = {
-    'specials': 'Steam specials',
-    'top_sellers': 'Steam top sellers',
-    'new_releases': 'New on Steam',
+    'specials': StoreList.specials,
+    'new_releases': StoreList.releases,
+    'top_sellers': StoreList.sellers,
+    'coming_soon': StoreList.upcoming,
   };
   return [
     for (final MapEntry(:key, :value) in names.entries)
-      StoreSection(value, 'Steam', _steamFeatured(_map(root[key])['items'])),
+      StoreSection(
+        value,
+        'Steam',
+        _steamFeatured(
+          _map(root[key])['items'],
+          soon: value == StoreList.upcoming,
+        ),
+      ),
   ];
 }
 
-List<StoreOffer> _steamFeatured(dynamic items) {
+/// The games Steam itself puts at the top of its store.
+StoreSection parseSteamSpotlight(String body) {
+  final root = _map(_decode(body, 'Steam'));
+  return StoreSection(StoreList.featured, 'Steam', _steamFeatured([
+    ..._list(root['large_capsules']),
+    ..._list(root['featured_win']),
+  ]));
+}
+
+List<StoreOffer> _steamFeatured(dynamic items, {bool soon = false}) {
   final offers = <String, StoreOffer>{};
   for (final raw in _list(items)) {
     final item = _map(raw);
@@ -66,11 +83,15 @@ List<StoreOffer> _steamFeatured(dynamic items) {
       url: steamStoreUrl(id),
       image: _string(item['header_image']) ?? wideUrl(id),
       fallbackImage: _string(item['large_capsule_image']),
-      price: _steamPrice(
-        item['final_price'],
-        item['original_price'],
-        item['currency'],
-      ),
+      large: _string(item['large_capsule_image']),
+      soon: soon,
+      price: soon
+          ? null
+          : _steamPrice(
+              item['final_price'],
+              item['original_price'],
+              item['currency'],
+            ),
     );
   }
   return offers.values.toList();
@@ -124,13 +145,52 @@ StoreGameDetails? parseSteamGame(int appid, String body) {
         ?_string(_map(genre)['description']),
     ],
     developers: developers,
-    screenshots: [
-      for (final shot in _list(data['screenshots']))
-        ?_string(_map(shot)['path_thumbnail']),
-    ],
+    publishers: _strings(data['publishers']),
     releaseDate: _string(release['date']) ?? '',
+    soon: release['coming_soon'] == true,
     metacritic: _whole(_map(data['metacritic'])['score']),
+    features: [
+      for (final entry in _list(data['categories']).map(_map))
+        if ((_whole(entry['id']), _string(entry['description']))
+            case (final id?, final name?))
+          (id: id, name: name),
+    ],
+    languages: _languages(_string(data['supported_languages']) ?? ''),
+    addons: [for (final id in _list(data['dlc'])) ?_whole(id)],
+    achievements: _whole(_map(data['achievements'])['total']) ?? 0,
+    website: _string(data['website']) ?? '',
   );
+}
+
+/// "English<strong>*</strong>, French<br>…", where the star means it is spoken.
+List<(String, bool)> _languages(String html) => [
+      for (final part in html.split(RegExp(r'<br\s*/?>')).first.split(','))
+        if (cleanDescription(part).replaceAll('*', '').trim() case final name
+            when name.isNotEmpty)
+          (name, part.contains('*')),
+    ];
+
+/// The long texts are not read from here, and not worth remembering.
+String _lessOfGame(int appid, String body) {
+  final entry = _map(_map(_decode(body, 'Steam'))['$appid']);
+  final data = _map(entry['data']);
+  return jsonEncode({
+    '$appid': {
+      'success': entry['success'],
+      if (data.isNotEmpty)
+        'data': {
+          for (final key in const [
+            'name', 'header_image', 'is_free', 'price_overview', //
+            'short_description', 'genres', 'developers', 'publishers',
+            'release_date', 'metacritic', 'categories', 'supported_languages',
+            'dlc', 'website',
+          ])
+            key: ?data[key],
+          if (_map(data['achievements'])['total'] case final total?)
+            'achievements': {'total': total},
+        },
+    },
+  });
 }
 
 String _epicUrl(Map<String, dynamic> item) {
@@ -154,6 +214,7 @@ String _epicUrl(Map<String, dynamic> item) {
 
 StoreOffer? _epicOffer(
   dynamic raw, {
+  DateTime? now,
   DateTime? freeUntil,
   DateTime? freeFrom,
 }) {
@@ -168,6 +229,8 @@ StoreOffer? _epicOffer(
   final total = _map(_map(item['price'])['totalPrice']);
   final current = _whole(total['discountPrice']);
   final currency = _string(total['currencyCode']);
+  final soon =
+      now != null && (_date(item['releaseDate'])?.isAfter(now) ?? false);
   final description = _string(item['description']) ?? '';
   return StoreOffer(
     store: 'Epic',
@@ -181,7 +244,16 @@ StoreOffer? _epicOffer(
           images['OfferImageTall'],
       960,
     ),
-    price: current == null || currency == null
+    large: epicArt(
+      images['OfferImageWide'] ??
+          images['DieselStoreFrontWide'] ??
+          images['Thumbnail'],
+      1280,
+    ),
+    tall: epicArt(images['OfferImageTall'], 480),
+    soon: soon,
+    // Until it has a price, Epic says that it costs nothing.
+    price: current == null || currency == null || soon && current == 0
         ? null
         : StorePrice(
             current: current,
@@ -206,8 +278,8 @@ List<dynamic> _epicElements(String body) {
   return _list(search['elements']);
 }
 
-List<StoreOffer> parseEpicSearch(String body) =>
-    [for (final item in _epicElements(body)) ?_epicOffer(item)];
+List<StoreOffer> parseEpicSearch(String body, {DateTime? now}) =>
+    [for (final item in _epicElements(body)) ?_epicOffer(item, now: now)];
 
 /// Giveaways that are running now, followed by the announced ones.
 List<StoreOffer> parseEpicFreeGames(String body, DateTime now) {
@@ -246,4 +318,17 @@ List<StoreOffer> parseEpicFreeGames(String body, DateTime now) {
     if (offer != null) (active ? running : upcoming).add(offer);
   }
   return [...running, ...upcoming];
+}
+
+/// Reads CheapShark's page about one game. Its amounts are US dollars.
+LowestPrice? parseLowestPrice(Map<String, dynamic> game) {
+  final lowest = _map(game['cheapestPriceEver']);
+  final dollars = double.tryParse('${lowest['price']}');
+  final time = int.tryParse('${lowest['date']}');
+  if (dollars == null || dollars < 0 || time == null || time <= 0) return null;
+  final cents = (dollars * 100).round();
+  return (
+    day: DateTime.fromMillisecondsSinceEpoch(time * 1000, isUtc: true),
+    price: StorePrice(current: cents, original: cents, currency: 'USD'),
+  );
 }

@@ -4,6 +4,9 @@ part of 'store_install.dart';
 const _steamUpdateRequired = 2;
 const _steamUpdateStarted = 1024;
 
+// AutoUpdateBehavior
+const _onLaunch = 1;
+
 /// Has Steam install a game without its interface or another sign-in: with
 /// Steam closed the game is put on its list, and Steam downloads what is on
 /// there when it starts.
@@ -17,6 +20,9 @@ class SteamQueueInstall extends StoreInstall {
     this.interval = const Duration(seconds: 1),
     this.answerTimeout = const Duration(minutes: 10),
   });
+
+  /// When the user wants a paused game updated, as pausing uses that setting.
+  static final _wanted = <int, int>{};
 
   static Future<SteamQueueInstall> prepare(Game game, Directory library) async {
     final root = await currentSteamRoot();
@@ -75,12 +81,19 @@ class SteamQueueInstall extends StoreInstall {
         );
     final flags =
         _steamUpdateRequired | (download ? _steamUpdateStarted : 0);
+    final now =
+        int.tryParse(parseSteamManifest(text)['AutoUpdateBehavior'] ?? '') ?? 0;
+    if (!download && now != _onLaunch) _wanted[_appid] = now;
+    // "Only when I play it" would keep Steam from downloading it now.
+    final behavior = !download
+        ? _onLaunch
+        : now == _onLaunch
+            ? _wanted.remove(_appid) ?? 0
+            : now;
     final changed = File('${_manifest.path}.tintcade');
     await changed.parent.create(recursive: true);
     await changed.writeAsString(
-      // Otherwise "only update when I launch it".
-      put(put(text, 'StateFlags', flags), 'AutoUpdateBehavior',
-          download ? 0 : 1),
+      put(put(text, 'StateFlags', flags), 'AutoUpdateBehavior', behavior),
       flush: true,
     );
     await changed.rename(_manifest.path);
@@ -109,7 +122,9 @@ class SteamQueueInstall extends StoreInstall {
     onProgress();
     final before = await _read();
     if (_stopped) return null;
-    if (before == null || before['AutoUpdateBehavior'] == '1') {
+    if (before == null ||
+        before['AutoUpdateBehavior'] == '$_onLaunch' &&
+            before['StateFlags'] != '4') {
       await _whileClosed(() => _write(download: true));
     } else {
       await startSteam();

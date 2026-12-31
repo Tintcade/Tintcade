@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../updates/app_log.dart';
+
 class AppNotification {
   const AppNotification({
     required this.id,
@@ -16,11 +18,31 @@ class AppNotification {
   final DateTime at;
 }
 
+/// The kind of a notification, by its picture. The others always show.
+const _kinds = {
+  'sports_esports': 'games',
+  'play_arrow': 'games',
+  'extension': 'games',
+  'download': 'downloads',
+  'person_add': 'friends',
+  'group': 'friends',
+  'chat': 'chat',
+  'forum': 'chat',
+  'favorite': 'offers',
+  'sell': 'offers',
+  'swap_horiz': 'trades',
+  'redeem': 'trades',
+  'inventory_2': 'trades',
+};
+
 class NotificationCenter extends ChangeNotifier {
   NotificationCenter({this.maxItems = 40});
 
   final int maxItems;
   bool enabled = true;
+
+  /// The kinds that are not shown, out of `noticeKinds`.
+  Set<String> muted = const {};
   final List<AppNotification> _items = [];
   int _nextId = 1;
   int _unread = 0;
@@ -43,8 +65,10 @@ class NotificationCenter extends ChangeNotifier {
     required String title,
     String body = '',
     String icon = 'notifications',
+    String? kind,
   }) {
-    if (!enabled) return;
+    if (icon == 'error') appLog.add('$title: $body');
+    if (!enabled || muted.contains(kind ?? _kinds[icon])) return;
     final item = AppNotification(
       id: _nextId++,
       title: title,

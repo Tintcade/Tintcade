@@ -29,58 +29,122 @@ Future<List<SteamGame>> steamGamesCached() async {
   return games.isEmpty ? steamGames() : games;
 }
 
-/// The games of the account Steam is signed in to, read from Steam's files.
-Future<List<SteamGame>> steamGames() async {
+/// The games of the account Steam is signed in to, read from Steam's files. The
+/// running Steam is asked about those the files leave open.
+Future<List<SteamGame>> steamGames({SteamAsk ask = SteamService.ask}) async {
   final root = await _currentSteamRoot();
   final id = root == null ? null : activeSteamLocalAccount(root).id;
   final accountId = id == null ? null : steamAccountIdFromId64(id);
   if (root == null || id == null || accountId == null) return [];
   await _selectCache(steamCacheFile(), id);
   final known = await _cachedGames(steamCacheFile(), id);
-  final games = await _readLibraryInBackground(root, accountId, known);
+  final found = await _readLibraryInBackground(root, accountId, known);
+  final lent = {
+    for (final game in await steamFamilyGamesCached()) game.appid,
+  };
+  final asides = [
+    for (final game in found.asides)
+      if (!lent.contains(game.appid)) game,
+  ];
+  final more = await steamOwned(asides.map((game) => game.appid), ask: ask);
+  final games = [
+    ...found.games,
+    for (final game in asides)
+      if (more.contains(game.appid)) game,
+  ];
   try {
     await _storeGamesCache(steamCacheFile(), id, games);
   } catch (_) {}
   return games;
 }
 
-// Separate, so the isolate gets nothing but these three values.
-Future<List<SteamGame>> _readLibraryInBackground(
+/// Those of [appids] the signed-in user has. None when Steam is closed.
+Future<Set<int>> steamOwned(
+  Iterable<int> appids, {
+  SteamAsk ask = SteamService.ask,
+}) async {
+  if (appids.isEmpty) return const {};
+  try {
+    final raw = await ask('owned ${appids.join(' ')}');
+    return {for (final id in _asList(raw?['apps']) ?? const []) ?_asInt(id)};
+  } catch (error) {
+    logOverlay('owned games: ${error.runtimeType}');
+    return const {};
+  }
+}
+
+/// Puts a game that was just added into the library, before Steam's files
+/// know about it.
+Future<void> _rememberSteamGame(int appid, String title) async {
+  final id = (await steamAccount())?.id;
+  if (id == null) return;
+  final games = await _cachedGames(steamCacheFile(), id);
+  if (games.isEmpty || games.any((game) => game.appid == appid)) return;
+  await _storeGamesCache(steamCacheFile(), id, [
+    ...games,
+    SteamGame(
+      appid: appid,
+      name: title,
+      playtimeMinutes: 0,
+      cover: coverUrl(appid),
+      wide: wideUrl(appid),
+    ),
+  ]);
+}
+
+// Separate, so the isolate gets nothing but these values.
+Future<_FoundGames> _readLibraryInBackground(
   String root,
   String accountId,
   List<SteamGame> known,
 ) =>
-    Isolate.run(() => readSteamLocalLibrary(root, accountId, known: known));
+    Isolate.run(() => _ownedGames(_readLibraryFiles(root), accountId, known));
+
+Future<List<List<SteamGame>>> _readLibrariesInBackground(
+  String root,
+  List<({String accountId, List<SteamGame> known})> accounts,
+) =>
+    Isolate.run(() {
+      final files = _readLibraryFiles(root);
+      return [
+        for (final account in accounts)
+          _ownedGames(files, account.accountId, account.known).games,
+      ];
+    });
+
+const _mostIcons = 300;
 
 Future<SteamDetails> steamGameDetails(int appid) async {
   final details = await _steamGameDetails(appid);
-  if (details.achievements != null) return details;
-  final local = await localSteamAchievements(appid);
-  if (local != null) {
-    details.achievementTotal = local.total;
-    details.achievements = [local.unlocked!, local.total!];
-    if (details.achievementItems?.isNotEmpty != true) {
-      details.achievementItems = local.items;
+  if (details.achievements == null) {
+    final local = await localSteamAchievements(appid);
+    if (local != null) {
+      details.achievementTotal = local.total;
+      details.achievements = [local.unlocked!, local.total!];
+      if (details.achievementItems?.isNotEmpty != true) {
+        details.achievementItems = local.items;
+      }
     }
   }
+  // They are there without the internet too, once the game was looked at.
+  unawaited(ArtCache.preloadAll([
+    for (final item in details.achievementItems?.take(_mostIcons) ??
+        const <GameAchievement>[])
+      item.icon,
+  ]));
   return details;
 }
 
 Future<SteamDetails> _steamGameDetails(int appid) async {
   final id = (await steamAccount())?.id ?? '';
-  final cacheFile = steamCacheFile();
-  if (id.isNotEmpty) await _selectCache(cacheFile, id);
-  final fresh = await _cachedDetails(cacheFile, id, appid, detailsMaxAge);
+  final fresh = await _cachedDetails(id, appid, detailsMaxAge);
   if (fresh != null) return fresh;
 
   final localLogo = localLibraryLogo(appid);
-  Future<String?>? remoteLogo;
-  if (localLogo == null) {
-    remoteLogo = fetchSteamcmdLogo(appid);
-  }
+  final remoteLogo = localLogo == null ? fetchSteamcmdLogo(appid) : null;
 
+  SteamDetails? details;
   final accountDir = await _savedSession(id);
-  SteamDetails details;
   if (accountDir != null) {
     try {
       final infoBody = await _runAurelia(
@@ -95,20 +159,28 @@ Future<SteamDetails> _steamGameDetails(int appid) async {
         );
       } catch (_) {}
       details = parseAureliaDetails(appid, infoBody, achievementsBody);
-    } catch (error) {
-      final cached = await _cachedDetails(cacheFile, id, appid, null);
+    } catch (_) {
+      final cached = await _cachedDetails(id, appid, null);
       if (cached != null) return cached;
-      details = await fetchStoreDetails(appid);
     }
-  } else {
-    details = await fetchStoreDetails(appid);
+  }
+  if (details == null) {
+    try {
+      details = await fetchStoreDetails(appid);
+    } catch (_) {
+      // Offline, for example. What was read before is better than nothing, and
+      // what Steam itself knows is added in any case.
+      unawaited(remoteLogo?.then((_) {}, onError: (_) {}));
+      return await _cachedDetails(id, appid, null) ??
+          SteamDetails(description: '', genres: [], logo: localLogo);
+    }
   }
   if (details.logo == null || isPlainLogo(appid, details.logo!)) {
-    final hashed = localLogo ?? (remoteLogo == null ? null : await remoteLogo);
+    final hashed = localLogo ?? await remoteLogo;
     if (hashed != null) details.logo = hashed;
   }
   try {
-    await _storeDetailsCache(cacheFile, id, appid, details);
+    await _storeDetailsCache(id, appid, details);
   } catch (_) {}
   return details;
 }

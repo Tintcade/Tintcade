@@ -1,28 +1,56 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show min;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../app_history.dart';
+import '../art_cache.dart';
+import '../css.dart';
 import '../achievements.dart';
+import '../background.dart';
+import '../big_picture/big_picture.dart';
 import '../config.dart';
+import '../cover_actions.dart';
 import '../download_queue.dart';
 import '../easings.dart';
 import '../epic.dart';
 import '../friends.dart';
+import '../game_action.dart' show isGameActive, playGame;
 import '../game_detail.dart';
+import '../game_detail/pinned_bar.dart';
 import '../game_library.dart';
+import '../game_menu.dart';
+import '../interests.dart';
+import '../library_filter.dart';
 import '../notifications.dart';
-import '../platform.dart' show PlatformExceptionText, errorText;
+import '../platform.dart'
+    show PlatformExceptionText, errorText, releaseFreedMemory;
 import '../smooth_scroll.dart';
+import '../shelves.dart';
+import '../steam.dart' show SteamGame, coverUrl, wideUrl;
 import '../steam_ready.dart';
 import '../steam_wallet.dart';
+import '../store_install.dart';
+import '../theme/look.dart';
 import '../tokens.dart';
-import 'add_game.dart';
+import '../widgets.dart';
+import '../wish_sales.dart';
+import 'dialogs/install_dialog.dart';
+import 'dialogs/key_dialog.dart';
+import 'dialogs/soundtracks_dialog.dart';
+import 'discover.dart' show walletCountry;
+import 'reader.dart';
+import 'resting_page.dart';
 import 'downloads.dart';
 import 'friends.dart';
 import 'home.dart';
+import 'inside_game.dart';
 import 'library.dart';
+import 'screenshots.dart';
 import 'settings.dart';
+import 'storage.dart' show openStorage;
+import 'store_bundle.dart';
 import 'store_page.dart';
 
 typedef UpdateGames = void Function(List<Game> Function(List<Game> old) update);
@@ -34,7 +62,6 @@ const pageLabels = [
   'Friends',
   'Downloads',
   'Settings',
-  'Add game',
 ];
 const pageIcons = [
   'home',
@@ -43,8 +70,14 @@ const pageIcons = [
   'group',
   'download',
   'settings',
-  'add',
 ];
+
+String pageId(String label) => label.toLowerCase().replaceAll(' ', '-');
+
+/// Whether the user's style sheet takes a page out. Settings always stay.
+bool pageHidden(int index) =>
+    pageLabels[index] != 'Settings' &&
+    css.hidden('page', id: pageId(pageLabels[index]));
 
 class PagesSection extends StatefulWidget {
   const PagesSection({
@@ -68,9 +101,14 @@ class PagesSection extends StatefulWidget {
     this.libraryFilter,
     required this.wallet,
     required this.storeAccounts,
+    this.onDownloads,
     required this.friends,
     this.otherAccounts = false,
+    this.bigPicture,
   });
+
+  /// Set while Big Picture stands in the place of the pages.
+  final BigPictureHost? bigPicture;
 
   /// Another Steam account on this computer has games of its own.
   final bool otherAccounts;
@@ -96,19 +134,28 @@ class PagesSection extends StatefulWidget {
   final FriendsModel friends;
   final ValueNotifier<bool> storeAccounts;
 
+  /// Told once what is downloaded, which is also shown outside the pages.
+  final ValueChanged<DownloadQueue>? onDownloads;
+
   @override
   State<PagesSection> createState() => _PagesSectionState();
 }
 
 class _PagesSectionState extends State<PagesSection> {
   bool _picking = false;
-  Game? _added;
-  late final _downloads = DownloadQueue(onInstalled: (installed) {
+  late final _downloads = DownloadQueue(
+    waitUntil: () => widget.config.downloadHours.wait(DateTime.now()),
+    onInstalled: _installed,
+  );
+
+  void _installed(Download item) {
+    final installed = item.game;
     widget.updateGames((games) => [
       for (final game in games)
         if (game.id == installed.id)
           game.copyWith(
             installed: true,
+            outdated: installed.outdated,
             installPath: installed.installPath,
             epic: installed.epic,
           )
@@ -117,10 +164,52 @@ class _PagesSectionState extends State<PagesSection> {
     ]);
     notifications.notify(
       title: installed.name,
-      body: 'Installation complete.',
+      body: item.job.kind.message,
       icon: 'download',
     );
-  });
+  }
+
+  double _libraryAt = 0;
+
+  /// Where each page was left, for the way back to it.
+  final _left = <int, double>{};
+
+  /// Which games of the library are looked for, until Tintcade is closed.
+  LibraryFilter _wanted = const LibraryFilter();
+
+  /// The library is built ahead; its news are only loaded once it is seen.
+  bool _newsWanted = false;
+
+  (List<Game>, int)? _visibleFor;
+  List<Game> _visible = const [];
+
+  /// The library without what the user hid.
+  List<Game> get _visibleGames {
+    if (_visibleFor case (final games, final shelved)
+        when identical(games, widget.games) && shelved == shelves.version) {
+      return _visible;
+    }
+    _visibleFor = (widget.games, shelves.version);
+    return _visible = widget.games.any(shelves.isHidden)
+        ? [
+            for (final game in widget.games)
+              if (!shelves.isHidden(game)) game,
+          ]
+        : widget.games;
+  }
+
+  void _shelved() => setState(() {});
+
+  void _loadShelves() => unawaited(
+        shelves.load(steam: widget.config.stores.contains('Steam')),
+      );
+  final Object _downloading = Object();
+
+  void _trackDownloads() => backgroundWork.set(
+        _downloading,
+        _downloads.active?.state == DownloadState.running,
+      );
+
   int? _currentId;
   String _filter = 'All';
   final Set<String> _requestedDetails = {};
@@ -135,9 +224,17 @@ class _PagesSectionState extends State<PagesSection> {
   final List<SmoothScrollController> _controllers =
       List.generate(pageLabels.length, (_) => SmoothScrollController());
   Timer? _premount;
+  Timer? _asking;
 
   int? get _detailId => widget.detailId;
   bool get _showProton => Platform.isLinux && widget.config.library.protonDb;
+  /// Where Steam's prices are asked for; null without Steam.
+  String? get _steamCountry => !widget.config.stores.contains('Steam')
+      ? null
+      : widget.config.storeCountry.isEmpty
+          ? walletCountry(widget.wallet)
+          : widget.config.storeCountry;
+
   Game? get _selected {
     for (final game in widget.games) {
       if (game.id == _detailId) return game;
@@ -149,12 +246,31 @@ class _PagesSectionState extends State<PagesSection> {
     for (final game in widget.games) {
       if (game.id == _currentId) return game;
     }
-    return widget.games.isEmpty ? null : widget.games.first;
+    return recentGames(_visibleGames, 1).firstOrNull ??
+        _visibleGames.firstOrNull;
   }
+
+  /// The pages whose pictures were let go of.
+  final Set<String> _asleep = {};
+  Timer? _sleep;
 
   void _visitPage() {
     final label = pageLabels[widget.activeIndex];
     _visited.add(label);
+    _asleep.remove(label);
+    _sleep?.cancel();
+    _sleep = Timer(const Duration(seconds: 15), () {
+      if (!mounted) return;
+      setState(() {
+        _asleep.addAll(_visited);
+        _asleep.remove(pageLabels[widget.activeIndex]);
+      });
+      // Only what is not on screen.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        ArtCache.releaseMemory();
+        unawaited(releaseFreedMemory());
+      });
+    });
     if (label == 'Downloads') unawaited(_downloads.refreshSpace());
   }
 
@@ -162,6 +278,10 @@ class _PagesSectionState extends State<PagesSection> {
   void initState() {
     super.initState();
     _filter = widget.libraryFilter?.value ?? _filter;
+    _downloads.addListener(_trackDownloads);
+    widget.onDownloads?.call(_downloads);
+    shelves.addListener(_shelved);
+    _loadShelves();
     widget.libraryFilter?.addListener(_syncFilter);
     _visitPage();
     _maybeRequestDetails();
@@ -170,6 +290,28 @@ class _PagesSectionState extends State<PagesSection> {
     _premount = Timer(const Duration(milliseconds: 500), () {
       if (mounted) setState(() => _visited.add('Library'));
     });
+    readerLinks
+      ..storage = _openStorage
+      ..onStore = (() => widget.onNavigate('Stores'))
+      ..storeGame = ((appid) => InsideGame(
+            key: ValueKey(appid),
+            appid: appid,
+            country: _steamCountry ?? walletCountry(widget.wallet),
+            games: widget.games,
+            onOpenGame: widget.onOpenGame,
+          ))
+      ..storeBundle = ((id, package) => StoreBundleView(
+            key: ValueKey((id, package)),
+            id: id,
+            package: package,
+            country: _steamCountry ?? walletCountry(widget.wallet),
+            games: widget.games,
+          ))
+      ..install = ((game) => unawaited(_install(game)));
+    interests.addListener(_interested);
+    _asking = Timer(const Duration(seconds: 4), _askSteam);
+    _followSales();
+    widget.wallet.addListener(_followSales);
   }
 
   @override
@@ -180,22 +322,81 @@ class _PagesSectionState extends State<PagesSection> {
       widget.libraryFilter?.addListener(_syncFilter);
       _syncFilter();
     }
+    if (oldWidget.config.downloadHours != widget.config.downloadHours) {
+      _downloads.hoursChanged();
+    }
+    if (oldWidget.wallet != widget.wallet) {
+      oldWidget.wallet.removeListener(_followSales);
+      widget.wallet.addListener(_followSales);
+    }
+    if (oldWidget.config != widget.config) _followSales();
     if (oldWidget.libraryVersion != widget.libraryVersion) {
+      _loadShelves();
       _requestedDetails.clear();
       _requestedEpic.clear();
     }
     _maybeRequestDetails();
+    if (oldWidget.detailId != widget.detailId) {
+      _fly(oldWidget);
+    }
     if (oldWidget.activeIndex != widget.activeIndex ||
         oldWidget.detailId != widget.detailId) {
       _visitPage();
       final controller = _controllers[widget.activeIndex];
+      final library = _controllers[pageLabels.indexOf('Library')];
+      final before = _controllers[oldWidget.activeIndex];
+      if (before.hasClients) _left[oldWidget.activeIndex] = before.offset;
+      if (pageLabels[oldWidget.activeIndex] == 'Library' &&
+          oldWidget.detailId == null &&
+          library.hasClients) {
+        _libraryAt = library.offset;
+      }
+      // The library is where it was left, a game's own page starts at its top.
+      final at = controller == library && widget.detailId == null
+          ? _libraryAt
+          : appHistory.moving && widget.detailId == null
+              ? _left[widget.activeIndex] ?? 0.0
+              : 0.0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (controller.hasClients) controller.jumpTo(0);
+        if (!controller.hasClients) return;
+        controller.jumpTo(min(at, controller.position.maxScrollExtent));
       });
     }
   }
 
+  CoverFlight? _flight;
+
+  /// Lets the cover go from the library to the game's page, or back.
+  void _fly(PagesSection before) {
+    _flight = null;
+    final id = widget.detailId ?? before.detailId;
+    final game = widget.games.where((game) => game.id == id).firstOrNull;
+    final box = context.findRenderObject();
+    if (game == null ||
+        before.detailId != null && widget.detailId != null ||
+        pageLabels[widget.activeIndex] != 'Library' ||
+        widget.bigPicture != null ||
+        before.activeIndex != widget.activeIndex ||
+        MediaQuery.disableAnimationsOf(context) ||
+        box is! RenderBox ||
+        !box.hasSize) {
+      return;
+    }
+    _flight = CoverFlight.start(
+      game,
+      widget.detailId == null ? CoverPlace.library : CoverPlace.page,
+      MatrixUtils.transformRect(
+        box.getTransformTo(null),
+        Offset.zero & box.size,
+      ),
+    );
+  }
+
   void _maybeRequestDetails() {
+    if (look.followsGames) {
+      final art = (_selected ?? _current)?.art;
+      look.showGame(art?.cover ?? art?.background ?? art?.wide);
+    }
     final selected = _selected;
     if (selected == null) return;
     final useSteamArt = widget.config.library.steamArtForEpic;
@@ -295,6 +496,94 @@ class _PagesSectionState extends State<PagesSection> {
         ]);
   }
 
+  bool get _canAdd =>
+      widget.loaded && widget.loadError.isEmpty && !_picking;
+
+  bool get _onSteam => widget.config.stores.contains('Steam');
+
+  void _addMenu(Offset at) {
+    if (!_onSteam) {
+      unawaited(_addGame());
+      return;
+    }
+    unawaited(showPopMenu(context, at, [
+      ('folder_open', 'A program on this computer…', () {
+        if (_canAdd) unawaited(_addGame());
+      }),
+      ('key', 'Activate a Steam key…', () => unawaited(_activateKey())),
+    ]));
+  }
+
+  Future<void> _activateKey() async {
+    final names = await showDialog<List<String>>(
+      context: context,
+      barrierColor: fade(C.scrim, .65),
+      builder: (context) => const KeyDialog(),
+    );
+    if (names == null) return;
+    notifications.notify(
+      title: 'Key activated',
+      body: names.isEmpty
+          ? 'It is in your Steam library now.'
+          : '${names.join(', ')} is in your Steam library now.',
+      icon: 'key',
+    );
+    if (mounted) widget.onReloadLibrary();
+  }
+
+  void _moreMenu(Offset at) => unawaited(showPopMenu(context, at, [
+        (
+          'photo_library',
+          'Screenshots',
+          () => unawaited(showScreenshots(
+                context,
+                () => loadScreenshots(widget.games),
+              )),
+        ),
+        if (_onSteam)
+          (
+            'music_note',
+            'Soundtracks',
+            () => unawaited(showDialog<void>(
+                  context: context,
+                  barrierColor: fade(C.scrim, .65),
+                  builder: (dialog) => SoundtracksDialog(
+                    onInstall: (album) {
+                      Navigator.of(dialog).pop();
+                      unawaited(_install(steamGame(SteamGame(
+                        appid: album.appid,
+                        name: album.name,
+                        playtimeMinutes: 0,
+                        cover: coverUrl(album.appid),
+                        wide: wideUrl(album.appid),
+                      ))));
+                    },
+                  ),
+                )),
+          ),
+      ]));
+
+  List<int> _followed = const [];
+
+  void _interested() => setState(
+        () => _followed = _onSteam ? [...interests.followed] : const [],
+      );
+
+  /// What only the running Steam knows, once the start is over.
+  void _askSteam() {
+    if (!_onSteam) return;
+    unawaited(interests.load());
+    unawaited(privateGames.load());
+  }
+
+  void _followSales() => wishSales.follow(
+        !_onSteam || !widget.config.wishNotices
+            ? null
+            : widget.config.storeCountry.isEmpty
+                ? walletCountry(widget.wallet)
+                : widget.config.storeCountry,
+      );
+
   Future<void> _addGame() async {
     setState(() {
       _picking = true;
@@ -309,7 +598,6 @@ class _PagesSectionState extends State<PagesSection> {
             ]);
         widget.libraryFilter?.value = 'All';
         setState(() {
-          _added = game;
           _currentId = game.id;
           _filter = 'All';
         });
@@ -318,6 +606,7 @@ class _PagesSectionState extends State<PagesSection> {
           body: '${game.name} is in your library.',
           icon: 'add',
         );
+        widget.onOpenGame(game.id, 'library-${game.id}');
       }
     } catch (error) {
       notifications.notify(
@@ -330,6 +619,11 @@ class _PagesSectionState extends State<PagesSection> {
     }
   }
 
+  List<Game> get _updates => [
+        for (final game in widget.games)
+          if (game.outdated && installedStore(game) != null) game,
+      ];
+
   bool _preparingSteam = false;
 
   Future<void> _install(Game game) async {
@@ -341,12 +635,61 @@ class _PagesSectionState extends State<PagesSection> {
     if (!mounted || store == null) return;
     if (store == 'Steam' && !await _readySteam(game)) return;
     if (!mounted) return;
-    _downloads.install(game, store);
+    final job = await chooseInstallPlace(context, game, store);
+    if (!mounted || job == null) return;
+    _downloads.install(game, store, job);
     widget.onNavigate('Downloads');
   }
 
+  Future<void> _job(Game game, InstallJob job) => _jobs([game], job);
+
+  void _openStorage() => unawaited(
+        openStorage(
+          context,
+          games: () => widget.games,
+          queue: _downloads,
+          onJobs: _jobs,
+          onRemoved: widget.onReloadLibrary,
+        ),
+      );
+
+  Future<void> _jobs(List<Game> games, InstallJob job) async {
+    var ready = false, refused = 0;
+    for (final game in games) {
+      final store = installedStore(game);
+      if (store == null || _downloads.contains(game)) continue;
+      if (isGameActive(game)) {
+        notifications.notify(
+          title: game.name,
+          body: 'Close the game first.',
+          icon: 'error',
+        );
+        refused++;
+        continue;
+      }
+      // Steam is only made ready once, unless another account has the game.
+      if (store == 'Steam' &&
+          job.kind != JobKind.backup &&
+          (!ready || game.steamOwner != null)) {
+        if (!await _readySteam(game)) return;
+        ready = true;
+      }
+      if (!mounted) return;
+      _downloads.install(game, store, job);
+    }
+    // Nothing is there to see when none of them began.
+    if (refused == 0 || refused < games.length) widget.onNavigate('Downloads');
+  }
+
   Future<bool> _readySteam(Game game) async {
-    if (_preparingSteam) return false;
+    if (_preparingSteam) {
+      notifications.notify(
+        title: game.name,
+        body: 'Steam is still getting ready. Try again in a moment.',
+        icon: 'error',
+      );
+      return false;
+    }
     _preparingSteam = true;
     try {
       final active = _downloads.active;
@@ -368,13 +711,85 @@ class _PagesSectionState extends State<PagesSection> {
       return await readySteam(context, owner: game.steamOwner);
     } catch (error) {
       notifications.notify(
-        title: 'Could not install ${game.name}',
+        title: game.name,
         body: errorText(error),
         icon: 'error',
       );
       return false;
     } finally {
       _preparingSteam = false;
+    }
+  }
+
+  void _keepLook({
+    String? filter,
+    String? sort,
+    String? covers,
+    List<String>? opened,
+    List<String>? closed,
+    bool? narrow,
+  }) =>
+      widget.onChange(
+        widget.config.copyWith(
+          library: widget.config.library.copyWith(
+            filter: filter,
+            sort: sort,
+            covers: covers,
+            opened: opened,
+            closed: closed,
+            narrow: narrow,
+          ),
+        ),
+      );
+
+  void _menu(
+    Game game,
+    Offset at,
+    String trigger, [
+    VoidCallback? onSelect,
+  ]) => unawaited(showGameMenu(
+        context,
+        at,
+        game,
+        onOpen: () => widget.onOpenGame(game.id, trigger),
+        onInstall: (game) => unawaited(_install(game)),
+        onUpdate: (game) => unawaited(_job(game, InstallJob.update)),
+        onFavorite: (game) =>
+            unawaited(_favor([game], !shelves.isFavorite(game))),
+        from: trigger.startsWith('library-') ? _collection : null,
+        onSelect: onSelect,
+        onArt: () => unawaited(editArt(
+          context,
+          game,
+          _saveGame,
+          widget.config.library.steamGridDbKey,
+        )),
+        save: _saveGame,
+      ));
+
+  /// The collection that is shown, if one is.
+  String? get _collection => _filter.startsWith(collectionFilter)
+      ? _filter.substring(collectionFilter.length)
+      : null;
+
+  int _friendsIn(Game game) {
+    final app = game.steamId;
+    if (app == null) return 0;
+    return (widget.friends.people?.friends ?? const [])
+        .where((friend) => friend.app == app)
+        .length;
+  }
+
+  Future<void> _favor(List<Game> games, bool on) async {
+    if (games.isEmpty) return;
+    try {
+      await shelves.favor(games, on, _saveGame);
+    } catch (error) {
+      notifications.notify(
+        title: games.length == 1 ? games[0].name : 'Favorites',
+        body: errorText(error),
+        icon: 'error',
+      );
     }
   }
 
@@ -386,8 +801,21 @@ class _PagesSectionState extends State<PagesSection> {
   @override
   void dispose() {
     widget.libraryFilter?.removeListener(_syncFilter);
+    shelves.removeListener(_shelved);
     _downloads.dispose();
+    backgroundWork.set(_downloading, false);
     _premount?.cancel();
+    _asking?.cancel();
+    _sleep?.cancel();
+    interests.removeListener(_interested);
+    widget.wallet.removeListener(_followSales);
+    wishSales.follow(null);
+    readerLinks
+      ..onStore = null
+      ..storeGame = null
+      ..storeBundle = null
+      ..install = null
+      ..storage = null;
     for (final controller in _controllers) {
       controller.dispose();
     }
@@ -397,6 +825,26 @@ class _PagesSectionState extends State<PagesSection> {
   @override
   Widget build(BuildContext context) {
     final detailSelected = _selected;
+    if (widget.bigPicture case final host?) {
+      return BigPicture(
+        host: host,
+        page: pageLabels[widget.activeIndex],
+        games: _visibleGames,
+        selected: detailSelected,
+        loaded: widget.loaded,
+        onOpenGame: widget.onOpenGame,
+        onBack: widget.onBack,
+        onInstall: (game) => unawaited(_install(game)),
+        onUpdate: (games) => unawaited(_jobs(games, InstallJob.update)),
+        onFavorite: (game) =>
+            unawaited(_favor([game], !shelves.isFavorite(game))),
+        downloads: _downloads,
+        updates: _updates,
+        friends: widget.friends,
+        bigArt: widget.config.bigArt,
+        screensaver: Duration(minutes: widget.config.screensaver),
+      );
+    }
     final libraryListMode = !(_detailId != null && detailSelected != null);
 
     final pages = <Widget>[];
@@ -404,7 +852,8 @@ class _PagesSectionState extends State<PagesSection> {
       final label = pageLabels[index];
       final active = index == widget.activeIndex;
       final visible = active || label == widget.previousPage;
-      final showContent = visible || _visited.contains(label);
+      final showContent = !pageHidden(index) &&
+          (visible || css.keepsPages && _visited.contains(label));
       final offset = active ? 0.0 : (index - widget.activeIndex).sign * 40.0;
 
       Widget pageWidget = const SizedBox.shrink();
@@ -412,32 +861,65 @@ class _PagesSectionState extends State<PagesSection> {
         if (label == 'Library' && libraryListMode) {
           pageWidget = Padding(
             padding: const EdgeInsets.only(top: 8, bottom: 80),
-            child: Scrollbar(
-              controller: _controllers[index],
-              thumbVisibility: false,
-              radius: const Radius.circular(3),
-              thickness: 5,
-              child: LibraryView(
-                games: widget.games,
-                allAccounts: widget.otherAccounts
-                    ? widget.config.library.allSteamAccounts
-                    : null,
-                onAllAccounts: (value) => widget.onChange(
-                  widget.config.copyWith(
-                    library:
-                        widget.config.library.copyWith(allSteamAccounts: value),
-                  ),
+            child: LibraryView(
+              games: widget.games,
+              allAccounts: widget.otherAccounts
+                  ? widget.config.library.allSteamAccounts
+                  : null,
+              onAllAccounts: (value) => widget.onChange(
+                widget.config.copyWith(
+                  library:
+                      widget.config.library.copyWith(allSteamAccounts: value),
                 ),
-                loaded: widget.loaded,
-                filter: _filter,
-                setFilter: (value) {
-                  setState(() => _filter = value);
-                  widget.libraryFilter?.value = value;
-                },
-                onOpen: widget.onOpenGame,
-                scrollController: _controllers[index],
-                showProton: _showProton,
               ),
+              loaded: widget.loaded,
+              filter: _filter,
+              setFilter: (value) {
+                setState(() => _filter = value);
+                widget.libraryFilter?.value = value;
+                _keepLook(filter: value);
+              },
+              sort: widget.config.library.sort,
+              covers: widget.config.library.covers,
+              opened: widget.config.library.opened,
+              closed: widget.config.library.closed,
+              narrow: widget.config.library.narrow,
+              onAdd: _canAdd ? _addMenu : null,
+              onMore: _moreMenu,
+              followed: _followed,
+              onLook: _keepLook,
+              onPlay: (game) => unawaited(
+                game.installed ? playGame(context, game) : _install(game),
+              ),
+              onMenu: (game, at, onSelect) =>
+                  _menu(game, at, 'library-${game.id}', onSelect),
+              onManyMenu: (games, at) => unawaited(showGamesMenu(
+                context,
+                at,
+                games,
+                onUpdate: (games) =>
+                    unawaited(_jobs(games, InstallJob.update)),
+                onFavorite: (games, on) => unawaited(_favor(games, on)),
+                from: _collection,
+              )),
+              onFavorite: (games, on) => unawaited(_favor(games, on)),
+              wanted: _wanted,
+              onWanted: (filter) => setState(() => _wanted = filter),
+              friendsIn: _friendsIn,
+              onOpen: widget.onOpenGame,
+              scrollController: _controllers[index],
+              showProton: _showProton,
+              news: (_newsWanted |= active) &&
+                  widget.config.library.news &&
+                  widget.config.stores.contains('Steam') &&
+                  !css.hidden('news-item'),
+              onUpdateAll: () => unawaited(_jobs(
+                [
+                  for (final game in widget.games)
+                    if (game.installed && game.outdated) game,
+                ],
+                InstallJob.update,
+              )),
             ),
           );
         } else if (label == 'Friends') {
@@ -456,10 +938,20 @@ class _PagesSectionState extends State<PagesSection> {
             pageBody = HomeView(
               config: widget.config,
               current: _current,
-              games: widget.games,
+              games: _visibleGames,
               onOpen: _openFromHome,
+              onMenu: (game, at) => _menu(game, at, 'recent-${game.id}'),
               onInstall: _install,
+              onUpdate: (game) => unawaited(_job(game, InstallJob.update)),
               onNavigate: widget.onNavigate,
+              onChange: widget.onChange,
+              friends:
+                  widget.config.stores.contains('Steam') ? widget.friends : null,
+              downloads: _downloads,
+              country: _steamCountry,
+              onAdd: () {
+                if (_canAdd) unawaited(_addGame());
+              },
             );
           } else if (label == 'Library') {
             pageBody = widget.loaded
@@ -475,6 +967,9 @@ class _PagesSectionState extends State<PagesSection> {
                     steamGridDbKey: widget.config.library.steamGridDbKey,
                     logoOnRight: widget.config.appearance.logoOnRight,
                     showProton: _showProton,
+                    onJob: (game, job) => unawaited(_job(game, job)),
+                    showNews: widget.config.library.news,
+                    storeCountry: _steamCountry,
                     onRemoved: () {
                       widget.onBack();
                       widget.onReloadLibrary();
@@ -482,10 +977,17 @@ class _PagesSectionState extends State<PagesSection> {
                   )
                 : Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Text('Loading game…', style: gs(16)),
+                    child: CssText('Loading game…', style: gs(16)),
                   );
           } else if (label == 'Downloads') {
-            pageBody = DownloadsView(queue: _downloads);
+            pageBody = DownloadsView(
+              queue: _downloads,
+              updates: _updates,
+              onUpdate: (games) =>
+                  unawaited(_jobs(games, InstallJob.update)),
+              computers: active && widget.config.stores.contains('Steam'),
+              onStorage: _openStorage,
+            );
           } else if (label == 'Stores') {
             pageBody = StorePage(
               active: active,
@@ -498,25 +1000,11 @@ class _PagesSectionState extends State<PagesSection> {
               onChange: widget.onChange,
               onLibraryChange: widget.onReloadLibrary,
             );
-          } else if (label == 'Settings') {
+          } else {
             pageBody = SettingsView(
               config: widget.config,
               onChange: widget.onChange,
               onReloadLibrary: widget.onReloadLibrary,
-            );
-          } else {
-            pageBody = AddGameView(
-              loaded: widget.loaded,
-              loadError: widget.loadError,
-              picking: _picking,
-              added: _added == null
-                  ? null
-                  : widget.games.firstWhere(
-                      (game) => game.id == _added!.id,
-                      orElse: () => _added!,
-                    ),
-              onChoose: _addGame,
-              onViewGame: (id) => widget.onOpenGame(id, 'added-details'),
             );
           }
 
@@ -525,10 +1013,13 @@ class _PagesSectionState extends State<PagesSection> {
             children: [pageBody],
           );
 
+          final onPage = label == 'Library' && widget.loaded
+              ? detailSelected
+              : null;
           pageWidget = Scrollbar(
             controller: _controllers[index],
             thumbVisibility: false,
-            radius: const Radius.circular(3),
+            radius: Radius.circular(S.xs * .75),
             thickness: 5,
             child: SingleChildScrollView(
               controller: _controllers[index],
@@ -540,6 +1031,28 @@ class _PagesSectionState extends State<PagesSection> {
               ),
             ),
           );
+          if (onPage != null && !css.hidden('pinned-game')) {
+            pageWidget = Stack(
+              fit: StackFit.expand,
+              children: [
+                pageWidget,
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  child: PinnedGame(
+                    key: ValueKey('pinned-${onPage.id}'),
+                    game: onPage,
+                    scroll: _controllers[index],
+                    onInstall: () => _install(onPage),
+                    onUpdate: installedStore(onPage) == null
+                        ? null
+                        : () => unawaited(_job(onPage, InstallJob.update)),
+                  ),
+                ),
+              ],
+            );
+          }
         }
       }
 
@@ -567,7 +1080,14 @@ class _PagesSectionState extends State<PagesSection> {
                     ),
                     child: ExcludeFocus(
                       excluding: !active,
-                      child: RepaintBoundary(child: pageWidget),
+                      child: RestingPage(
+                        awake: visible || !_asleep.contains(label),
+                        child: CssPart(
+                          'page',
+                          id: pageId(label),
+                          child: pageWidget,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -578,6 +1098,11 @@ class _PagesSectionState extends State<PagesSection> {
       );
     }
 
-    return Stack(children: pages);
+    return Stack(
+      children: [
+        ...pages,
+        Positioned.fill(child: CoverFlightLayer(flight: _flight)),
+      ],
+    );
   }
 }

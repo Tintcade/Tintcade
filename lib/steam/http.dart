@@ -4,44 +4,16 @@ Future<String> _httpGet(
   String url, {
   Duration timeout = const Duration(seconds: 15),
   Map<String, String>? headers,
-}) async {
-  final client = HttpClient()..connectionTimeout = timeout;
-  try {
-    final request = await client.getUrl(Uri.parse(url)).timeout(timeout);
-    request.headers.set('User-Agent', 'Tintcade/0.1');
-    headers?.forEach(request.headers.set);
-    final response = await request.close().timeout(timeout);
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in response.timeout(timeout)) {
-      builder.add(chunk);
-    }
-    final body = utf8.decode(builder.takeBytes(), allowMalformed: true);
-    return body;
-  } finally {
-    client.close(force: true);
-  }
-}
+}) async =>
+    (await _httpGetWithStatus(url, timeout: timeout, headers: headers)).$2;
 
 Future<(int, String)> _httpGetWithStatus(
   String url, {
   Duration timeout = const Duration(seconds: 15),
   Map<String, String>? headers,
 }) async {
-  final client = HttpClient()..connectionTimeout = timeout;
-  try {
-    final request = await client.getUrl(Uri.parse(url)).timeout(timeout);
-    request.headers.set('User-Agent', 'Tintcade/0.1');
-    headers?.forEach(request.headers.set);
-    final response = await request.close().timeout(timeout);
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in response.timeout(timeout)) {
-      builder.add(chunk);
-    }
-    final body = utf8.decode(builder.takeBytes(), allowMalformed: true);
-    return (response.statusCode, body);
-  } finally {
-    client.close(force: true);
-  }
+  final reply = await webGet(Uri.parse(url), timeout: timeout, headers: headers);
+  return (reply.status, reply.text);
 }
 
 Future<String> steamApiGet(String url) async {

@@ -31,6 +31,13 @@ Future<_LocalLibrary> _readLibrary(File path) async {
 Future<T> _updateLibrary<T>(
   File path,
   Future<T> Function(_LocalLibrary library) edit,
+) =>
+    // The lock is only against another Tintcade.
+    inTurn(path.path, () => _editLibrary(path, edit));
+
+Future<T> _editLibrary<T>(
+  File path,
+  Future<T> Function(_LocalLibrary library) edit,
 ) async {
   final dir = path.parent;
   await dir.create(recursive: true);
