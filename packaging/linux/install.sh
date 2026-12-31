@@ -29,6 +29,8 @@ done
 
 if command -v ldd >/dev/null; then
   missing=$(for file in "$from/tintcade" "$from"/lib/*.so* "$from"/libexec/*; do
+    # Comes along with a Flutter package and is only used on Android.
+    case $file in */libdartjni.so) continue ;; esac
     LD_LIBRARY_PATH="$from/lib" ldd "$file" 2>/dev/null || :
   done | sed -n 's/^[[:space:]]*\(.*\) => not found$/\1/p' | sort -u)
   if [ -n "$missing" ]; then

@@ -221,6 +221,38 @@ void main() {
     expect(_asked, asked);
   });
 
+  testWidgets('the page asks before it says that this is the newest',
+      (tester) async {
+    await tester.runAsync(() async {
+      await _copy('${_temp.path}/app', '1.0.0', 'exit 0');
+      _pages.remove('/latest');
+    });
+    final updates = AppUpdates(
+      address: 'http://127.0.0.1:1/latest',
+      downloads: '$_base/dl/',
+      folder: '${_temp.path}/app',
+      environment: const {},
+      quit: () async {},
+    );
+    Future<void> settle() async {
+      for (var i = 0; i < 100 && updates.checking; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+    }
+
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: AppUpdateDialog(updates: updates)),
+    ));
+    await tester.pump();
+    expect(find.text('You have the newest version.'), findsNothing);
+    await settle();
+    expect(find.text('Could not reach GitHub.'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+  });
+
   test('waits while something runs', () async {
     await _publish('0.2.0', '');
     var quit = false;

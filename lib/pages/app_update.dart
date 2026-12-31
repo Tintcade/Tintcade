@@ -109,6 +109,10 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     unawaited(widget.updates.obstacle().then((reason) {
       if (mounted) setState(() => _obstacle = reason);
     }));
+    if (widget.updates.release == null) {
+      // It tells its listeners at once, and this is still being built.
+      scheduleMicrotask(() => unawaited(widget.updates.check()));
+    }
   }
 
   /// The marks GitHub draws a text with say nothing here.
@@ -136,7 +140,27 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     if (release == null) {
       return SheetDialog(
         title: 'Update',
-        children: [CssText('You have the newest version.', style: quiet)],
+        children: [
+          CssText(
+            updates.checking
+                ? 'Looking for a new version…'
+                : updates.error.isNotEmpty
+                    ? updates.error
+                    : 'You have the newest version.',
+            style: quiet,
+          ),
+          if (!updates.checking && updates.error.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: CssButton(
+                label: 'Try again',
+                kind: CssButtonKind.tonal,
+                onTap: () => unawaited(updates.check()),
+              ),
+            ),
+          ],
+        ],
       );
     }
     final notes = plainNotes(release.notes);

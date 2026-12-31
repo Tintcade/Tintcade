@@ -167,7 +167,7 @@ class AppUpdates extends ChangeNotifier {
     // Also when it fails: once a day is once a day.
     state['checkedAt'] = now;
     await replaceFile(_state(), jsonEncode(state));
-    if (!await check(quiet: true)) return;
+    if (!await check()) return;
     final version = release!.version;
     if (state['told'] == version) return;
     state['told'] = version;
@@ -180,7 +180,7 @@ class AppUpdates extends ChangeNotifier {
   }
 
   /// Whether there is a newer version.
-  Future<bool> check({bool quiet = false}) async {
+  Future<bool> check() async {
     if (checking ||
         step == UpdateStep.downloading ||
         step == UpdateStep.ready) {
@@ -209,7 +209,7 @@ class AppUpdates extends ChangeNotifier {
       step = release == null ? UpdateStep.none : UpdateStep.available;
       return release != null;
     } catch (failure) {
-      if (!quiet) error = _reason(failure);
+      error = _reason(failure);
       return false;
     } finally {
       checking = false;
@@ -438,8 +438,13 @@ class AppUpdates extends ChangeNotifier {
   static const _swap = r'''
 program=$1 dir=$2 new=$3 old=$4 started=$5 mark=$6 patience=$7
 drop() { if [ -f "$1/$mark" ] && [ ! -L "$1" ]; then rm -rf -- "$1"; fi; }
+# One that ended stays in the list until whoever started it takes note.
+open() {
+  kill -0 "$1" 2>/dev/null || return 1
+  ! grep -q '^State:[[:space:]]*Z' "/proc/$1/status" 2>/dev/null
+}
 tries=0
-while kill -0 "$program" 2>/dev/null; do
+while open "$program"; do
   tries=$((tries + 1))
   # The user stayed after all.
   [ "$tries" -gt 100 ] && exit 1
@@ -464,7 +469,7 @@ while [ "$waited" -lt "$patience" ]; do
     drop "$old"
     exit 0
   fi
-  if ! kill -0 "$child" 2>/dev/null; then
+  if ! open "$child"; then
     mv -T -- "$dir" "$new" && mv -T -- "$old" "$dir" && drop "$new"
     "$dir/tintcade" &
     exit 1
