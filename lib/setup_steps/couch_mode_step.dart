@@ -49,12 +49,13 @@ class _CouchModeStepState extends State<CouchModeStep> {
   void _startTest() {
     setState(() {
       _testing = true;
-      _status = 'Connect a controller and press a button.';
+      _status = 'Connect a controller and press a button. Back ends the test.';
     });
     pads.listen(_onPad);
   }
 
   void _onPad(PadKey key) {
+    if (key == PadKey.back) return _stopTest();
     const names = {
       PadKey.west: 'Left button',
       PadKey.north: 'Top button',
@@ -159,7 +160,7 @@ class _VolumeControlState extends State<_VolumeControl> {
 
   @override
   Widget build(BuildContext context) {
-    Widget row = SettingRow(
+    final row = SettingRow(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
       minHeight: 0,
       child: Column(
@@ -185,13 +186,10 @@ class _VolumeControlState extends State<_VolumeControl> {
         ],
       ),
     );
-    if (_focused) {
-      row = CustomPaint(
-        foregroundPainter: const _RowFocusPainter(),
-        child: row,
-      );
-    }
-    return row;
+    return CustomPaint(
+      foregroundPainter: _focused ? const _RowFocusPainter() : null,
+      child: row,
+    );
   }
 }
 
@@ -259,15 +257,26 @@ class _VolumeSliderState extends State<_VolumeSlider> {
         onShowFocusHighlight: widget.onFocusChange,
         shortcuts: const <ShortcutActivator, Intent>{
           SingleActivator(LogicalKeyboardKey.arrowLeft): _VolumeDownIntent(),
-          SingleActivator(LogicalKeyboardKey.arrowDown): _VolumeDownIntent(),
           SingleActivator(LogicalKeyboardKey.arrowRight): _VolumeUpIntent(),
-          SingleActivator(LogicalKeyboardKey.arrowUp): _VolumeUpIntent(),
           SingleActivator(LogicalKeyboardKey.pageDown): _VolumePageDownIntent(),
           SingleActivator(LogicalKeyboardKey.pageUp): _VolumePageUpIntent(),
           SingleActivator(LogicalKeyboardKey.home): _VolumeStartIntent(),
           SingleActivator(LogicalKeyboardKey.end): _VolumeEndIntent(),
         },
         actions: <Type, Action<Intent>>{
+          DirectionalFocusIntent: CallbackAction<DirectionalFocusIntent>(
+            onInvoke: (intent) {
+              switch (intent.direction) {
+                case TraversalDirection.left:
+                  widget.onChanged((widget.volume - 5).clamp(0, 100));
+                case TraversalDirection.right:
+                  widget.onChanged((widget.volume + 5).clamp(0, 100));
+                default:
+                  _focusNode.focusInDirection(intent.direction);
+              }
+              return null;
+            },
+          ),
           _VolumeDownIntent: CallbackAction<_VolumeDownIntent>(
             onInvoke: (_) {
               widget.onChanged((widget.volume - 1).clamp(0, 100));

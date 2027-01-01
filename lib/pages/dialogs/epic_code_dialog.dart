@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
+import '../../couch_mode/scale.dart';
 import '../../css.dart';
 import '../../epic.dart';
 import '../../notifications.dart';
@@ -84,7 +85,9 @@ class EpicCodeDialogState extends State<EpicCodeDialog> {
                   ),
                   const SizedBox(height: 8),
                   CssText(
-                    'Log in to Epic in your browser. Copy the authorizationCode value from the page, then paste it here.',
+                    couchMode.value
+                        ? 'Open this address on your phone and log in to Epic. Then type the authorizationCode value from the page here.'
+                        : 'Log in to Epic in your browser. Copy the authorizationCode value from the page, then paste it here.',
                     style: gs(14,
                         lineHeight: 20 / 14, color: C.onSurfaceVariant),
                   ),

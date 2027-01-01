@@ -159,6 +159,38 @@ Future<List<SteamAccount>> steamSavedAccounts() async {
   ];
 }
 
+Future<void> openSteamLogin(String source, {bool closeAfter = false}) async {
+  await steamClient.openWindow(source: source, login: true);
+  if (closeAfter) unawaited(closeSteamAfterLogin(source));
+}
+
+int _loginWaits = 0;
+
+Future<void> closeSteamAfterLogin(
+  String source, {
+  Duration poll = const Duration(seconds: 2),
+  Duration settle = const Duration(seconds: 5),
+  Duration limit = const Duration(minutes: 10),
+  Future<SteamAccount?> Function() account = steamAccount,
+  Future<void> Function()? close,
+}) async {
+  final wait = ++_loginWaits;
+  final waited = Stopwatch()..start();
+  try {
+    final before = (await account())?.id;
+    while (waited.elapsed < limit) {
+      await Future<void>.delayed(poll);
+      if (wait != _loginWaits) return;
+      final now = (await account())?.id;
+      if (now == null || now == before) continue;
+      await Future<void>.delayed(settle);
+      if (wait != _loginWaits) return;
+      await (close?.call() ?? steamClient.restart(source: source));
+      return;
+    }
+  } catch (_) {}
+}
+
 /// Signs Steam in to another remembered account, or opens its login window
 /// when [accountId] is null. A running Steam closes, and opens again unless
 /// [reopen] is off because the caller is about to use it.

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../css.dart';
 import '../art_cache.dart';
 import '../config.dart';
+import '../couch_mode/scale.dart';
 import '../epic.dart';
 import '../notifications.dart';
 import '../platform.dart' show errorText;
@@ -14,6 +15,7 @@ import '../tokens.dart';
 import '../widgets.dart';
 import 'dialogs/account_picker_dialog.dart';
 import 'dialogs/epic_code_dialog.dart';
+import 'dialogs/steam_login_dialog.dart';
 
 class StoresView extends StatefulWidget {
   const StoresView({
@@ -153,10 +155,13 @@ class _StoresViewState extends State<StoresView> {
           _setStore('Steam', true);
           final account = await steamAccount();
           if (account != null) return 'Showing the games of ${account.name}.';
+          if (!mounted || couchMode.value && !await askSteamLogin(context)) {
+            return null;
+          }
           // The first login happens in Steam's own window, once.
-          await steamClient.openWindow(
-            source: widget.config.startup.steamSource,
-            login: true,
+          await openSteamLogin(
+            widget.config.startup.steamSource,
+            closeAfter: couchMode.value,
           );
           return null;
         },
@@ -198,9 +203,16 @@ class _StoresViewState extends State<StoresView> {
     if (choice == null || !mounted || choice == _steam?.id) return;
     if (choice == AccountPickerDialog.signOut) return _disconnectSteam();
     final add = choice == AccountPickerDialog.addAccount;
+    if (add && couchMode.value && !await askSteamLogin(context)) return;
     await _steamAction('Steam-switch', 'Steam switch failed', () async {
       await switchSteamAccount(add ? null : choice);
-      if (add) return 'Log in to the new account in Steam.';
+      if (add) {
+        if (couchMode.value) {
+          unawaited(
+              closeSteamAfterLogin(widget.config.startup.steamSource));
+        }
+        return 'Log in to the new account in Steam.';
+      }
       final name =
           accounts.firstWhere((account) => account.id == choice).name;
       return 'Switched to $name.';
@@ -282,7 +294,7 @@ class _StoresViewState extends State<StoresView> {
 
   Future<void> _logInEpic() async {
     if (_busy != null) return;
-    await openEpicLoginPage();
+    if (!couchMode.value) await openEpicLoginPage();
     if (!mounted) return;
     final account = await showDialog<EpicAccount>(
       context: context,

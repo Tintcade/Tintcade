@@ -227,7 +227,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [x] Start in couch mode
 - [x] Big Art Mode and a screensaver
 - [x] Settings in couch mode, all of them within reach of a controller
-- [ ] Log in and set up Tintcade without a mouse or keyboard
+- [x] Log in and set up Tintcade without a mouse or keyboard
 - [ ] Options of a game: properties, Proton version, controller layout, DLC and uninstall
 - [ ] Sort and filter the library, and edit collections
 - [ ] Browse the stores and your wishlist

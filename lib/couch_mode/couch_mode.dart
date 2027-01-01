@@ -14,6 +14,7 @@ import '../pages/controllers_page.dart' show PadBatterySign;
 import '../pages/dialogs/picker_dialog.dart';
 import '../pages/downloads.dart';
 import '../pages/settings.dart';
+import '../pages/stores.dart';
 import '../shelves.dart';
 import '../tokens.dart';
 import '../widgets.dart';
@@ -81,6 +82,7 @@ class CouchMode extends StatefulWidget {
     required this.config,
     required this.onChange,
     required this.onReloadLibrary,
+    this.libraryVersion = 0,
   });
 
   final CouchModeHost host;
@@ -103,6 +105,7 @@ class CouchMode extends StatefulWidget {
   final Config config;
   final ValueChanged<Config> onChange;
   final VoidCallback onReloadLibrary;
+  final int libraryVersion;
 
   @override
   State<CouchMode> createState() => _CouchModeState();
@@ -135,6 +138,7 @@ class _CouchModeState extends State<CouchMode> {
   PadHandler? _handler;
   final _settings = GlobalKey<SettingsViewState>();
   final _sounds = CouchSounds();
+  late final _latest = ValueNotifier(widget);
   int _sessionCount = 0;
   bool _listening = false;
 
@@ -188,6 +192,9 @@ class _CouchModeState extends State<CouchMode> {
   @override
   void didUpdateWidget(covariant CouchMode oldWidget) {
     super.didUpdateWidget(oldWidget);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _latest.value = widget;
+    });
     if (oldWidget.config.screensaver != widget.config.screensaver) _wait();
     final gameBefore =
         oldWidget.page == 'Library' ? oldWidget.selected?.id : null;
@@ -213,6 +220,7 @@ class _CouchModeState extends State<CouchMode> {
     FocusManager.instance.removeEarlyKeyEventHandler(_onEarlyKey);
     gameSessions.removeListener(_onSessions);
     _sounds.dispose();
+    _latest.dispose();
     _rest?.cancel();
     _idle?.cancel();
     _tabScope.dispose();
@@ -286,6 +294,28 @@ class _CouchModeState extends State<CouchMode> {
     unawaited(_menu());
   }
 
+  Future<void> _accounts() => showDialog<void>(
+        context: context,
+        barrierColor: fade(C.scrim, .7),
+        builder: (context) => PickerDialog(
+          title: 'Accounts',
+          description: 'Log in, switch or log out.',
+          close: 'Close',
+          children: [
+            ValueListenableBuilder(
+              valueListenable: _latest,
+              builder: (context, latest, _) => StoresView(
+                compact: true,
+                config: latest.config,
+                onChange: latest.onChange,
+                onLibraryChange: latest.onReloadLibrary,
+                libraryVersion: latest.libraryVersion,
+              ),
+            ),
+          ],
+        ),
+      );
+
   Future<void> _menu() async {
     Widget option(
       String label,
@@ -316,6 +346,7 @@ class _CouchModeState extends State<CouchMode> {
             widget.host.onExit,
             first: true,
           ),
+          option('Accounts', 'person', () => unawaited(_accounts())),
           option('Quit Tintcade', 'close', widget.host.onQuit),
         ],
       ),
@@ -417,26 +448,7 @@ class _CouchModeState extends State<CouchMode> {
   }
 
   void _key(PadKey key) {
-    final focused = FocusManager.instance.primaryFocus?.context;
-    if (focused?.findAncestorStateOfType<TouchKeyboardState>()
-        case final keyboard?) {
-      keyboard.onPad(key);
-      return;
-    }
-    if (key == PadKey.accept && typeInto(focused)) return;
-    final menu = focused?.findAncestorStateOfType<SelectMenuState>();
-    if (menu != null) {
-      key == PadKey.back ? menu.dismiss() : steer(key);
-      return;
-    }
-    if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
-      if (key == PadKey.back) {
-        unawaited(Navigator.of(context, rootNavigator: true).maybePop());
-      } else {
-        steer(key);
-      }
-      return;
-    }
+    if (steerPopup(context, key)) return;
     if (_game == null && (_handler?.call(key) ?? false)) return;
     if (steer(key)) return;
     switch (key) {

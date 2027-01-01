@@ -1,10 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../couch_mode/pad.dart';
 import '../css.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 
-class WelcomeIntro extends StatelessWidget {
+class WelcomeIntro extends StatefulWidget {
   const WelcomeIntro({
     super.key,
     required this.screenWidth,
@@ -19,12 +20,33 @@ class WelcomeIntro extends StatelessWidget {
   final VoidCallback onStart;
 
   @override
+  State<WelcomeIntro> createState() => _WelcomeIntroState();
+}
+
+class _WelcomeIntroState extends State<WelcomeIntro> {
+  @override
+  void initState() {
+    super.initState();
+    pads.listen(_onPad);
+  }
+
+  @override
+  void dispose() {
+    pads.ignore(_onPad);
+    super.dispose();
+  }
+
+  void _onPad(PadKey key) {
+    if (key == PadKey.accept || key == PadKey.menu) widget.onStart();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final top = screenHeight * 0.5 +
-        markHeight / 2 +
-        clampNum(screenHeight * 0.04, 16, 32);
-    final titleSize = clampNum(screenWidth * 0.04, 26, 40);
-    final buttonGap = clampNum(screenHeight * 0.03, 12, 24);
+    final top = widget.screenHeight * 0.5 +
+        widget.markHeight / 2 +
+        clampNum(widget.screenHeight * 0.04, 16, 32);
+    final titleSize = clampNum(widget.screenWidth * 0.04, 26, 40);
+    final buttonGap = clampNum(widget.screenHeight * 0.03, 12, 24);
     return Stack(
       children: [
         Positioned(
@@ -55,7 +77,7 @@ class WelcomeIntro extends StatelessWidget {
                 leadingSpace: 24,
                 trailingSpace: 24,
                 withTrailingIconTrailingSpace: 18,
-                onTap: onStart,
+                onTap: widget.onStart,
               ),
             ],
           ),

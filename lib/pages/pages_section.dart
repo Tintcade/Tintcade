@@ -854,6 +854,7 @@ class _PagesSectionState extends State<PagesSection> {
         config: widget.config,
         onChange: widget.onChange,
         onReloadLibrary: widget.onReloadLibrary,
+        libraryVersion: widget.libraryVersion,
       );
     }
     final libraryListMode = !(_detailId != null && detailSelected != null);

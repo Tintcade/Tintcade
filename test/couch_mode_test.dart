@@ -18,6 +18,7 @@ import 'package:tintcade/config.dart';
 import 'package:tintcade/game_library.dart';
 import 'package:tintcade/pages/downloads.dart';
 import 'package:tintcade/pages/settings.dart';
+import 'package:tintcade/pages/stores.dart';
 import 'package:tintcade/paths.dart';
 import 'package:tintcade/steam_wallet.dart';
 import 'package:tintcade/widgets.dart';
@@ -103,6 +104,10 @@ void main() {
   final told = <String>[];
 
   setUp(() {
+    FocusManager.instance.highlightStrategy =
+        FocusHighlightStrategy.alwaysTraditional;
+    addTearDown(() => FocusManager.instance.highlightStrategy =
+        FocusHighlightStrategy.automatic);
     told.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('tintcade/couch_mode'),
@@ -420,6 +425,24 @@ void main() {
     }
     await press(tester, 'back');
     await press(tester, 'back');
+    await close(tester);
+  });
+
+  testWidgets('the accounts open from the menu', (tester) async {
+    await open(tester);
+    await press(tester, 'menu');
+    await press(tester, 'down');
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(StoresView), findsOneWidget);
+    await press(tester, 'accept');
+    expect(
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<StoresView>(),
+        isNotNull);
+    await press(tester, 'back');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(StoresView), findsNothing);
     await close(tester);
   });
 

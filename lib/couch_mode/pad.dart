@@ -62,14 +62,17 @@ class Pads extends ChangeNotifier {
   String get name => _name;
   String _name = '';
 
-  void Function(PadKey key)? _onKey;
+  final _keys = <void Function(PadKey key)>[];
+  void Function(PadKey key)? get _onKey => _keys.lastOrNull;
   void Function(PadReading reading)? _onReading;
   AppLifecycleListener? _lifecycle;
   bool _reading = false;
   bool _listening = false;
 
   void listen(void Function(PadKey key) onKey) {
-    _onKey = onKey;
+    _keys
+      ..remove(onKey)
+      ..add(onKey);
     _channel.setMethodCallHandler(_call);
     _lifecycle ??= AppLifecycleListener(onStateChange: (_) => _look());
     if (!_listening) {
@@ -104,8 +107,7 @@ class Pads extends ChangeNotifier {
 
   /// [onKey] is the one that was given, so that nobody stops another one.
   void ignore(void Function(PadKey key) onKey) {
-    if (_onKey != onKey) return;
-    _onKey = null;
+    if (!_keys.remove(onKey) || _keys.isNotEmpty) return;
     _listening = false;
     if (_onReading == null) {
       _lifecycle?.dispose();

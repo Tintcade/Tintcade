@@ -90,6 +90,27 @@ bool typeInto(BuildContext? focused) {
   return true;
 }
 
+bool steerPopup(BuildContext page, PadKey key) {
+  final focused = FocusManager.instance.primaryFocus?.context;
+  if (focused?.findAncestorStateOfType<TouchKeyboardState>()
+      case final keyboard?) {
+    keyboard.onPad(key);
+    return true;
+  }
+  if (key == PadKey.accept && typeInto(focused)) return true;
+  if (focused?.findAncestorStateOfType<SelectMenuState>() case final menu?) {
+    key == PadKey.back ? menu.dismiss() : steer(key);
+    return true;
+  }
+  if (ModalRoute.of(page)?.isCurrent ?? true) return false;
+  if (key == PadKey.back) {
+    unawaited(Navigator.of(page, rootNavigator: true).maybePop());
+  } else {
+    steer(key);
+  }
+  return true;
+}
+
 Future<void> _typeIntoField(EditableTextState field) async {
   final done = await showTouchKeyboard(
     field.context,

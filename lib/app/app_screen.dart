@@ -27,6 +27,7 @@ import '../game_library.dart';
 import '../game_mode.dart';
 import '../notifications.dart';
 import '../pages.dart';
+import '../pages/dialogs/steam_login_dialog.dart';
 import '../pages/reader.dart';
 import '../play_request.dart';
 import '../platform.dart'
@@ -491,36 +492,11 @@ class _AppScreenState extends State<AppScreen> {
   Future<void> _askSteamLogin(Config config) async {
     await _saving;
     if (!mounted || await steamAccount() != null || !mounted) return;
-    final open = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        elevation: 0,
-        shadowColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        backgroundColor: C.surfaceContainerHigh,
-        title: const CssText('Log in to Steam once'),
-        content: const CssText(
-          'Steam opens so you can log in there. Tintcade then reads your games '
-          'from it and never asks for your password.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const CssText('Later'),
-          ),
-          FilledButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(context, true),
-            child: const CssText('Open Steam'),
-          ),
-        ],
-      ),
-    );
-    if (open != true) return;
+    if (!await askSteamLogin(context)) return;
     try {
-      await steamClient.openWindow(
-        source: config.startup.steamSource,
-        login: true,
+      await openSteamLogin(
+        config.startup.steamSource,
+        closeAfter: couchMode.value,
       );
     } catch (error) {
       notifications.notify(
@@ -1052,12 +1028,12 @@ class _AppScreenState extends State<AppScreen> {
               onChange: (next) {
                 setState(() => _config = next);
                           },
-              onFinish: () {
+              onFinish: (byPad) {
                 _reloadLibrary();
                 if (_config!.startup.openAtLogin) {
                   unawaited(_setAutostart(true));
                 }
-                if (_config!.startInCouchMode) _setCouchMode(true);
+                if (_config!.startInCouchMode || byPad) _setCouchMode(true);
                 _setPhase(Phase.restoring);
               },
             ),
