@@ -12,6 +12,7 @@ import '../background.dart';
 import '../couch_mode/couch_mode.dart';
 import '../config.dart';
 import '../cover_actions.dart';
+import '../device_care.dart';
 import '../download_queue.dart';
 import '../easings.dart';
 import '../epic.dart';
@@ -146,6 +147,12 @@ class _PagesSectionState extends State<PagesSection> {
   late final _downloads = DownloadQueue(
     waitUntil: () => widget.config.downloadHours.wait(DateTime.now()),
     onInstalled: _installed,
+  );
+
+  late final _care = DeviceCare(
+    _downloads,
+    config: () => widget.config,
+    onCards: () => widget.onReloadLibrary(),
   );
 
   void _installed(Download item) {
@@ -283,6 +290,7 @@ class _PagesSectionState extends State<PagesSection> {
     widget.onDownloads?.call(_downloads);
     shelves.addListener(_shelved);
     _loadShelves();
+    _care;
     widget.libraryFilter?.addListener(_syncFilter);
     _visitPage();
     _maybeRequestDetails();
@@ -813,6 +821,7 @@ class _PagesSectionState extends State<PagesSection> {
   void dispose() {
     widget.libraryFilter?.removeListener(_syncFilter);
     shelves.removeListener(_shelved);
+    _care.dispose();
     _downloads.dispose();
     backgroundWork.set(_downloading, false);
     _premount?.cancel();

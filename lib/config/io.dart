@@ -1,6 +1,34 @@
 part of '../config.dart';
 
-Future<Config> loadConfig() async {
+StartupConfig? _chosen;
+
+Config _forThisDevice(Config config) {
+  if (!steamIsTheSystem) return config;
+  _chosen = config.startup;
+  return config.copyWith(
+    startup: config.startup.copyWith(
+      steamSource: 'existing',
+      steamPromptDone: true,
+      steamWebHelperOff: false,
+    ),
+  );
+}
+
+Config _asChosen(Config config) {
+  if (!steamIsTheSystem) return config;
+  final chosen = _chosen ?? Config.defaultConfig.startup;
+  return config.copyWith(
+    startup: config.startup.copyWith(
+      steamSource: chosen.steamSource,
+      steamPromptDone: chosen.steamPromptDone,
+      steamWebHelperOff: chosen.steamWebHelperOff,
+    ),
+  );
+}
+
+Future<Config> loadConfig() async => _forThisDevice(await _readConfig());
+
+Future<Config> _readConfig() async {
   final path = configFile();
   String text;
   try {
@@ -26,9 +54,9 @@ Future<Config> loadConfig() async {
 }
 
 Future<Config> saveConfig(Config config) async {
-  final normalized = normalizeConfig(config.toJson());
+  final normalized = normalizeConfig(_asChosen(config).toJson());
   final path = configFile();
   final json = const JsonEncoder.withIndent('  ').convert(normalized.toJson());
   await inTurn(path.path, () => replaceFile(path, '$json\n'));
-  return normalized;
+  return _forThisDevice(normalized);
 }

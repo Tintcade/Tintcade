@@ -1104,6 +1104,7 @@ class SteamOverlaySession {
           root,
         ],
         environment: {
+          if (steamSession) 'LD_PRELOAD': '',
           if (webHelperOff) 'TINTCADE_STEAM_BROWSER': 'off',
           if (webHelperOff && chatAsGame) 'TINTCADE_STEAM_CHAT_APP': '$appid',
         },

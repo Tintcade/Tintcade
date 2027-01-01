@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/services.dart';
 
 import 'l10n/l10n.dart' show tr;
+import 'steam_deck.dart' show steamSession;
 
 const _channel = MethodChannel('tintcade/platform');
 
@@ -33,7 +34,7 @@ Future<void> releaseFreedMemory() async {
 ///
 /// The icon is a small program of its own, which stays when Tintcade quits.
 Future<bool> setTray(bool on) async {
-  if (!Platform.isLinux) return false;
+  if (!Platform.isLinux || steamSession) return false;
   try {
     return await _channel.invokeMethod<bool>(
           'setTray',
@@ -180,6 +181,18 @@ Future<bool> openExternalUrl(String url) async {
       !(uri.scheme == 'http' || uri.scheme == 'https') ||
       uri.host.isEmpty) {
     return false;
+  }
+  if (steamSession) {
+    try {
+      await Process.start(
+        'steam',
+        ['steam://openurl/$uri'],
+        mode: ProcessStartMode.detached,
+      );
+      return true;
+    } on ProcessException {
+      return false;
+    }
   }
   return await _open(uri) == null;
 }

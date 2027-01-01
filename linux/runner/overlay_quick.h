@@ -1,0 +1,76 @@
+#ifndef TINTCADE_OVERLAY_QUICK_H_
+#define TINTCADE_OVERLAY_QUICK_H_
+
+#include <gtk/gtk.h>
+
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "gamescope.h"
+#include "quick_system.h"
+
+class QuickMenu {
+ public:
+  QuickMenu(Gamescope* gamescope, std::string game);
+  ~QuickMenu();
+
+  GtkWidget* widget() const { return area_; }
+  std::function<void()> on_close;
+  std::function<void()> on_overlay;
+
+  void open();
+  void close();
+  bool is_open() const { return open_; }
+  void key(const std::string& what);
+
+  void apply();
+  void restore();
+
+ private:
+  enum class Kind { title, toggle, slider, choice, action };
+  struct Row {
+    std::string id;
+    Kind kind = Kind::action;
+    std::string label;
+    std::string value;
+    double part = 0;
+    bool on = false;
+  };
+  struct Place {
+    double top = 0, bottom = 0;
+  };
+
+  std::vector<Row> rows() const;
+  void step(const std::string& id, int by);
+  void slide(const std::string& id, double part);
+  void activate(const std::string& id);
+  void move(int by);
+  void draw(cairo_t* cr);
+  void redraw();
+  void press(double x, double y, bool first);
+  void hint(cairo_t* cr, double x, double y, double width);
+
+  void choose(const char* name, long value);
+  void load();
+  void save() const;
+  std::vector<int> refresh_rates() const;
+
+  Gamescope* gamescope_;
+  std::string game_;
+  GtkWidget* area_;
+  QuickSystem system_;
+  bool open_ = false;
+  std::string selected_;
+  bool moved_ = false;
+  std::string sliding_;
+  double scroll_ = 0;
+  std::map<std::string, Place> places_;
+  guint clock_ = 0;
+  guint again_ = 0;
+  std::map<std::string, long> chosen_;
+  std::map<std::string, long> before_;
+};
+
+#endif  // TINTCADE_OVERLAY_QUICK_H_

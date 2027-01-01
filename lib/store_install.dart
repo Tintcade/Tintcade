@@ -6,6 +6,7 @@ import 'epic.dart';
 import 'game_backup.dart';
 import 'game_library.dart';
 import 'paths.dart';
+import 'steam_deck.dart';
 import 'platform.dart' show PlatformExceptionText;
 import 'plugins/games.dart';
 import 'speed_limit.dart';
@@ -262,6 +263,14 @@ class SteamInstall extends StoreInstall {
   });
 
   static Future<StoreInstall> prepare(Game game) async {
+    if (steamSession) {
+      await steamClient.launchGame(
+        game.steamId!,
+        source: steamSourceExisting,
+        url: 'steam://install/${game.steamId}',
+      );
+      throw PlatformExceptionText('Steam asks where to install this game.');
+    }
     final library =
         Directory(steamLibraryRoots().firstOrNull ?? tintcadeAppsDir().path);
     if (await steamBrowserOff()) {

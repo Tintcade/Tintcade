@@ -9,7 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc" "open_files.cc"
-  "couch_mode.cc"
+  "couch_mode.cc" "power.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -41,6 +41,7 @@ pkg_check_modules(XCB_PRESENT IMPORTED_TARGET xcb xcb-present)
 add_executable(tintcade-game-overlay "game_overlay.cc" "overlay_ui.cc"
   "overlay_panels.cc" "overlay_profile.cc" "overlay_notes.cc"
   "overlay_widgets.cc" "overlay_words.cc" "overlay_animation.cc"
+  "gamescope.cc" "overlay_quick.cc" "quick_system.cc"
   "overlay_recorder.cc" "overlay_system.cc" "overlay_tools.cc" "overlay_programs.cc" "steam_events.cc"
   "steam_apps.cc" "steam_settings.cc" "steam_remote.cc" "steam_social.cc" "steam_web_helper.cc" "steam_windows.cc")
 apply_standard_settings(tintcade-game-overlay)

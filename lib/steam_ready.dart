@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'pages/dialogs/picker_dialog.dart';
 import 'platform.dart' show PlatformExceptionText;
 import 'steam.dart';
+import 'steam_deck.dart' show steamSession;
 import 'tokens.dart';
 import 'widgets.dart';
 
@@ -10,7 +11,7 @@ import 'widgets.dart';
 /// game belongs to another account. Returns false when the user said no.
 Future<bool> readySteam(BuildContext context, {SteamAccount? owner}) async {
   if (owner != null) await useSteamAccount(owner);
-  if (await steamBrowserOff()) {
+  if (steamSession || await steamBrowserOff()) {
     if (await steamAccount() == null) {
       throw PlatformExceptionText('Log in to Steam first, from Stores.');
     }

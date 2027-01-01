@@ -34,7 +34,9 @@ import '../platform.dart'
     show errorText, listenToWindow, setTray, trimMemory;
 import '../setup.dart';
 import '../speed_limit.dart';
+import '../game_action.dart' show anyGameActive;
 import '../steam.dart';
+import '../steam_deck.dart' show saveBattery;
 import '../theme/access.dart';
 import '../tokens.dart';
 import 'brand.dart';
@@ -544,6 +546,7 @@ class _AppScreenState extends State<AppScreen> {
   /// Logging in, switching accounts and buying games all happen in Steam, so
   /// its files tell when the library is out of date.
   Future<void> _checkSteamFiles() async {
+    if (saveBattery.value && anyGameActive) return;
     unawaited(_checkFriendRequests());
     if (_config?.startup.steamWebHelperOff == true) {
       unawaited(keepSteamBrowserOff());

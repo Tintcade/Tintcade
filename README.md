@@ -242,20 +242,20 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 
 On the Steam Deck and other handhelds:
 
-- [ ] Start from Steam's Game Mode, with the overlay working there
-- [ ] A session of its own, to boot straight into Tintcade
-- [ ] Touchscreen, trackpads, gyro and back buttons
-- [ ] Button pictures that match the Steam Deck
-- [ ] Time, battery and Wi-Fi at the top
-- [ ] Quick menu over a game: brightness, volume, Wi-Fi, Bluetooth and sound output
-- [ ] Performance in the quick menu: frame limit, refresh rate, power limit and upscaling, kept for each game
-- [ ] Steam Deck Verified badges on covers, and a shelf of games that run well
-- [ ] Install to the SD card, and notice when it is put in or taken out
-- [ ] Sleep and wake without losing the game or a download
-- [ ] Keep downloading with the screen off
-- [ ] Save battery: fewer animations, and nothing in the background while a game runs
-- [ ] Switch layout when docked to a TV
-- [ ] Sleep, restart and shut down from the menu
+- [x] Start from Steam's Game Mode, with the overlay working there
+- [x] A session of its own, to boot straight into Tintcade
+- [x] Touchscreen, trackpads, gyro and back buttons
+- [x] Button pictures that match the Steam Deck
+- [x] Time, battery and Wi-Fi at the top
+- [x] Quick menu over a game: brightness, volume, Wi-Fi, Bluetooth and sound output
+- [x] Performance in the quick menu: frame limit, refresh rate, power limit and upscaling, kept for each game
+- [x] Steam Deck Verified badges on covers, and a shelf of games that run well
+- [x] Install to the SD card, and notice when it is put in or taken out
+- [x] Sleep and wake without losing the game or a download
+- [x] Keep downloading with the screen off
+- [x] Save battery: fewer animations, and nothing in the background while a game runs
+- [x] Switch layout when docked to a TV
+- [x] Sleep, restart and shut down from the menu
  
 </details>
  

@@ -24,6 +24,7 @@ class Download {
   /// The last try, for cleaning up after it.
   StoreInstall? _left;
   InstallProgress progress = InstallProgress();
+  int _retries = 0;
 
   /// MB each second, of the last minute and a half.
   final speeds = <double>[];
@@ -142,6 +143,8 @@ class DownloadQueue extends ChangeNotifier {
   Future<void> _run(Download item) async {
     item.state = DownloadState.starting;
     item.error = null;
+    final began = DateTime.now();
+    final awake = Stopwatch()..start();
     _pauseRequested = null;
     notifyListeners();
     try {
@@ -180,6 +183,15 @@ class DownloadQueue extends ChangeNotifier {
     } catch (error) {
       item.state = DownloadState.error;
       item.error = errorText(error);
+      final slept = DateTime.now().difference(began) - awake.elapsed;
+      if (slept > const Duration(seconds: 10)) item._retries = 5;
+      if (item._retries > 0) {
+        item._retries--;
+        Timer(const Duration(seconds: 10), () {
+          if (_disposed || active != item) return;
+          if (item.state == DownloadState.error) unawaited(_run(item));
+        });
+      }
     } finally {
       _next = null;
       _transfer = null;

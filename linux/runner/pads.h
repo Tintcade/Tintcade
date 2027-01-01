@@ -119,6 +119,12 @@ class PadState {
   // "up", "down", "left", "right" or nothing.
   const std::string& direction() const { return direction_; }
 
+  void release() {
+    triggers_[0] = triggers_[1] = false;
+    hat_x_ = hat_y_ = buttons_x_ = buttons_y_ = stick_x_ = stick_y_ = 0;
+    direction_.clear();
+  }
+
  private:
   static int sign(int value) { return (value > 0) - (value < 0); }
 

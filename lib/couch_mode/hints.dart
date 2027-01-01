@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../css.dart';
+import '../steam_deck.dart';
 import '../tokens.dart';
 import 'pad.dart';
 
@@ -54,12 +55,14 @@ class KeyGlyph extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: pads,
+        listenable: Listenable.merge([pads, device]),
         builder: (context, _) {
           final sign =
               pads.kind == PadKind.playstation ? _signs[keyName] : null;
           final text = switch (pads.kind) {
             PadKind.keyboard => _keyboard[keyName],
+            PadKind.xbox when inHands =>
+              _others[keyName]?.$1.nullIfEmpty ?? _letters[keyName],
             PadKind.xbox => _letters[keyName],
             PadKind.playstation => _others[keyName]?.$1,
             PadKind.nintendo => _others[keyName]?.$2 ?? _letters[keyName],
@@ -94,6 +97,10 @@ class KeyGlyph extends StatelessWidget {
           );
         },
       );
+}
+
+extension on String {
+  String? get nullIfEmpty => isEmpty ? null : this;
 }
 
 typedef Hint = (PadKey key, String label);

@@ -57,6 +57,7 @@ class _LibraryPageState extends State<LibraryPage> {
   static const _side = 56.0;
 
   final _scroll = ScrollController();
+  final _chips = <String, GlobalKey>{};
   final _nodes = <int, FocusNode>{};
   final _menu = FocusNode();
   List<Game> _shown = const [];
@@ -83,6 +84,12 @@ class _LibraryPageState extends State<LibraryPage> {
         widget.sort == friendsSort ||
         !identical(oldWidget.games, widget.games)) {
       _sort();
+    }
+    if (oldWidget.shelf != widget.shelf) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final chip = _chips[widget.shelf]?.currentContext;
+        if (mounted && chip != null) bringIntoView(chip);
+      });
     }
     if (other) {
       _at = 0;
@@ -207,6 +214,7 @@ class _LibraryPageState extends State<LibraryPage> {
               Expanded(
                 child: ListView.separated(
             scrollDirection: Axis.horizontal,
+            scrollCacheExtent: const ScrollCacheExtent.pixels(10000),
             padding:
                 EdgeInsets.fromLTRB(widget.bumpers ? 12 : _side, 9, 20, 9),
             itemCount: names.length,
@@ -215,6 +223,7 @@ class _LibraryPageState extends State<LibraryPage> {
               final name = names[index];
               final chosen = name == widget.shelf;
               return OnFocus(
+                key: _chips.putIfAbsent(name, GlobalKey.new),
                 onFocus: bringIntoView,
                 child: Pressable(
                   onTap: () => widget.onShelf(name),

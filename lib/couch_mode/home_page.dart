@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../css.dart';
 import '../game_library.dart';
 import '../shelves.dart';
+import '../steam_deck.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'tile.dart';
@@ -14,19 +15,27 @@ import 'tile.dart';
 const installedShelf = 'Installed';
 const favoriteShelf = 'Favorites';
 const collectionShelf = 'collection:';
+const deckShelf = 'Great on Deck';
+const cardShelf = 'card:';
+
+bool runsWell(Game game) => shelves.facts[game.steamId]?.deck == 3;
 
 List<String> get libraryShelves => [
       '',
       installedShelf,
       favoriteShelf,
+      if (onSteamDeck) deckShelf,
+      for (final card in device.value.cards) '$cardShelf$card',
       for (final name in shelves.names) '$collectionShelf$name',
     ];
 
 String shelfTitle(String shelf) => shelf.isEmpty
     ? 'All games'
-    : shelf.startsWith(collectionShelf)
-        ? shelf.substring(collectionShelf.length)
-        : shelf;
+    : shelf.startsWith(cardShelf)
+        ? 'SD card'
+        : shelf.startsWith(collectionShelf)
+            ? shelf.substring(collectionShelf.length)
+            : shelf;
 
 List<Game> gamesOn(String shelf, List<Game> games) => switch (shelf) {
       '' => games,
@@ -37,6 +46,18 @@ List<Game> gamesOn(String shelf, List<Game> games) => switch (shelf) {
       favoriteShelf => [
           for (final game in games)
             if (shelves.isFavorite(game)) game,
+        ],
+      deckShelf => [
+          for (final game in games)
+            if (runsWell(game)) game,
+        ],
+      _ when shelf.startsWith(cardShelf) => [
+          for (final game in games)
+            if (game.installPath?.startsWith(
+                  '${shelf.substring(cardShelf.length)}/',
+                ) ??
+                false)
+              game,
         ],
       _ => [
           for (final game in games)
@@ -83,6 +104,7 @@ class HomePage extends StatelessWidget {
       for (final shelf in [
         favoriteShelf,
         installedShelf,
+        if (onSteamDeck) deckShelf,
         for (final name in shelves.names) '$collectionShelf$name',
         '',
       ])

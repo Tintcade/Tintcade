@@ -6,7 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tintcade/app/shell.dart';
 import 'package:tintcade/autostart.dart';
+import 'package:tintcade/couch_mode/home_page.dart';
 import 'package:tintcade/couch_mode/screen.dart';
+import 'package:tintcade/steam_deck.dart';
 import 'package:tintcade/couch_mode/couch_mode.dart';
 import 'package:tintcade/couch_mode/friends_page.dart';
 import 'package:tintcade/couch_mode/game_options.dart';
@@ -821,6 +823,12 @@ void main() {
     expect(find.byType(GamePage), findsNothing);
     expect(covers(tester), hasLength(5));
 
+    expect(
+      find.byWidgetPredicate((widget) =>
+          widget is CustomPaint && widget.foregroundPainter is FocusRingPainter),
+      findsOneWidget,
+    );
+
     await press(tester, 'r1');
     await rest(tester);
     expect(covers(tester), isNot(contains('Cinder')));
@@ -883,6 +891,64 @@ void main() {
         tester.widget<CouchMode>(find.byType(CouchMode)).config;
     expect(config.tvScreen, 'HDMI-A-1');
     expect(config.tvAsked, isTrue);
+    await close(tester);
+  });
+
+  testWidgets('a finger works right after a controller', (tester) async {
+    await open(tester);
+    await press(tester, 'right');
+    await tester.tap(find.text('Library'));
+    await rest(tester);
+    expect(covers(tester), hasLength(5));
+    await close(tester);
+  });
+
+  testWidgets('the power menu', (tester) async {
+    await open(tester);
+    await press(tester, 'menu');
+    await goTo(tester, 'Power');
+    await press(tester, 'accept');
+    await rest(tester);
+    expect(focused(tester, 'Sleep'), isTrue);
+    expect(find.text('Shut down'), findsOneWidget);
+    expect(find.text('Turn off the screen and keep downloading'), findsNothing);
+    await press(tester, 'back');
+    await close(tester);
+  });
+
+  testWidgets('a Steam Deck shows its signs', (tester) async {
+    onSteamDeck = true;
+    device.value = (
+      battery: 73,
+      charging: false,
+      wifi: true,
+      docked: false,
+      cards: ['/run/media/card'],
+    );
+    final there = device.value;
+    deviceReader = () => there;
+    addTearDown(() {
+      deviceReader = readDevice;
+      onSteamDeck = false;
+      device.value = (
+        battery: null,
+        charging: false,
+        wifi: null,
+        docked: false,
+        cards: const [],
+      );
+    });
+    await open(tester, steam: true);
+    expect(find.text('73%'), findsOneWidget);
+    expect(libraryShelves, containsAll([deckShelf, 'card:/run/media/card']));
+    await press(tester, 'view');
+    await goTo(tester, 'Library');
+    await press(tester, 'accept');
+    await rest(tester);
+    expect(find.text('Great on Deck'), findsOneWidget);
+    await press(tester, 'l1');
+    await rest(tester);
+    expect(find.text('SD card').hitTestable(), findsOneWidget);
     await close(tester);
   });
 

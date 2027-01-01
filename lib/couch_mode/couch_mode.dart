@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,10 +24,12 @@ import '../pages/screenshots.dart';
 import '../pages/settings.dart';
 import '../pages/stores.dart';
 import '../shelves.dart';
+import '../steam_deck.dart';
 import '../steam_wallet.dart';
 import '../store_install.dart';
 import '../tokens.dart';
 import '../widgets.dart';
+import 'device_signs.dart';
 import 'friends_page.dart';
 import 'game_extras.dart';
 import 'game_page.dart';
@@ -38,6 +41,8 @@ import 'library_page.dart';
 import 'keyboard.dart';
 import 'notices.dart';
 import 'pad.dart';
+import 'pointer_shield.dart';
+import 'power_menu.dart';
 import 'screen_dialog.dart';
 import 'screensaver.dart';
 import 'search_page.dart';
@@ -218,14 +223,55 @@ class _CouchModeState extends State<CouchMode> {
     }
     _sessionCount = activeGameCount;
     gameSessions.addListener(_onSessions);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+    if (onSteamDeck) unawaited(shelves.learn(widget.games));
     _focusSoon();
     _wait();
+  }
+
+  Offset? _mouse;
+
+  void _onPointer(PointerEvent event) {
+    if (!mounted || event is! PointerHoverEvent) return;
+    _mouse = event.position;
+    if (event.delta == Offset.zero) return;
+    _wake();
+    if (!_pointer) setState(() => _pointer = true);
+  }
+
+  bool _dark = false;
+
+  Future<void> _goDark() async {
+    setState(() => _dark = true);
+    widget.downloads.addListener(_whileDark);
+    await restScreen(true);
+  }
+
+  void _whileDark() {
+    final state = widget.downloads.active?.state;
+    if (state == DownloadState.running ||
+        state == DownloadState.starting ||
+        state == DownloadState.queued ||
+        state == DownloadState.error) {
+      return;
+    }
+    _wake();
+    if (state == null && activeGameCount == 0) {
+      unawaited(powerTo(PowerAction.sleep));
+    }
+  }
+
+  void _light() {
+    _dark = false;
+    widget.downloads.removeListener(_whileDark);
+    unawaited(restScreen(false));
   }
 
   /// Something happened, so the screensaver waits again. True when it was
   /// shown: then nothing else should come of it.
   bool _wake() {
-    final saving = _saving;
+    final saving = _saving || _dark;
+    if (_dark) _light();
     if (saving) setState(() => _saving = false);
     _wait();
     return saving;
@@ -238,7 +284,8 @@ class _CouchModeState extends State<CouchMode> {
     _idle = Timer(Duration(minutes: minutes), () {
       if (!mounted) return;
       final watched = WidgetsBinding.instance.lifecycleState;
-      if (widget.games.any(isGameActive) ||
+      if (_dark ||
+          widget.games.any(isGameActive) ||
           watched != null && watched != AppLifecycleState.resumed ||
           !(ModalRoute.of(context)?.isCurrent ?? true)) {
         return _wait();
@@ -253,6 +300,10 @@ class _CouchModeState extends State<CouchMode> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _latest.value = widget;
     });
+    if (onSteamDeck && oldWidget.games != widget.games) {
+      unawaited(shelves.learn(widget.games));
+    }
+    if (!libraryShelves.contains(_shelf)) _shelf = '';
     if (oldWidget.config.screensaver != widget.config.screensaver) _wait();
     final gameBefore =
         oldWidget.page == 'Library' ? oldWidget.selected?.id : null;
@@ -275,6 +326,8 @@ class _CouchModeState extends State<CouchMode> {
   @override
   void dispose() {
     pads.ignore(_onPad);
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+    if (_dark) _light();
     FocusManager.instance.removeEarlyKeyEventHandler(_onEarlyKey);
     FocusManager.instance.removeListener(_onFocus);
     gameSessions.removeListener(_onSessions);
@@ -305,6 +358,10 @@ class _CouchModeState extends State<CouchMode> {
       } else if (again && _tabScope.focusedChild != null) {
         _tabScope.requestFocus();
       } else if (_first.parent != null) {
+        if (_first.hasFocus) {
+          _first.unfocus();
+          FocusManager.instance.applyFocusChangesIfNeeded();
+        }
         _first.requestFocus();
       } else {
         _tabNodes[_tab]!.requestFocus();
@@ -512,6 +569,16 @@ class _CouchModeState extends State<CouchMode> {
           ),
           option('Recordings', 'movie',
               () => unawaited(showRecordings(this.context))),
+          option(
+            'Power',
+            'power_settings_new',
+            () => unawaited(showPowerMenu(
+              this.context,
+              downloading:
+                  widget.downloads.active?.state == DownloadState.running,
+              onRest: () => unawaited(_goDark()),
+            )),
+          ),
           option('Quit Tintcade', 'close', widget.host.onQuit),
         ],
       ),
@@ -564,7 +631,7 @@ class _CouchModeState extends State<CouchMode> {
   }
 
   KeyEventResult _onEarlyKey(KeyEvent event) {
-    if (event is! KeyUpEvent && !_saving) {
+    if (event is! KeyUpEvent && !_saving && !_dark) {
       _listenFor(_keyboard[event.logicalKey] ?? _steering[event.logicalKey]);
     }
     return KeyEventResult.ignored;
@@ -966,22 +1033,15 @@ class _CouchModeState extends State<CouchMode> {
             ),
             // Above everything, so that nothing below looks pointed at.
             Positioned.fill(
-              child: MouseRegion(
-                cursor:
-                    _pointer ? MouseCursor.defer : SystemMouseCursors.none,
-                opaque: !_pointer,
-                hitTestBehavior: _pointer
-                    ? HitTestBehavior.translucent
-                    : HitTestBehavior.opaque,
-                onHover: (event) {
-                  if (event.delta != Offset.zero) _wake();
-                  if (!_pointer && event.delta != Offset.zero) {
-                    setState(() => _pointer = true);
-                  }
-                },
+              child: PointerShield(
+                covers: (position) => !_pointer && position == _mouse,
+                child: const MouseRegion(
+                  cursor: SystemMouseCursors.none,
+                  hitTestBehavior: HitTestBehavior.opaque,
+                ),
               ),
             ),
-            if (_saving)
+            if (_saving || _dark)
               Positioned.fill(
                 child: Listener(
                   behavior: HitTestBehavior.opaque,
@@ -990,7 +1050,9 @@ class _CouchModeState extends State<CouchMode> {
                   onPointerHover: (event) {
                     if (event.delta != Offset.zero) _wake();
                   },
-                  child: BigScreensaver(games: widget.games),
+                  child: _dark
+                      ? const ColoredBox(color: Colors.black)
+                      : BigScreensaver(games: widget.games),
                 ),
               ),
           ],
@@ -1106,6 +1168,7 @@ class _TopBar extends StatelessWidget {
             NoticeBell(onTap: onNotices),
             const SizedBox(width: 20),
             const PadBatterySign(),
+            const DeviceSigns(),
             const BigClock(),
           ],
         ),

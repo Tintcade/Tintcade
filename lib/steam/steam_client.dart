@@ -22,13 +22,30 @@ const steamSilentFlags = [
   '-cef-disable-gpu-compositing',
 ];
 
+Set<int> _startedThis() {
+  final above = <int>{};
+  var at = pid;
+  try {
+    while (at > 1 && above.add(at)) {
+      final stat = File('/proc/$at/stat').readAsStringSync();
+      at = int.parse(stat.substring(stat.lastIndexOf(')') + 2).split(' ')[1]);
+    }
+  } catch (_) {}
+  return above;
+}
+
+const _steamIsGameMode =
+    'Steam runs Game Mode, so Tintcade does not close it. Restart the device, '
+    'then try again.';
+
 bool _steamGameProcessRunning({int? appid}) {
   if (!Platform.isLinux) return false;
   final pattern = RegExp(r'(?:SteamLaunch\s+AppId=|aurelia\S* play )(\d+)');
+  final above = _startedThis();
   try {
     for (final entity in Directory('/proc').listSync()) {
       final pid = int.tryParse(entity.path.split('/').last);
-      if (pid == null) continue;
+      if (pid == null || above.contains(pid)) continue;
       try {
         final raw = File('${entity.path}/cmdline').readAsStringSync();
         final text = raw.replaceAll('\u0000', ' ');
@@ -363,6 +380,10 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
     if (root == null) {
       throw PlatformExceptionText('Installed Steam was not found.');
     }
+    if (steamSession) {
+      if (!silent) await Process.start('$root/steam.sh', ['steam://open/main']);
+      return;
+    }
     final browserOff = await _browserOff();
     if (!silent && !login && browserOff) throw PlatformExceptionText(_browserOffMessage);
     if (!silent) await setSteamWebHelperRunning(true);
@@ -399,6 +420,7 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
     Future<void> Function()? onWaiting,
     Duration poll = const Duration(seconds: 3),
   }) {
+    if (steamSession) return Future.value();
     final number = ++_restarts;
     final previous = _restarting;
     final next = () async {
@@ -459,6 +481,7 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
 
   Future<void> _closeForRefresh(File script) async {
     if (!_processRunning()) return;
+    if (steamSession) throw PlatformExceptionText(_steamIsGameMode);
     if (_gameRunning()) {
       throw PlatformExceptionText('Close your running Steam game first.');
     }
@@ -503,6 +526,7 @@ class SteamClient extends ValueNotifier<SteamClientStatus> {
     }
     final running = _processRunning();
     if (running && url == steamGameUrl(appid) && _needsLibraryRefresh(root, appid)) {
+      if (steamSession) throw PlatformExceptionText(_steamIsGameMode);
       throw SteamRestartRequired(() => _closeForRefresh(script));
     }
     if (!running) {

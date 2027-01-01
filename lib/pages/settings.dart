@@ -15,6 +15,8 @@ import '../paths.dart';
 import '../platform.dart' show errorText;
 import '../setup_steps/appearance_step.dart';
 import '../steam.dart';
+import '../steam_deck.dart';
+import 'game_mode_rows.dart';
 import '../tokens.dart';
 import '../updates/updates.dart';
 import '../widgets.dart';
@@ -534,7 +536,7 @@ class SettingsViewState extends State<SettingsView>
         ),
       ));
       rows.add(gap());
-      final existingSteam = findExistingSteamRoot();
+      final existingSteam = steamIsTheSystem ? null : findExistingSteamRoot();
       if (existingSteam != null) {
         final usingExisting =
             config.startup.steamSource == steamSourceExisting;
@@ -596,20 +598,22 @@ class SettingsViewState extends State<SettingsView>
         },
       ));
       rows.add(gap());
-      rows.add(ToggleRow(
-        settingsStyle: true,
-        label: 'Turn off Steam Web Helper',
-        title: 'Turn off Steam Web Helper',
-        detail:
-            'Never let steamwebhelper run while Tintcade is open. Aurelia then starts, installs, and removes your Steam games. Only logging in, and starting games with VAC, still need it for a moment. Steam windows and purchase prompts will not open. Steam restarts when you change this.',
-        checked: config.startup.steamWebHelperOff,
-        onChanged: (value) {
-          change(config.copyWith(
-            startup: config.startup.copyWith(steamWebHelperOff: value),
-          ));
-        },
-      ));
-      rows.add(gap());
+      if (!steamIsTheSystem) {
+        rows.add(ToggleRow(
+          settingsStyle: true,
+          label: 'Turn off Steam Web Helper',
+          title: 'Turn off Steam Web Helper',
+          detail:
+              'Never let steamwebhelper run while Tintcade is open. Aurelia then starts, installs, and removes your Steam games. Only logging in, and starting games with VAC, still need it for a moment. Steam windows and purchase prompts will not open. Steam restarts when you change this.',
+          checked: config.startup.steamWebHelperOff,
+          onChanged: (value) {
+            change(config.copyWith(
+              startup: config.startup.copyWith(steamWebHelperOff: value),
+            ));
+          },
+        ));
+        rows.add(gap());
+      }
       rows.add(const SteamOfflineRow());
       rows.add(gap());
       rows.add(SettingRow(
@@ -935,6 +939,20 @@ class SettingsViewState extends State<SettingsView>
         checked: config.vibration,
         onChanged: (value) => change(config.copyWith(vibration: value)),
       ));
+      rows.add(gap());
+      rows.add(ToggleRow(
+        settingsStyle: true,
+        label: 'Save battery in couch mode',
+        title: 'Save battery in couch mode',
+        detail: 'On battery there are fewer animations, and downloads wait '
+            'while a game runs.',
+        checked: config.saveBattery,
+        onChanged: (value) => change(config.copyWith(saveBattery: value)),
+      ));
+      if (steamIsTheSystem) {
+        rows.add(gap());
+        rows.add(const GameModeRows());
+      }
       rows.add(gap());
       rows.add(SettingRow(
         padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),

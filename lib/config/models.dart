@@ -428,6 +428,7 @@ class Config {
     this.bigArt = false,
     this.steamControls = true,
     this.vibration = true,
+    this.saveBattery = true,
     this.tvScreen = '',
     this.tvResolution = '',
     this.tvAsked = false,
@@ -467,6 +468,7 @@ class Config {
   final bool bigArt;
   final bool steamControls;
   final bool vibration;
+  final bool saveBattery;
   final String tvScreen;
   final String tvResolution;
   final bool tvAsked;
@@ -540,6 +542,7 @@ class Config {
     bool? bigArt,
     bool? steamControls,
     bool? vibration,
+    bool? saveBattery,
     String? tvScreen,
     String? tvResolution,
     bool? tvAsked,
@@ -570,6 +573,7 @@ class Config {
       bigArt: bigArt ?? this.bigArt,
       steamControls: steamControls ?? this.steamControls,
       vibration: vibration ?? this.vibration,
+      saveBattery: saveBattery ?? this.saveBattery,
       tvScreen: tvScreen ?? this.tvScreen,
       tvResolution: tvResolution ?? this.tvResolution,
       tvAsked: tvAsked ?? this.tvAsked,
@@ -603,6 +607,7 @@ class Config {
           'bigArt': bigArt,
           'steamControls': steamControls,
           'vibration': vibration,
+          'saveBattery': saveBattery,
           'screen': tvScreen,
           'resolution': tvResolution,
           'screenAsked': tvAsked,

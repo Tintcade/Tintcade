@@ -193,6 +193,7 @@ Config normalizeConfig(dynamic raw) {
     bigArt: _bool(couchMode['bigArt'], d.bigArt),
     steamControls: _bool(couchMode['steamControls'], d.steamControls),
     vibration: _bool(couchMode['vibration'], d.vibration),
+    saveBattery: _bool(couchMode['saveBattery'], d.saveBattery),
     tvScreen: _text(couchMode['screen'], '', 100),
     tvResolution: switch (couchMode['resolution']) {
       final String size when RegExp(r'^\d{3,5}x\d{3,5}$').hasMatch(size) =>

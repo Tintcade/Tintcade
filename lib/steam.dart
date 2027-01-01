@@ -20,6 +20,7 @@ import 'files.dart';
 import 'game_mode.dart';
 import 'game_process.dart';
 import 'paths.dart';
+import 'steam_deck.dart';
 import 'notifications/center.dart' show notificationAge;
 import 'protondb.dart' show ProtonRating;
 import 'platform.dart' show PlatformExceptionText, errorText, openExternalUrl;

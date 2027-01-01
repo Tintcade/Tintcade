@@ -8,6 +8,7 @@ import '../../notifications.dart';
 import '../../paths.dart';
 import '../../platform.dart';
 import '../../steam.dart';
+import '../../steam_deck.dart' show device;
 import '../../store_install.dart';
 import '../../tokens.dart';
 import '../../widgets.dart';
@@ -88,12 +89,21 @@ class _InstallDialogState extends State<_InstallDialog> {
   Future<void> _epicPlaces() async {
     final now = widget.game.epic?.installPath;
     final path = tintcadeAppsDir().path;
-    if (widget.move && now != null && now.startsWith('$path/')) return;
+    if (widget.move && now != null && now.startsWith('$path/')) {
+      for (final card in device.value.cards) {
+        await _addPlace('$card/Tintcade', on: card);
+      }
+      return;
+    }
+    for (final card in device.value.cards) {
+      if (widget.move && now != null && now.startsWith('$card/')) continue;
+      await _addPlace('$card/Tintcade', on: card);
+    }
     await _addPlace(path);
   }
 
-  Future<void> _addPlace(String path) async {
-    final free = await freeBytes(path);
+  Future<void> _addPlace(String path, {String? on}) async {
+    final free = await freeBytes(on ?? path);
     if (!mounted) return;
     final place = (folder: null, path: path, free: free ?? -1);
     setState(() {

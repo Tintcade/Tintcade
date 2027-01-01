@@ -31,6 +31,7 @@ Future<SteamUi> openSteamUi({
     // It may only just have been started.
     await Future<void>.delayed(const Duration(seconds: 3));
     if (findSteamUiPort() == null) {
+      if (steamSession) throw PlatformExceptionText(_steamIsGameMode);
       throw SteamRestartRequired(
         () => steamClient.shutdown(root),
         'Tintcade can only talk to a Steam that it started.',

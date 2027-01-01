@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../steam_deck.dart';
 import '../theme/access.dart';
 
 /// Whether Tintcade fills the screen.
@@ -17,14 +18,14 @@ class ScreenScale extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([couchMode, access]),
+        listenable: Listenable.merge([couchMode, access, device, saveBattery]),
         builder: (context, child) {
           final media = MediaQuery.of(context);
           final fits =
               math.min(media.size.width / 1280, media.size.height / 720);
           final (scale: chosen, :bigScale, :still) = access.value;
           final scale = couchMode.value
-              ? math.max(1.0, fits) * bigScale
+              ? math.max(1.0, fits) * bigScale * (inHands ? 1.1 : 1)
               // The window grows as well, unless the screen is too small.
               : chosen == 1
                   ? 1.0
@@ -39,7 +40,8 @@ class ScreenScale extends StatelessWidget {
                 data: media.copyWith(
                   size: size,
                   devicePixelRatio: media.devicePixelRatio * scale,
-                  disableAnimations: still || media.disableAnimations,
+                  disableAnimations:
+                      still || saveBattery.value || media.disableAnimations,
                 ),
                 child: child!,
               ),

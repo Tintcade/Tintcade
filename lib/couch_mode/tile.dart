@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../art_cache.dart';
 import '../easings.dart';
 import '../game_library.dart';
+import '../shelves.dart';
+import '../steam_deck.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 
@@ -74,6 +76,7 @@ class BigTile extends StatelessWidget {
               fit: StackFit.expand,
               children: [
                 Cover(game: game, radius: S.m, labelSize: 40),
+                if (onSteamDeck) _DeckBadge(game),
                 if (!game.installed)
                   Positioned(
                     right: 8,
@@ -94,6 +97,40 @@ class BigTile extends StatelessWidget {
             ),
           ),
         ),
+      );
+}
+
+class _DeckBadge extends StatelessWidget {
+  const _DeckBadge(this.game);
+  final Game game;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: shelves,
+        builder: (context, _) {
+          final sign = switch (shelves.facts[game.steamId]?.deck) {
+            3 => (Icons.verified_rounded, const Color(0xff7bd88f), 'Verified'),
+            2 => (Icons.info_rounded, const Color(0xffffd166), 'Playable'),
+            1 => (Icons.block_rounded, C.error, 'Unsupported'),
+            _ => null,
+          };
+          if (sign == null) return const SizedBox.shrink();
+          final (icon, color, label) = sign;
+          return Align(
+            alignment: Alignment.bottomLeft,
+            child: Container(
+              width: 28,
+              height: 28,
+              margin: const EdgeInsets.all(8),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: fade(C.scrim, .7),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 19, color: color, semanticLabel: label),
+            ),
+          );
+        },
       );
 }
 

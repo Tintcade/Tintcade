@@ -3,9 +3,12 @@
 #include <glib-unix.h>
 #include <gtk/gtk.h>
 #include <json-glib/json-glib.h>
+#include "gamescope.h"
 #include "layer_shell.h"
 #include "overlay_programs.h"
+#include "overlay_quick.h"
 #include "overlay_ui.h"
+#include "pad_reader.h"
 #include "steam_events.h"
 #include "steam_social.h"
 #include "steam_web_helper.h"
@@ -49,6 +52,10 @@ struct Overlay {
   OverlayUi* ui = nullptr;
   GdkDisplay* x11 = nullptr;
   bool layer = false;
+  Gamescope* scope = nullptr;
+  GtkWindow* quick_window = nullptr;
+  QuickMenu* quick = nullptr;
+  PadReader* pads = nullptr;
   // Closed, the window can still be there with what is pinned over the game.
   bool open = false;
   Display* display = nullptr;
@@ -332,7 +339,7 @@ static bool focus_game_hyprland(Overlay* o) {
 }
 
 static void restore_layer_focus(Overlay* o) {
-  if (!o->layer || o->game == None || o->workspace_moved) return;
+  if (!o->layer || o->scope != nullptr || o->game == None || o->workspace_moved) return;
   Window focus = None;
   int revert = 0;
   XGetInputFocus(o->display, &focus, &revert);
@@ -934,7 +941,14 @@ static gboolean on_crosshair_draw(GtkWidget* widget, cairo_t* cr, gpointer data)
   cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
   cairo_paint(cr);
   cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-  overlay_ui_draw_crosshair(o->ui, cr, gtk_widget_get_allocated_width(widget));
+  int size = gtk_widget_get_allocated_width(widget);
+  if (o->scope != nullptr) {
+    const int width = size;
+    size = overlay_ui_crosshair(o->ui);
+    cairo_translate(cr, (width - size) / 2,
+                    (gtk_widget_get_allocated_height(widget) - size) / 2);
+  }
+  overlay_ui_draw_crosshair(o->ui, cr, size);
   return TRUE;
 }
 
@@ -971,7 +985,9 @@ static void update_crosshair(Overlay* o) {
         gdk_screen_get_rgba_visual(gtk_widget_get_screen(o->crosshair));
     if (visual != nullptr) gtk_widget_set_visual(o->crosshair, visual);
     g_signal_connect(o->crosshair, "draw", G_CALLBACK(on_crosshair_draw), o);
-    if (o->layer) {
+    if (o->scope != nullptr) {
+      o->scope->make_overlay(window, 1);
+    } else if (o->layer) {
       // Without an edge to hold on to it is in the middle.
       const LayerShell& shell = LayerShell::get();
       shell.init_for_window(window);
@@ -982,7 +998,7 @@ static void update_crosshair(Overlay* o) {
     }
     o->crosshair_place = {};
   }
-  if (!gdk_rectangle_equal(&place, &o->crosshair_place)) {
+  if (o->scope == nullptr && !gdk_rectangle_equal(&place, &o->crosshair_place)) {
     o->crosshair_place = place;
     if (!o->layer) gtk_window_move(GTK_WINDOW(o->crosshair), place.x, place.y);
     gtk_widget_set_size_request(o->crosshair, size, size);
@@ -1005,8 +1021,17 @@ static void finish_layer_hide(Overlay* o) {
   gtk_widget_hide(GTK_WIDGET(o->popup));
 }
 
+static void layer_keyboard(Overlay* o, bool on) {
+  if (o->scope != nullptr) {
+    o->scope->take_input(o->popup, on);
+    return;
+  }
+  LayerShell::get().set_keyboard_mode(o->popup, on ? LayerShell::kExclusiveKeyboard
+                                                   : LayerShell::kNoKeyboard);
+}
+
 static void hide_layer(Overlay* o) {
-  LayerShell::get().set_keyboard_mode(o->popup, LayerShell::kNoKeyboard);
+  layer_keyboard(o, false);
   GtkWidget* popup = GTK_WIDGET(o->popup);
   if (o->game == None || !gtk_widget_get_visible(popup) ||
       !gtk_window_is_active(o->popup)) {
@@ -1047,9 +1072,7 @@ static void update_popup(Overlay* o) {
   }
   if (o->layer) {
     cancel_layer_hide(o);
-    LayerShell::get().set_keyboard_mode(
-        o->popup, o->open ? LayerShell::kExclusiveKeyboard
-                          : LayerShell::kNoKeyboard);
+    layer_keyboard(o, o->open);
   }
   gtk_window_set_accept_focus(o->popup, o->open);
   gtk_window_set_focus_on_map(o->popup, o->open);
@@ -1102,7 +1125,7 @@ static void hide_overlay(Overlay* o, bool refocus, bool leaving = false,
   if (leaving) {
     // Before anything else: it is over the window the user went to.
     if (o->layer) {
-      LayerShell::get().set_keyboard_mode(o->popup, LayerShell::kNoKeyboard);
+      layer_keyboard(o, false);
     }
     gtk_widget_hide(GTK_WIDGET(o->popup));
     XFlush(o->display);
@@ -1401,7 +1424,7 @@ static bool check_profile(Overlay* o, FocusKind kind, Window focused, gint64 now
 }
 
 static void update_steam_browser(Overlay* o, gint64 now) {
-  if (o->steam_browser_unwanted) return;
+  if (o->steam_browser_unwanted || o->scope != nullptr) return;
   using SteamBrowser = Overlay::SteamBrowser;
   const bool needed = o->profile.deadline != 0 || now < o->steam_needed_until;
   if (o->game != None && o->events_ready && !needed) o->steam_held = true;
@@ -1478,6 +1501,8 @@ static void plan_tick(Overlay* o, FocusKind kind, bool active_known, gint64 now)
   set_tick(o, wait);
 }
 
+static void close_quick(Overlay* o);
+
 static void refresh(Overlay* o) {
   GdkDisplay* gdk = o->x11;
   gdk_x11_display_error_trap_push(gdk);
@@ -1489,6 +1514,20 @@ static void refresh(Overlay* o) {
   FocusKind kind =
       classify_focus(o, &focused_game, &focused_steam, &other_class);
   if (o->open && o->layer) kind = FocusKind::overlay;
+  if (o->scope != nullptr) {
+    GtkWindow* const ours[] = {o->popup, o->quick_window};
+    const bool steam = o->scope->steam_wants_input(ours, 2);
+    if (steam) {
+      close_quick(o);
+      hide_overlay(o, false, false, "Steam");
+    }
+    if (o->scope->steam_in_front() && !o->open) {
+      close_quick(o);
+      focused_game = None;
+      kind = FocusKind::none;
+      if (other_class == nullptr) other_class = g_strdup("Steam");
+    }
+  }
   Window active = None;
   const bool active_known = active_window(o, &active);
   // The window manager names the next window before the focus gets there.
@@ -1723,6 +1762,9 @@ static gboolean on_shortcut_event(Overlay* o, XEvent* e, bool* handled) {
 static GdkFilterReturn event_filter(GdkXEvent* raw, GdkEvent*, gpointer data) {
   auto* o = static_cast<Overlay*>(data);
   auto* event = static_cast<XEvent*>(raw);
+  if (o->scope != nullptr && event->xany.display != o->display) {
+    return GDK_FILTER_CONTINUE;
+  }
   if (event->type == PropertyNotify && event->xproperty.window == o->root &&
       event->xproperty.atom == o->net_current_desktop) {
     hurry(o);
@@ -2495,6 +2537,102 @@ static void enable_raw_events(Overlay* o) {
   }
 }
 
+static void close_quick(Overlay* o) {
+  if (o->quick == nullptr || !o->quick->is_open()) return;
+  o->quick->close();
+  o->scope->take_input(o->quick_window, false);
+  gtk_widget_hide(GTK_WIDGET(o->quick_window));
+  o->pads->take(false);
+  o->pads->quiet(true);
+  overlay_log("quick menu closed");
+}
+
+static void open_quick(Overlay* o) {
+  if (o->quick == nullptr || o->quick->is_open() || o->game == None) return;
+  hide_overlay(o, false, false, "quick menu");
+  o->pads->quiet(false);
+  o->pads->take(true);
+  o->quick->open();
+  gtk_widget_show_all(GTK_WIDGET(o->quick_window));
+  o->scope->take_input(o->quick_window, true);
+  overlay_log("quick menu opened");
+}
+
+static void on_pad(Overlay* o, const std::string& what,
+                   const PadReader::Pad& pad) {
+  const bool both = (what == "view" || what == "menu") &&
+                    pad.buttons.count(BTN_SELECT) != 0 &&
+                    pad.buttons.count(BTN_START) != 0;
+  if (both) {
+    if (o->quick->is_open()) {
+      close_quick(o);
+    } else if (o->open) {
+      hide_overlay(o, true, false, "controller");
+    } else {
+      open_quick(o);
+    }
+  } else if (o->quick->is_open()) {
+    o->quick->key(what);
+  }
+}
+
+static void setup_quick(Overlay* o) {
+  o->quick_window = GTK_WINDOW(gtk_window_new(GTK_WINDOW_TOPLEVEL));
+  GtkWidget* window = GTK_WIDGET(o->quick_window);
+  gtk_window_set_title(o->quick_window, "Tintcade quick menu");
+  gtk_window_set_decorated(o->quick_window, FALSE);
+  GdkVisual* visual = gdk_screen_get_rgba_visual(gtk_widget_get_screen(window));
+  if (visual != nullptr) gtk_widget_set_visual(window, visual);
+  gtk_widget_set_app_paintable(window, TRUE);
+  o->scope->make_overlay(o->quick_window, 3);
+  o->quick = new QuickMenu(o->scope, std::to_string(o->appid));
+  o->quick->on_close = [o] { close_quick(o); };
+  o->quick->on_overlay = [o] {
+    close_quick(o);
+    show_overlay(o);
+  };
+  gtk_container_add(GTK_CONTAINER(window), o->quick->widget());
+  g_signal_connect(
+      window, "key-press-event",
+      G_CALLBACK(+[](GtkWidget*, GdkEventKey* event, gpointer data) {
+        auto* quick = static_cast<Overlay*>(data)->quick;
+        switch (event->keyval) {
+          case GDK_KEY_Up:
+            quick->key("up");
+            break;
+          case GDK_KEY_Down:
+            quick->key("down");
+            break;
+          case GDK_KEY_Left:
+            quick->key("left");
+            break;
+          case GDK_KEY_Right:
+            quick->key("right");
+            break;
+          case GDK_KEY_Return:
+          case GDK_KEY_space:
+            quick->key("accept");
+            break;
+          case GDK_KEY_Escape:
+            quick->key("back");
+            break;
+          default:
+            break;
+        }
+        return static_cast<gboolean>(TRUE);
+      }),
+      o);
+  g_signal_connect(window, "delete-event", G_CALLBACK(gtk_true), nullptr);
+  o->pads = new PadReader();
+  o->pads->copies_first = Gamescope::is_steams_session();
+  o->pads->on_key = [o](const char* what, const PadReader::Pad& pad) {
+    on_pad(o, what, pad);
+  };
+  o->pads->quiet(true);
+  o->pads->start();
+  o->quick->apply();
+}
+
 static gboolean on_terminate(gpointer) {
   gtk_main_quit();
   return G_SOURCE_CONTINUE;
@@ -2504,6 +2642,12 @@ int main(int argc, char** argv) {
   // Used by Tintcade when a helper died without cleaning up.
   if (argc == 2 && std::strcmp(argv[1], "--resume-steam") == 0) {
     steam_web_helper_resume();
+    return 0;
+  }
+  if (argc >= 3 && Gamescope::is_steams_session() &&
+      ((std::strcmp(argv[1], "--steam-browser") == 0 &&
+        std::strcmp(argv[2], "on") != 0) ||
+       std::strcmp(argv[1], "--minimize-steam-windows") == 0)) {
     return 0;
   }
   if (argc == 3 && std::strcmp(argv[1], "--steam-browser") == 0) {
@@ -2533,8 +2677,13 @@ int main(int argc, char** argv) {
                             std::strcmp(argv[4], "-") == 0 ? nullptr : argv[4],
                             static_cast<uint32_t>(g_ascii_strtoull(argv[5], nullptr, 10)));
   }
+  const std::string first = Gamescope::first_display();
+  const std::string own =
+      g_getenv("DISPLAY") != nullptr ? g_getenv("DISPLAY") : first;
+  if (!first.empty()) g_setenv("DISPLAY", first.c_str(), TRUE);
   g_setenv("GDK_BACKEND",
-           g_getenv("WAYLAND_DISPLAY") != nullptr && LayerShell::get().found
+           first.empty() && g_getenv("WAYLAND_DISPLAY") != nullptr &&
+                   LayerShell::get().found
                ? "wayland,x11"
                : "x11",
            TRUE);
@@ -2551,6 +2700,15 @@ int main(int argc, char** argv) {
 #endif
   Overlay o;
   o.x11 = gdk_display_get_default();
+  if (!first.empty()) {
+    o.layer = true;
+    o.scope = new Gamescope(o.x11);
+    g_setenv("DISPLAY", own.c_str(), TRUE);
+    o.x11 = gdk_display_open(own.c_str());
+    if (o.x11 == nullptr) return 1;
+    overlay_log("in gamescope, windows on %s, games on %s", first.c_str(),
+                own.c_str());
+  }
   if (!GDK_IS_X11_DISPLAY(o.x11)) {
     o.layer = LayerShell::get().found && LayerShell::get().is_supported();
     o.x11 = gdk_display_open(g_getenv("DISPLAY"));
@@ -2588,13 +2746,14 @@ int main(int argc, char** argv) {
   if (argc >= 4 && *argv[3] != '\0') o.profile.history = argv[3];
   if (argc == 5 && *argv[4] != '\0') o.steam_root = argv[4];
   o.steam_browser_unwanted =
+      o.scope == nullptr &&
       g_strcmp0(g_getenv("TINTCADE_STEAM_BROWSER"), "off") == 0;
   o.input = g_string_new(nullptr);
 
   o.popup = GTK_WINDOW(
       gtk_window_new(o.layer ? GTK_WINDOW_TOPLEVEL : GTK_WINDOW_POPUP));
   GtkWidget* popup_widget = GTK_WIDGET(o.popup);
-  if (o.layer) {
+  if (o.layer && o.scope == nullptr) {
     const LayerShell& shell = LayerShell::get();
     shell.init_for_window(o.popup);
     shell.set_namespace(o.popup, "tintcade-game-overlay");
@@ -2618,6 +2777,10 @@ int main(int argc, char** argv) {
   if (!setup_ui(&o)) {
     return 1;
   }
+  if (o.scope != nullptr) {
+    o.scope->make_overlay(o.popup, 2);
+    setup_quick(&o);
+  }
   if (!o.layer) {
     gtk_widget_realize(popup_widget);
     o.overlay_xid = GDK_WINDOW_XID(gtk_widget_get_window(popup_widget));
@@ -2628,7 +2791,7 @@ int main(int argc, char** argv) {
   XkbSetDetectableAutoRepeat(o.display, True, &supported);
   if (setup_xinput(&o)) enable_raw_events(&o);
   gdk_window_add_filter(nullptr, event_filter, &o);
-  start_workspace_watch(&o);
+  if (o.scope == nullptr) start_workspace_watch(&o);
 
   GIOChannel* input = g_io_channel_unix_new(STDIN_FILENO);
   g_io_channel_set_encoding(input, nullptr, nullptr);
@@ -2641,6 +2804,17 @@ int main(int argc, char** argv) {
     g_unix_signal_add(signal, on_terminate, nullptr);
   }
   gtk_main();
+  if (o.quick != nullptr) {
+    close_quick(&o);
+    o.pads->stop();
+    o.quick->restore();
+    for (GBusType type : {G_BUS_TYPE_SESSION, G_BUS_TYPE_SYSTEM}) {
+      if (GDBusConnection* bus = g_bus_get_sync(type, nullptr, nullptr)) {
+        g_dbus_connection_flush_sync(bus, nullptr, nullptr);
+        g_object_unref(bus);
+      }
+    }
+  }
   if (o.events != nullptr) g_subprocess_force_exit(o.events);
   if (o.steam_browser != Overlay::SteamBrowser::on) steam_web_helper_resume();
   release_grabs(&o);
