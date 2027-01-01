@@ -8,6 +8,7 @@ import '../css.dart';
 import '../download_queue.dart';
 import '../friends.dart';
 import '../game_action.dart';
+import '../game_detail/achievement_sets.dart' show SaveGame;
 import '../game_library.dart';
 import '../logo.dart';
 import '../pages/controllers_page.dart' show PadBatterySign;
@@ -16,11 +17,13 @@ import '../pages/downloads.dart';
 import '../pages/settings.dart';
 import '../pages/stores.dart';
 import '../shelves.dart';
+import '../store_install.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'friends_page.dart';
 import 'game_page.dart';
 import 'hints.dart';
+import 'game_options.dart';
 import 'home_page.dart';
 import 'library_page.dart';
 import 'keyboard.dart';
@@ -76,6 +79,8 @@ class CouchMode extends StatefulWidget {
     required this.onInstall,
     required this.onUpdate,
     required this.onFavorite,
+    required this.onJob,
+    required this.save,
     required this.downloads,
     required this.updates,
     required this.friends,
@@ -99,6 +104,8 @@ class CouchMode extends StatefulWidget {
   final ValueChanged<Game> onInstall;
   final ValueChanged<List<Game>> onUpdate;
   final ValueChanged<Game> onFavorite;
+  final void Function(Game game, InstallJob job) onJob;
+  final SaveGame save;
   final DownloadQueue downloads;
   final List<Game> updates;
   final FriendsModel friends;
@@ -316,6 +323,18 @@ class _CouchModeState extends State<CouchMode> {
         ),
       );
 
+  Future<void> _options(Game game) => showGameOptions(
+        context,
+        game,
+        save: widget.save,
+        onJob: (job) => widget.onJob(game, job),
+        onRemoved: () {
+          if (!mounted) return;
+          widget.onBack();
+          widget.onReloadLibrary();
+        },
+      );
+
   Future<void> _menu() async {
     Widget option(
       String label,
@@ -455,7 +474,8 @@ class _CouchModeState extends State<CouchMode> {
       case PadKey.back:
         _back();
       case PadKey.menu:
-        unawaited(_menu());
+        final game = _game;
+        unawaited(game == null ? _menu() : _options(game));
       case PadKey.l1 || PadKey.r1 when _game == null:
         final at = _tabs.indexOf(_tab) + (key == PadKey.l1 ? -1 : 1);
         if (at >= 0 && at < _tabs.length) _select(_tabs[at]);
@@ -551,6 +571,7 @@ class _CouchModeState extends State<CouchMode> {
     final game = _game;
     if (game != null) {
       return [
+        (PadKey.menu, 'Options'),
         (
           PadKey.north,
           shelves.isFavorite(game) ? 'Not a favorite' : 'Favorite',
@@ -701,6 +722,7 @@ class _CouchModeState extends State<CouchMode> {
                   onInstall: () => widget.onInstall(game),
                   onUpdate: () => widget.onUpdate([game]),
                   onFavorite: () => widget.onFavorite(game),
+                  onOptions: () => unawaited(_options(game)),
                 ),
               ),
             Align(

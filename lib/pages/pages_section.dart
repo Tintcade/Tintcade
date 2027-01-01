@@ -848,6 +848,8 @@ class _PagesSectionState extends State<PagesSection> {
         onUpdate: (games) => unawaited(_jobs(games, InstallJob.update)),
         onFavorite: (game) =>
             unawaited(_favor([game], !shelves.isFavorite(game))),
+        onJob: (game, job) => unawaited(_job(game, job)),
+        save: _saveGame,
         downloads: _downloads,
         updates: _updates,
         friends: widget.friends,

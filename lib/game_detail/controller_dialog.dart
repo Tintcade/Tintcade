@@ -242,6 +242,7 @@ class _ControllerDialogState extends State<ControllerDialog> {
         padding: const EdgeInsets.only(bottom: 8),
         child: SettingRow(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          focusable: true,
           onTap: () => unawaited(_show(offer)),
           child: Row(
             children: [

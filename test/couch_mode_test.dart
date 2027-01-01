@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tintcade/app/shell.dart';
 import 'package:tintcade/autostart.dart';
 import 'package:tintcade/couch_mode/couch_mode.dart';
+import 'package:tintcade/couch_mode/game_options.dart';
 import 'package:tintcade/couch_mode/game_page.dart';
 import 'package:tintcade/couch_mode/keyboard.dart';
 import 'package:tintcade/couch_mode/scale.dart';
@@ -15,6 +16,7 @@ import 'package:tintcade/couch_mode/search_page.dart';
 import 'package:tintcade/couch_mode/sounds.dart';
 import 'package:tintcade/couch_mode/tile.dart';
 import 'package:tintcade/config.dart';
+import 'package:tintcade/game_detail/settings_dialog.dart';
 import 'package:tintcade/game_library.dart';
 import 'package:tintcade/pages/downloads.dart';
 import 'package:tintcade/pages/settings.dart';
@@ -46,9 +48,10 @@ final _games = [
 
 /// What the app around it does with pages.
 class _App extends StatefulWidget {
-  const _App({this.sounds = false});
+  const _App({this.sounds = false, this.accentSource});
 
   final bool sounds;
+  final String? accentSource;
 
   @override
   State<_App> createState() => _AppState();
@@ -59,7 +62,12 @@ class _AppState extends State<_App> {
   int? _detail;
   bool _big = true;
   late Config _config = Config.defaultConfig
-      .copyWith(soundNotifications: false, soundUiSounds: widget.sounds);
+      .copyWith(
+        soundNotifications: false,
+        soundUiSounds: widget.sounds,
+        appearance: Config.defaultConfig.appearance
+            .copyWith(accentSource: widget.accentSource),
+      );
 
   @override
   Widget build(BuildContext context) => Shell(
@@ -117,12 +125,13 @@ void main() {
     });
   });
 
-  Future<void> open(WidgetTester tester, {bool sounds = false}) async {
+  Future<void> open(WidgetTester tester,
+      {bool sounds = false, String? accentSource}) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-        MaterialApp(home: Material(child: _App(sounds: sounds))));
+        MaterialApp(home: Material(child: _App(sounds: sounds, accentSource: accentSource))));
     await tester.pump(const Duration(seconds: 1));
   }
 
@@ -224,8 +233,9 @@ void main() {
     await close(tester);
   });
 
-  Future<void> openSettings(WidgetTester tester) async {
-    await open(tester);
+  Future<void> openSettings(WidgetTester tester,
+      {String? accentSource}) async {
+    await open(tester, accentSource: accentSource);
     for (var i = 0; i < 5; i++) {
       await press(tester, 'r1');
     }
@@ -245,7 +255,8 @@ void main() {
       ?.label;
 
   testWidgets('a controller reaches every setting', (tester) async {
-    await openSettings(tester);
+    await openSettings(tester, accentSource: accentCustom);
+    expect(find.text('Accent color'), findsOneWidget);
     for (final name in sections) {
       expect(section(tester), name);
       final scope = FocusManager.instance.primaryFocus!.nearestScope!;
@@ -443,6 +454,91 @@ void main() {
     await press(tester, 'back');
     await tester.pump(const Duration(seconds: 1));
     expect(find.byType(StoresView), findsNothing);
+    await close(tester);
+  });
+
+  bool focused(WidgetTester tester, String label) {
+    final context = FocusManager.instance.primaryFocus?.context;
+    return context != null &&
+        find
+            .descendant(
+                of: find.byElementPredicate((element) => element == context),
+                matching: find.text(label))
+            .evaluate()
+            .isNotEmpty;
+  }
+
+  Future<void> goTo(WidgetTester tester, String label) async {
+    for (var i = 0; i < 12 && !focused(tester, label); i++) {
+      await press(tester, 'down');
+    }
+    expect(focused(tester, label), isTrue, reason: label);
+  }
+
+  testWidgets('the options of a game open with a controller', (tester) async {
+    await open(tester);
+    await press(tester, 'accept');
+    expect(find.byType(GamePage), findsOneWidget);
+    await press(tester, 'menu');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Controller layout'), findsNothing);
+    expect(focused(tester, 'Settings'), isTrue);
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(GameSettingsDialog), findsOneWidget);
+    await press(tester, 'down');
+    expect(focused(tester, 'Close'), isTrue);
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(GameSettingsDialog), findsNothing);
+
+    await goTo(tester, 'Options');
+    expect(focused(tester, 'Options'), isTrue);
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    await goTo(tester, 'Remove from Tintcade');
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Remove Anchor Bay?'), findsOneWidget);
+    expect(focused(tester, 'Cancel'), isTrue);
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(GamePage), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a Steam game has every option', (tester) async {
+    await open(tester);
+    final game = Game(
+      id: 90,
+      name: 'Lantern',
+      store: 'Steam',
+      steamAppId: 42,
+      installPath: '/games/Lantern',
+      installed: true,
+      favorite: false,
+      art: GameArt(),
+      description: '',
+      genres: const [],
+    );
+    unawaited(showGameOptions(
+      tester.element(find.byType(CouchMode)),
+      game,
+      save: (_) async {},
+      onJob: (_) {},
+      onRemoved: () {},
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    for (final label in [
+      'Settings and Proton version',
+      'DLC, version and files',
+      'Controller layout',
+      'Uninstall',
+    ]) {
+      await goTo(tester, label);
+    }
+    await press(tester, 'back');
     await close(tester);
   });
 

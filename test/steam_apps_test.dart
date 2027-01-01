@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tintcade/widgets.dart';
+import 'package:tintcade/couch_mode/pad.dart';
 import 'package:tintcade/config.dart';
 import 'package:tintcade/download_queue.dart';
 import 'package:tintcade/game_action.dart';
@@ -265,6 +267,43 @@ void main() {
     await tester.tap(find.text('Install'));
     await tester.pumpAndSettle();
     expect((chosen!.kind, chosen!.folder), (JobKind.install, 1));
+  });
+
+  testWidgets('a controller turns DLC off', (tester) async {
+    steam.app = {
+      'movable': true,
+      'dlc': [
+        {'app': 43, 'name': 'Harbour', 'available': true, 'enabled': true},
+      ],
+    };
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showDialog<void>(
+            context: context,
+            builder: (_) =>
+                ManageDialog(game: _game(installed: true), onJob: (_) {}),
+          ),
+          child: const Text('open'),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    steer(PadKey.accept);
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 10; i++) {
+      if (FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<MdSwitch>() !=
+          null) {
+        break;
+      }
+      steer(PadKey.down);
+      await tester.pumpAndSettle();
+    }
+    steer(PadKey.accept);
+    await tester.pumpAndSettle();
+    expect(steam.asked, contains('dlc 42 43 0'));
   });
 
   testWidgets('versions, DLC and the cloud are changed', (tester) async {

@@ -165,6 +165,7 @@ class _AppearanceStepState extends State<AppearanceStep> {
           SettingRow(
             padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
             cursor: SystemMouseCursors.click,
+            focusable: true,
             onTap: _pickColor,
             child: Row(
               children: [

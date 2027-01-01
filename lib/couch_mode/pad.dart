@@ -190,6 +190,13 @@ bool steer(PadKey key) {
   final focus = FocusManager.instance.primaryFocus;
   final context = focus?.context;
   if (focus == null || context == null) return false;
+  if ((_directions.containsKey(key) || key == PadKey.accept) &&
+      focus is! FocusScopeNode &&
+      focus.traversalDescendants.isNotEmpty &&
+      Actions.maybeFind<ActivateIntent>(context) == null) {
+    focus.nextFocus();
+    return true;
+  }
   if (_directions[key] case final direction?) {
     Actions.maybeInvoke(
       context,

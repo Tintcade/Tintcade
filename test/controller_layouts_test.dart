@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tintcade/widgets.dart';
+import 'package:tintcade/couch_mode/pad.dart';
 import 'package:tintcade/game_detail/controller_dialog.dart';
 import 'package:tintcade/paths.dart';
 import 'package:tintcade/steam.dart';
@@ -301,7 +303,19 @@ void main() {
     ));
     // The makers of this game have none.
     await until(find.text('Gamepad'));
-    await tester.tap(find.text('Gamepad'));
+    for (var i = 0; i < 20; i++) {
+      final row = FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<SettingRow>();
+      if (row?.focusable ?? false) break;
+      if (FocusManager.instance.primaryFocus is FocusScopeNode) {
+        steer(PadKey.accept);
+      } else {
+        steer(PadKey.down);
+        if (i.isOdd) steer(PadKey.left);
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    steer(PadKey.accept);
     await until(find.text('A, held'));
     await tester.tap(find.text('A, held'));
     await until(find.text('Right click'));

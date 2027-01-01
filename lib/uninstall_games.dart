@@ -100,3 +100,63 @@ Future<List<Game>> uninstallGames(
   }
   return gone;
 }
+
+Future<bool> removeGame(BuildContext context, Game game) async {
+  final method = uninstallMethod(game);
+  if (method == null) return false;
+  void notify(String body, {String icon = 'delete'}) =>
+      notifications.notify(title: game.name, body: body, icon: icon);
+  if (isGameActive(game)) {
+    notify('Close the game first.', icon: 'error');
+    return false;
+  }
+  // Steam asks by itself, when it has a window to do so.
+  if (method != UninstallMethod.steam || await steamBrowserOff()) {
+    if (!context.mounted) return false;
+    final local = method == UninstallMethod.local;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: CssText(
+          local ? 'Remove ${game.name}?' : 'Uninstall ${game.name}?',
+        ),
+        content: CssText(
+          local
+              ? 'It will only disappear from Tintcade. The game files stay on your computer.'
+              : 'The game files will be deleted. Saves that are not in the cloud may be lost.',
+        ),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, false),
+            child: const CssText('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: CssText(local ? 'Remove' : 'Uninstall'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return false;
+  } else {
+    notify('Confirm in the Steam window that opens.');
+  }
+  try {
+    if (method == UninstallMethod.steam && await steamBrowserOff()) {
+      if (!context.mounted ||
+          !await readySteam(context, owner: game.steamOwner)) {
+        return false;
+      }
+    }
+    if (await uninstallGame(game)) {
+      notify(method == UninstallMethod.local
+          ? 'Removed from Tintcade.'
+          : 'Uninstalled.');
+      return true;
+    }
+  } catch (error) {
+    notify(errorText(error), icon: 'error');
+  }
+  return false;
+}

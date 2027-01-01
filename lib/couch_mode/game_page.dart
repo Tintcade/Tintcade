@@ -17,12 +17,14 @@ class GamePage extends StatefulWidget {
     required this.onInstall,
     required this.onUpdate,
     required this.onFavorite,
+    required this.onOptions,
   });
 
   final Game game;
   final VoidCallback onInstall;
   final VoidCallback onUpdate;
   final VoidCallback onFavorite;
+  final VoidCallback onOptions;
 
   @override
   State<GamePage> createState() => _GamePageState();
@@ -106,8 +108,9 @@ class _GamePageState extends State<GamePage> {
                       ),
                     ],
                     const SizedBox(height: 26),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+                    Wrap(
+                      spacing: 16,
+                      runSpacing: 16,
                       children: [
                         // The desktop's own buttons, only larger.
                         SizedBox(
@@ -120,7 +123,6 @@ class _GamePageState extends State<GamePage> {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 16),
                         SizedBox(
                           height: 58,
                           child: FittedBox(
@@ -131,6 +133,17 @@ class _GamePageState extends State<GamePage> {
                               icon: 'favorite',
                               kind: CssButtonKind.tonal,
                               onTap: widget.onFavorite,
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          height: 58,
+                          child: FittedBox(
+                            child: CssButton(
+                              label: 'Options',
+                              icon: 'settings',
+                              kind: CssButtonKind.tonal,
+                              onTap: widget.onOptions,
                             ),
                           ),
                         ),

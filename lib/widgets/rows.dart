@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../css.dart';
 import '../tokens.dart';
+import 'pressable.dart';
 import 'switch.dart';
 
 class SettingRow extends StatefulWidget {
@@ -13,10 +14,12 @@ class SettingRow extends StatefulWidget {
     this.minHeight = 56,
     this.gap = 16,
     this.cursor = MouseCursor.defer,
+    this.focusable = false,
   });
 
   final Widget child;
   final VoidCallback? onTap;
+  final bool focusable;
   final EdgeInsets padding;
   final double minHeight;
   final double gap;
@@ -29,6 +32,7 @@ class SettingRow extends StatefulWidget {
 class _SettingRowState extends State<SettingRow> {
   bool _hovered = false;
   bool _pressed = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
@@ -40,7 +44,7 @@ class _SettingRowState extends State<SettingRow> {
                 ? mix(C.onSurface, 0.08, C.surfaceContainerHigh)
                 : C.surfaceContainerHigh)
         : C.surfaceContainerHigh;
-    return MouseRegion(
+    final row = MouseRegion(
       cursor: widget.cursor,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() {
@@ -67,6 +71,24 @@ class _SettingRowState extends State<SettingRow> {
             child: widget.child,
           ),
         ),
+      ),
+    );
+    if (!widget.focusable || !clickable) return row;
+    return FocusableActionDetector(
+      onShowFocusHighlight: (value) => setState(() => _focused = value),
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) => widget.onTap?.call(),
+        ),
+        ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+          onInvoke: (_) => widget.onTap?.call(),
+        ),
+      },
+      child: CustomPaint(
+        foregroundPainter: _focused
+            ? FocusRingPainter(width: 3, offset: 0, radius: S.l, inside: true)
+            : null,
+        child: row,
       ),
     );
   }

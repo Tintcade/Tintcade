@@ -24,9 +24,9 @@ import '../pages/steam_panel.dart';
 import '../platform.dart' show errorText;
 import '../shelves.dart';
 import '../steam.dart';
-import '../steam_ready.dart';
 import '../store_install.dart';
 import '../tokens.dart';
+import '../uninstall_games.dart';
 import '../widgets.dart';
 import 'achievement_progress.dart';
 import 'achievement_sets.dart';
@@ -209,63 +209,13 @@ class _GameDetailState extends State<GameDetail> {
   }
 
   Future<void> _uninstall() async {
-    final game = widget.game;
-    final method = uninstallMethod(game);
     _setMenu(false);
-    if (_uninstalling || method == null) return;
-    void notify(String body, {String icon = 'delete'}) =>
-        notifications.notify(title: game.name, body: body, icon: icon);
-    if (isGameActive(game)) {
-      notify('Close the game first.', icon: 'error');
-      return;
-    }
-    // Steam asks by itself, when it has a window to do so.
-    if (method != UninstallMethod.steam || await steamBrowserOff()) {
-      if (!mounted) return;
-      final local = method == UninstallMethod.local;
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: CssText(
-            local ? 'Remove ${game.name}?' : 'Uninstall ${game.name}?',
-          ),
-          content: CssText(
-            local
-                ? 'It will only disappear from Tintcade. The game files stay on your computer.'
-                : 'The game files will be deleted. Saves that are not in the cloud may be lost.',
-          ),
-          actions: [
-            TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(context, false),
-              child: const CssText('Cancel'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: CssText(local ? 'Remove' : 'Uninstall'),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true || !mounted) return;
-    } else {
-      notify('Confirm in the Steam window that opens.');
-    }
+    if (_uninstalling) return;
     _uninstalling = true;
     try {
-      if (method == UninstallMethod.steam && await steamBrowserOff()) {
-        if (!mounted || !await readySteam(context, owner: game.steamOwner)) {
-          return;
-        }
+      if (await removeGame(context, widget.game) && mounted) {
+        widget.onRemoved?.call();
       }
-      if (await uninstallGame(game)) {
-        notify(method == UninstallMethod.local
-            ? 'Removed from Tintcade.'
-            : 'Uninstalled.');
-        if (mounted) widget.onRemoved?.call();
-      }
-    } catch (error) {
-      notify(errorText(error), icon: 'error');
     } finally {
       _uninstalling = false;
     }
