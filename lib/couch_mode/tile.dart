@@ -134,11 +134,11 @@ class BigBackdrop extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                stops: clear ? const [0, .3, 1] : const [0, .35, .8],
+                stops: const [0, .3, 1],
                 colors: [
                   fade(C.surface, .55),
                   fade(C.surface, clear ? 0 : .35),
-                  C.surface,
+                  fade(C.surface, clear ? .7 : .8),
                 ],
               ),
             ),
