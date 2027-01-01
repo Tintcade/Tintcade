@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../background.dart';
+import '../couch_mode/pad.dart';
+import '../couch_mode/pad_keys.dart';
 import '../css.dart';
 import '../tokens.dart';
 import '../trailer.dart';
@@ -46,6 +48,7 @@ class _TrailerViewState extends State<TrailerView> {
 
   bool _shown = true;
   bool _pointed = true;
+  bool _chosen = false;
   Timer? _leave;
 
   /// Where the time bar is being dragged to.
@@ -104,6 +107,23 @@ class _TrailerViewState extends State<TrailerView> {
   void _louder(int by) {
     _point();
     trailerVolume.set((trailerVolume.percent + by).clamp(0, 100));
+  }
+
+  bool _pad(PadKey key) {
+    switch (key) {
+      case PadKey.accept || PadKey.west:
+        _point();
+        _player.toggle();
+      case PadKey.left || PadKey.right:
+        _skip(key == PadKey.left ? -5 : 5);
+      case PadKey.l2 || PadKey.r2:
+        _skip(key == PadKey.l2 ? -30 : 30);
+      case PadKey.up || PadKey.down:
+        _louder(key == PadKey.up ? 5 : -5);
+      default:
+        return false;
+    }
+    return true;
   }
 
   static String _time(int ms) {
@@ -247,6 +267,7 @@ class _TrailerViewState extends State<TrailerView> {
             listenable: _player,
             builder: (context, _) {
               final shown = _pointed ||
+                  _chosen ||
                   _drag != null ||
                   !_player.playing ||
                   _player.ended;
@@ -282,21 +303,32 @@ class _TrailerViewState extends State<TrailerView> {
         ],
       ),
     );
-    if (!widget.large) return view;
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.space): _player.toggle,
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _skip(-5),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () => _skip(5),
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _louder(5),
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _louder(-5),
-        const SingleActivator(LogicalKeyboardKey.keyM): trailerVolume.toggle,
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            Navigator.of(context).pop(),
-      },
-      child: Focus(
-        autofocus: true,
-        child: Material(type: MaterialType.transparency, child: view),
+    if (!widget.large) {
+      return Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        includeSemantics: false,
+        onFocusChange: (chosen) => setState(() => _chosen = chosen),
+        child: view,
+      );
+    }
+    return PadKeys(
+      onKey: _pad,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.space): _player.toggle,
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _skip(-5),
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () => _skip(5),
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () => _louder(5),
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () => _louder(-5),
+          const SingleActivator(LogicalKeyboardKey.keyM): trailerVolume.toggle,
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              Navigator.of(context).pop(),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Material(type: MaterialType.transparency, child: view),
+        ),
       ),
     );
   }

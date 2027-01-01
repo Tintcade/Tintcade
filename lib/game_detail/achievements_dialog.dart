@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../css.dart';
 import '../achievements.dart';
+import '../couch_mode/pad_keys.dart';
 import '../art_cache.dart';
 import '../epic.dart';
 import '../game_library.dart';
@@ -141,7 +142,9 @@ class AchievementsDialogState extends State<AchievementsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return Shortcuts(
+    return PadKeys(
+        onKey: (key) => steerPage(_scroll, key),
+        child: Shortcuts(
           shortcuts: const <ShortcutActivator, Intent>{
             SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
           },
@@ -391,6 +394,7 @@ class AchievementsDialogState extends State<AchievementsDialog> {
               ),
             ),
           ),
+        ),
     );
   }
 }

@@ -232,7 +232,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [x] Sort and filter the library, and edit collections
 - [x] Browse the stores and your wishlist
 - [x] Chat with friends, and accept requests and invites
-- [ ] Achievements, screenshots, recordings and news
+- [x] Achievements, screenshots, recordings and news
 - [ ] Notices you can open with a controller
 - [x] On-screen keyboard for every text field, not only search
 - [x] Sounds as you move around

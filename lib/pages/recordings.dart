@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../couch_mode/scale.dart';
 import '../css.dart';
 import '../game_library.dart' show Game, formatSizeBytes;
 import '../open_files.dart';
@@ -511,12 +512,13 @@ class _ClipPageState extends State<ClipPage> {
         title: widget.clip.name,
         width: 960,
         actions: [
-          CssButton(
-            label: 'Open folder',
-            icon: 'folder_open',
-            kind: CssButtonKind.tonal,
-            onTap: () => unawaited(showInFiles(widget.clip.path)),
-          ),
+          if (!couchMode.value)
+            CssButton(
+              label: 'Open folder',
+              icon: 'folder_open',
+              kind: CssButtonKind.tonal,
+              onTap: () => unawaited(showInFiles(widget.clip.path)),
+            ),
           CssButton(
             label: 'Delete',
             icon: 'delete',
@@ -761,12 +763,13 @@ class _SessionPageState extends State<SessionPage> {
       title: _session.game.isEmpty ? 'Recording' : _session.game,
       width: 1040,
       actions: [
-        CssButton(
-          label: 'Open folder',
-          icon: 'folder_open',
-          kind: CssButtonKind.tonal,
-          onTap: () => unawaited(showInFiles(_session.folder)),
-        ),
+        if (!couchMode.value)
+          CssButton(
+            label: 'Open folder',
+            icon: 'folder_open',
+            kind: CssButtonKind.tonal,
+            onTap: () => unawaited(showInFiles(_session.folder)),
+          ),
         // The overlay would go on writing into it.
         if (!_session.running)
           CssButton(
@@ -806,7 +809,7 @@ class _SessionPageState extends State<SessionPage> {
                 style: gs(13, lineHeight: 1.4, color: C.onSurfaceVariant),
               ),
             ),
-            if (_saved.isNotEmpty)
+            if (_saved.isNotEmpty && !couchMode.value)
               CssButton(
                 label: 'Show the clip',
                 icon: 'folder_open',

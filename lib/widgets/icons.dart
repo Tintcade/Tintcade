@@ -60,6 +60,7 @@ const _symbolIcons = <String, IconData>{
   'group': Icons.group_rounded,
   'home': Icons.home_rounded,
   'image': Icons.image_rounded,
+  'newspaper': Icons.newspaper_rounded,
   'chevron_left': Icons.chevron_left_rounded,
   'keyboard_arrow_down': Icons.keyboard_arrow_down_rounded,
   'widgets': Icons.widgets_rounded,

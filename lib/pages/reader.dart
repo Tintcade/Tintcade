@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../couch_mode/pad.dart';
+import '../couch_mode/pad_keys.dart';
+import '../couch_mode/scale.dart';
 import '../css.dart';
 import '../art_cache.dart';
 import '../friends.dart';
@@ -360,6 +363,17 @@ class _ReaderState extends State<_Reader> {
 
   InsideEntry get _entry => _entries.last;
 
+  GlobalObjectKey<_EntryViewState> get _view => GlobalObjectKey(_entry);
+
+  bool _pad(PadKey key) {
+    if (key != PadKey.back) {
+      final view = _view.currentState;
+      return view != null && steerPage(view._scroll, key);
+    }
+    _back();
+    return true;
+  }
+
   void _go(InsideEntry entry) => setState(() {
     _entries.add(entry);
     if (_entries.length > _deepest) _entries.removeAt(0);
@@ -374,53 +388,56 @@ class _ReaderState extends State<_Reader> {
   }
 
   @override
-  Widget build(BuildContext context) => Focus(
-    autofocus: true,
-    onKeyEvent: (node, event) {
-      if (event is! KeyDownEvent) return KeyEventResult.ignored;
-      final back =
-          event.logicalKey == LogicalKeyboardKey.goBack ||
-          event.logicalKey == LogicalKeyboardKey.arrowLeft &&
-              HardwareKeyboard.instance.isAltPressed;
-      if (!back) return KeyEventResult.ignored;
-      _back();
-      return KeyEventResult.handled;
-    },
-    child: PopDialog(
-      backgroundColor: C.surfaceContainer,
-      elevation: 0,
-      shadowColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(S.xl)),
-      insetPadding: const EdgeInsets.all(24),
-      child: SizedBox(
-        width: 1000,
-        height: 660,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-              child: Row(
-                children: [
-                  if (_entries.length > 1)
+  Widget build(BuildContext context) => PadKeys(
+    onKey: _pad,
+    child: Focus(
+      autofocus: true,
+      onKeyEvent: (node, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        final back =
+            event.logicalKey == LogicalKeyboardKey.goBack ||
+            event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+                HardwareKeyboard.instance.isAltPressed;
+        if (!back) return KeyEventResult.ignored;
+        _back();
+        return KeyEventResult.handled;
+      },
+      child: PopDialog(
+        backgroundColor: C.surfaceContainer,
+        elevation: 0,
+        shadowColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(S.xl)),
+        insetPadding: const EdgeInsets.all(24),
+        child: SizedBox(
+          width: 1000,
+          height: 660,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                child: Row(
+                  children: [
+                    if (_entries.length > 1)
+                      ProfileIconButton(
+                        icon: 'arrow_back',
+                        label: 'Back',
+                        onTap: _back,
+                      ),
+                    const SizedBox(width: 8),
+                    Expanded(child: EntryTitle(entry: _entry)),
                     ProfileIconButton(
-                      icon: 'arrow_back',
-                      label: 'Back',
-                      onTap: _back,
+                      icon: 'close',
+                      label: 'Close',
+                      onTap: () => Navigator.of(context).pop(),
                     ),
-                  const SizedBox(width: 8),
-                  Expanded(child: EntryTitle(entry: _entry)),
-                  ProfileIconButton(
-                    icon: 'close',
-                    label: 'Close',
-                    onTap: () => Navigator.of(context).pop(),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            Expanded(child: EntryView(key: ObjectKey(_entry), entry: _entry)),
-          ],
+              Expanded(child: EntryView(key: _view, entry: _entry)),
+            ],
+          ),
         ),
       ),
     ),
@@ -447,7 +464,7 @@ class EntryTitle extends StatelessWidget {
           ),
         ),
       ),
-      if (entry.url.isNotEmpty) BrowserLink(url: entry.url),
+      if (entry.url.isNotEmpty && !couchMode.value) BrowserLink(url: entry.url),
     ],
   );
 }
@@ -710,58 +727,57 @@ class BlockPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final all = lines(page.blocks);
-    return SelectionArea(
-      child: ListView.builder(
-        controller: controller,
-        padding: EdgeInsets.fromLTRB(
-          28,
-          4,
-          28,
-          28 + InsideScope.bottomOf(context),
-        ),
-        itemCount: all.length + 1,
-        itemBuilder: (context, index) {
-          if (index == 0) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (page.image.isNotEmpty) ...[
-                  WholePicture(url: page.image, maxHeight: 260),
-                  const SizedBox(height: 14),
-                ],
-                CssText.raw(
-                  page.title,
-                  style: gs(28, weight: 700, color: C.onSurface),
-                ),
-                if (page.author.isNotEmpty)
-                  CssText.raw(
-                    page.author,
-                    style: gs(14, color: C.onSurfaceVariant),
-                  ),
+    final list = ListView.builder(
+      controller: controller,
+      padding: EdgeInsets.fromLTRB(
+        28,
+        4,
+        28,
+        28 + InsideScope.bottomOf(context),
+      ),
+      itemCount: all.length + 1,
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (page.image.isNotEmpty) ...[
+                WholePicture(url: page.image, maxHeight: 260),
                 const SizedBox(height: 14),
               ],
-            );
-          }
-          final line = all[index - 1];
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: line.first.type != 'tile'
-                ? _block(context, line.first)
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 12,
-                    children: [
-                      for (var i = 0; i < _columns; i++)
-                        Expanded(
-                          child: i < line.length
-                              ? _Tile(line[i])
-                              : const SizedBox.shrink(),
-                        ),
-                    ],
-                  ),
+              CssText.raw(
+                page.title,
+                style: gs(28, weight: 700, color: C.onSurface),
+              ),
+              if (page.author.isNotEmpty)
+                CssText.raw(
+                  page.author,
+                  style: gs(14, color: C.onSurfaceVariant),
+                ),
+              const SizedBox(height: 14),
+            ],
           );
-        },
-      ),
+        }
+        final line = all[index - 1];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: line.first.type != 'tile'
+              ? _block(context, line.first)
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 12,
+                  children: [
+                    for (var i = 0; i < _columns; i++)
+                      Expanded(
+                        child: i < line.length
+                            ? _Tile(line[i])
+                            : const SizedBox.shrink(),
+                      ),
+                  ],
+                ),
+        );
+      },
     );
+    return couchMode.value ? list : SelectionArea(child: list);
   }
 }

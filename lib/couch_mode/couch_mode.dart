@@ -16,6 +16,8 @@ import '../logo.dart';
 import '../pages/controllers_page.dart' show PadBatterySign;
 import '../pages/dialogs/picker_dialog.dart';
 import '../pages/downloads.dart';
+import '../pages/recordings.dart' show showRecordings;
+import '../pages/screenshots.dart';
 import '../pages/settings.dart';
 import '../pages/stores.dart';
 import '../shelves.dart';
@@ -24,6 +26,7 @@ import '../store_install.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'friends_page.dart';
+import 'game_extras.dart';
 import 'game_page.dart';
 import 'hints.dart';
 import 'game_options.dart';
@@ -372,6 +375,17 @@ class _CouchModeState extends State<CouchMode> {
         },
       );
 
+  Future<void> _news() => showNews(
+        context,
+        recentGames(
+          [
+            for (final game in widget.games)
+              if (game.steamId != null) game,
+          ],
+          8,
+        ),
+      );
+
   Future<void> _menu() async {
     Widget option(
       String label,
@@ -403,6 +417,17 @@ class _CouchModeState extends State<CouchMode> {
             first: true,
           ),
           option('Accounts', 'person', () => unawaited(_accounts())),
+          option('News', 'newspaper', () => unawaited(_news())),
+          option(
+            'Screenshots',
+            'photo_library',
+            () => unawaited(showScreenshots(
+              this.context,
+              () => loadScreenshots(widget.games),
+            )),
+          ),
+          option('Recordings', 'movie',
+              () => unawaited(showRecordings(this.context))),
           option('Quit Tintcade', 'close', widget.host.onQuit),
         ],
       ),

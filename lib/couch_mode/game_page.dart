@@ -1,12 +1,18 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../art_cache.dart';
 import '../css.dart';
 import '../game_action.dart';
+import '../game_detail/achievement_sets.dart' show achievementStores;
 import '../game_library.dart';
+import '../pages/recordings.dart' show showRecordings;
+import '../pages/screenshots.dart';
 import '../shelves.dart';
 import '../tokens.dart';
 import '../widgets.dart';
+import 'game_extras.dart';
 import 'tile.dart';
 
 /// A game over its own picture, ready to be played.
@@ -32,6 +38,28 @@ class GamePage extends StatefulWidget {
 
 class _GamePageState extends State<GamePage> {
   bool _noLogo = false;
+  late final _game = ValueNotifier(widget.game);
+
+  @override
+  void didUpdateWidget(covariant GamePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _game.value = widget.game;
+    });
+  }
+
+  @override
+  void dispose() {
+    _game.dispose();
+    super.dispose();
+  }
+
+  Widget _extra(String label, String icon, VoidCallback onTap) => CssButton(
+        label: label,
+        icon: icon,
+        kind: CssButtonKind.text,
+        onTap: onTap,
+      );
 
   Widget _title(Game game) {
     final logo = game.art.logo ?? '';
@@ -147,6 +175,29 @@ class _GamePageState extends State<GamePage> {
                             ),
                           ),
                         ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        if (achievementStores(game).isNotEmpty)
+                          _extra('Achievements', 'emoji_events',
+                              () => unawaited(showAchievements(context, _game))),
+                        _extra(
+                          'Screenshots',
+                          'photo_library',
+                          () => unawaited(showScreenshots(
+                            context,
+                            () => loadScreenshots(const [], only: game),
+                          )),
+                        ),
+                        _extra('Recordings', 'movie',
+                            () => unawaited(showRecordings(context, game: game))),
+                        if (game.steamId != null)
+                          _extra('News', 'newspaper',
+                              () => unawaited(showNews(context, [game], each: 5))),
                       ],
                     ),
                   ],

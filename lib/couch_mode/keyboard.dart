@@ -10,6 +10,7 @@ import '../widgets.dart';
 import '../widgets/drop_panel.dart';
 import 'hints.dart';
 import 'pad.dart';
+import 'pad_keys.dart';
 
 class BigKey extends StatelessWidget {
   const BigKey(
@@ -109,6 +110,7 @@ bool steerPopup(BuildContext page, PadKey key) {
     return true;
   }
   if (ModalRoute.of(page)?.isCurrent ?? true) return false;
+  if (PadKeys.press(focused, key)) return true;
   if (key == PadKey.back) {
     unawaited(Navigator.of(page, rootNavigator: true).maybePop());
   } else {

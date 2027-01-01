@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../art_cache.dart';
+import '../couch_mode/scale.dart';
 import '../css.dart';
 import '../game_library.dart';
 import '../open_files.dart';
@@ -131,11 +132,12 @@ Future<void> _view(BuildContext context, List<OverlayScreenshot> shots, int at) 
       ],
       first: at,
       actions: [
-        (
-          'folder_open',
-          'Open folder',
-          (at) => unawaited(showInFiles(shots[at].path)),
-        ),
+        if (!couchMode.value)
+          (
+            'folder_open',
+            'Open folder',
+            (at) => unawaited(showInFiles(shots[at].path)),
+          ),
       ],
     );
 
