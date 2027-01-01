@@ -9,7 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc" "open_files.cc"
-  "couch_mode.cc" "power.cc"
+  "couch_mode.cc" "power.cc" "own_session.cc" "gamescope.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -27,6 +27,7 @@ target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
+target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::X11)
 pkg_check_modules(XI REQUIRED IMPORTED_TARGET xi)
 pkg_check_modules(XEXT REQUIRED IMPORTED_TARGET xext)
 pkg_check_modules(XFIXES REQUIRED IMPORTED_TARGET xfixes)

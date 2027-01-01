@@ -3,6 +3,7 @@
 #include <glib-unix.h>
 #include <gtk/gtk.h>
 #include <json-glib/json-glib.h>
+#include "app_bus.h"
 #include "gamescope.h"
 #include "layer_shell.h"
 #include "overlay_programs.h"
@@ -2587,6 +2588,15 @@ static void setup_quick(Overlay* o) {
   o->scope->make_overlay(o->quick_window, 3);
   o->quick = new QuickMenu(o->scope, std::to_string(o->appid));
   o->quick->on_close = [o] { close_quick(o); };
+  o->quick->on_tintcade = [o] {
+    close_quick(o);
+    g_autoptr(GDBusConnection) bus =
+        g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    if (bus == nullptr) return;
+    g_dbus_connection_call(bus, kAppName, kAppPath, kAppName, "Show", nullptr,
+                           nullptr, G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000,
+                           nullptr, nullptr, nullptr);
+  };
   o->quick->on_overlay = [o] {
     close_quick(o);
     show_overlay(o);

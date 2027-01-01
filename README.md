@@ -243,6 +243,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 On the Steam Deck and other handhelds:
 
 - [x] Start from Steam's Game Mode, with the overlay working there
+- [x] Open instead of Steam in Game Mode, without Steam's own interface
 - [x] A session of its own, to boot straight into Tintcade
 - [x] Touchscreen, trackpads, gyro and back buttons
 - [x] Button pictures that match the Steam Deck

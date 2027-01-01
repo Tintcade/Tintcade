@@ -9,7 +9,7 @@ Config _forThisDevice(Config config) {
     startup: config.startup.copyWith(
       steamSource: 'existing',
       steamPromptDone: true,
-      steamWebHelperOff: false,
+      steamWebHelperOff: ownSession && config.startup.steamWebHelperOff,
     ),
   );
 }
@@ -21,7 +21,9 @@ Config _asChosen(Config config) {
     startup: config.startup.copyWith(
       steamSource: chosen.steamSource,
       steamPromptDone: chosen.steamPromptDone,
-      steamWebHelperOff: chosen.steamWebHelperOff,
+      steamWebHelperOff: ownSession
+          ? config.startup.steamWebHelperOff
+          : chosen.steamWebHelperOff,
     ),
   );
 }

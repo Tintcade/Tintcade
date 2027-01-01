@@ -8,8 +8,20 @@
 - `tintcade-<version>-linux-<arch>.AppImage`, when `APPIMAGETOOL` and
   `APPIMAGE_RUNTIME` name those two files. It does not update itself; Tintcade
   only tells about new versions.
+- `tintcade-<version>-steam-deck-installer.AppImage`, with the same two tools, on
+  x86_64. Opened in the Deck's Desktop Mode it runs `install.sh` and offers to
+  open Tintcade instead of Steam in Game Mode, or to add it to Steam. SteamOS
+  removes packages installed with pacman on every system update, but leaves the
+  home folder alone. Opening a newer installer updates Tintcade and keeps its
+  settings.
 
-Both use GTK 3, libsoup 3 and GStreamer from the system, and need a glibc as new
+`game-mode.sh on` replaces Steam in the Game Mode of SteamOS with a drop-in for
+`steam-launcher.service` in `~/.config/systemd/user`. gamescope and everything
+else of that session stay as they are. Steam opens as before when Tintcade is
+missing, shows no window within a minute, or ends more than three times in one.
+`game-mode.sh off` undoes it, and so does `uninstall.sh`.
+
+All use GTK 3, libsoup 3 and GStreamer from the system, and need a glibc as new
 as the one they were built with (2.39 from the workflow). With gtk-layer-shell
 installed the overlay stays above games on Hyprland, Sway and KDE as well.
 

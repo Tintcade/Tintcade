@@ -19,6 +19,7 @@ class QuickMenu {
   GtkWidget* widget() const { return area_; }
   std::function<void()> on_close;
   std::function<void()> on_overlay;
+  std::function<void()> on_tintcade;
 
   void open();
   void close();

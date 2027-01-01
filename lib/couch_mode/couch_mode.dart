@@ -555,6 +555,9 @@ class _CouchModeState extends State<CouchMode> {
             widget.host.onExit,
             first: !_steam,
           ),
+          if (ownSession && activeGameCount > 0)
+            option('Back to the game', 'sports_esports',
+                () => unawaited(showGame())),
           option('Accounts', 'person', () => unawaited(_accounts())),
           option('Notifications', 'notifications',
               () => unawaited(_notices())),
@@ -579,7 +582,11 @@ class _CouchModeState extends State<CouchMode> {
               onRest: () => unawaited(_goDark()),
             )),
           ),
-          option('Quit Tintcade', 'close', widget.host.onQuit),
+          option(
+            ownSession ? "Open Steam's Game Mode" : 'Quit Tintcade',
+            ownSession ? 'swap_horiz' : 'close',
+            widget.host.onQuit,
+          ),
         ],
       ),
     );

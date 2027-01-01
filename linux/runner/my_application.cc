@@ -15,6 +15,7 @@
 
 #include "app_bus.h"
 #include "couch_mode.h"
+#include "own_session.h"
 #include "flutter/generated_plugin_registrant.h"
 #include "open_files.h"
 
@@ -264,6 +265,7 @@ static void bus_method_call(GDBusConnection*, const gchar*, const gchar*,
     tell_dart(self, "windowShown");
     gtk_widget_show(GTK_WIDGET(self->window));
     gtk_window_present(self->window);
+    own_session_front(true);
     if (g_strcmp0(method, "Play") == 0) {
       const gchar* game = nullptr;
       g_variant_get(arguments, "(&s)", &game);
@@ -405,6 +407,7 @@ static void my_application_activate(GApplication* application) {
       self->channel, platform_method_call, self, nullptr);
 
   couch_mode_register(window, messenger);
+  own_session_start(window);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 

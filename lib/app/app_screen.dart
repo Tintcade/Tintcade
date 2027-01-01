@@ -25,6 +25,7 @@ import '../config.dart';
 import '../epic.dart';
 import '../game_library.dart';
 import '../game_mode.dart';
+import '../game_mode_start.dart' show switchToDesktop, switchToSteam;
 import '../notifications.dart';
 import '../pages.dart';
 import '../pages/dialogs/steam_login_dialog.dart';
@@ -36,7 +37,7 @@ import '../setup.dart';
 import '../speed_limit.dart';
 import '../game_action.dart' show anyGameActive;
 import '../steam.dart';
-import '../steam_deck.dart' show saveBattery;
+import '../steam_deck.dart' show ownSession, saveBattery, steamSession;
 import '../theme/access.dart';
 import '../tokens.dart';
 import 'brand.dart';
@@ -182,6 +183,10 @@ class _AppScreenState extends State<AppScreen> {
 
   void _setCouchMode(bool on) {
     if (on == couchMode.value) return;
+    if (!on && ownSession) {
+      unawaited(_leaveSession(switchToDesktop));
+      return;
+    }
     setState(() {
       couchMode.value = on;
       _previousPage = null;
@@ -192,6 +197,19 @@ class _AppScreenState extends State<AppScreen> {
         : couchScreen.leave());
     // Everything that was shown until now is gone.
     WidgetsBinding.instance.addPostFrameCallback((_) => _releaseMemory());
+  }
+
+  Future<void> _leaveSession(Future<void> Function() go) async {
+    await _saving;
+    try {
+      await go();
+    } catch (error) {
+      notifications.notify(
+        title: 'Game Mode',
+        body: errorText(error),
+        icon: 'error',
+      );
+    }
   }
 
   Future<void> _setAutostart(bool on) async {
@@ -337,7 +355,7 @@ class _AppScreenState extends State<AppScreen> {
     setState(() => _config = loaded);
     appUpdates.begin(enabled: loaded.checkUpdates);
     if (loaded.firstSetupCompleted) {
-      if (loaded.startInCouchMode) _setCouchMode(true);
+      if (loaded.startInCouchMode || steamSession || ownSession) _setCouchMode(true);
       // Tintcade may have moved since.
       if (loaded.startup.openAtLogin) unawaited(_setAutostart(true));
     }
@@ -1040,7 +1058,12 @@ class _AppScreenState extends State<AppScreen> {
                 if (_config!.startup.openAtLogin) {
                   unawaited(_setAutostart(true));
                 }
-                if (_config!.startInCouchMode || byPad) _setCouchMode(true);
+                if (_config!.startInCouchMode ||
+                    byPad ||
+                    steamSession ||
+                    ownSession) {
+                  _setCouchMode(true);
+                }
                 _setPhase(Phase.restoring);
               },
             ),
@@ -1100,7 +1123,9 @@ class _AppScreenState extends State<AppScreen> {
                   ? (
                       onSelect: (page) => _goTo(_Where(page)),
                       onExit: () => _setCouchMode(false),
-                      onQuit: () => unawaited(_quit()),
+                      onQuit: () => unawaited(
+                        ownSession ? _leaveSession(switchToSteam) : _quit(),
+                      ),
                     )
                   : null,
               onProfileOpenChanged: (open) {

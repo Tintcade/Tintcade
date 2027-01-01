@@ -247,6 +247,9 @@ std::vector<QuickMenu::Row> QuickMenu::rows() const {
   title("Tintcade");
   all.push_back(
       {"overlay", Kind::action, tr("Friends, chat and more"), "", 0, false});
+  if (Gamescope::is_own_session()) {
+    all.push_back({"tintcade", Kind::action, tr("Open Tintcade"), "", 0, false});
+  }
   all.push_back({"close", Kind::action, tr("Back to the game"), "", 0, false});
   return all;
 }
@@ -326,6 +329,10 @@ void QuickMenu::activate(const std::string& id) {
   }
   if (id == "overlay") {
     if (on_overlay) on_overlay();
+    return;
+  }
+  if (id == "tintcade") {
+    if (on_tintcade) on_tintcade();
     return;
   }
   if (id == "volume") {

@@ -17,6 +17,10 @@ for program in /proc/[0-9]*/exe; do
   fi
 done
 
+if [ -x "$dir/game-mode.sh" ] && [ "$("$dir/game-mode.sh" state)" = on ]; then
+  "$dir/game-mode.sh" off || :
+fi
+
 # Only the entry that belongs to this copy.
 entry=$data/applications/$id.desktop
 if [ -f "$entry" ] && grep -qxF "Exec=\"$dir/tintcade\"" "$entry"; then

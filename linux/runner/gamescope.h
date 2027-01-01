@@ -12,6 +12,7 @@ class Gamescope {
   static constexpr const char* kFilter = "GAMESCOPE_SCALING_FILTER";
   static constexpr const char* kSharpness = "GAMESCOPE_SHARPNESS";
 
+  static bool is_own_session();
   static bool is_steams_session();
   static std::string first_display();
 

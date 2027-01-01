@@ -2,9 +2,12 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+bool inOwnSession(Map<String, String> env) => env['TINTCADE_SESSION'] == '1';
+
 bool inGameMode(Map<String, String> env) =>
-    (env['SteamGamepadUI'] ?? '').isNotEmpty ||
-    (env['XDG_CURRENT_DESKTOP'] ?? '').toLowerCase() == 'gamescope';
+    !inOwnSession(env) &&
+    ((env['SteamGamepadUI'] ?? '').isNotEmpty ||
+        (env['XDG_CURRENT_DESKTOP'] ?? '').toLowerCase() == 'gamescope');
 
 String _line(String path) {
   try {
@@ -25,10 +28,17 @@ List<String> _names(String folder) {
   }
 }
 
-bool _steamOs() => RegExp(r'^ID="?steamos"?$', multiLine: true)
-    .hasMatch(_line('/etc/os-release'));
+bool isSteamOs(String release) =>
+    RegExp(r'^ID="?steamos"?$', multiLine: true).hasMatch(release);
+
+bool _steamOs() => isSteamOs(
+      [_line('/etc/os-release'), _line('/usr/lib/os-release')]
+          .firstWhere((text) => text.isNotEmpty, orElse: () => ''),
+    );
 
 bool steamSession = Platform.isLinux && inGameMode(Platform.environment);
+
+bool ownSession = Platform.isLinux && inOwnSession(Platform.environment);
 
 bool onSteamOs = Platform.isLinux && _steamOs();
 

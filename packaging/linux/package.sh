@@ -29,10 +29,12 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/tar" "$work/tar/tintcade"
 cp -R -- "$bundle/." "$work/tar/tintcade/"
-cp -- "$here/install.sh" "$here/uninstall.sh" "$here/$id.desktop" \
+cp -- "$here/install.sh" "$here/uninstall.sh" "$here/game-mode.sh" \
+  "$here/$id.desktop" \
   "$work/tar/tintcade/"
 cp -- "$root/assets/icon.svg" "$work/tar/tintcade/$id.svg"
-chmod 755 "$work/tar/tintcade/install.sh" "$work/tar/tintcade/uninstall.sh"
+chmod 755 "$work/tar/tintcade/install.sh" "$work/tar/tintcade/uninstall.sh" \
+  "$work/tar/tintcade/game-mode.sh"
 
 # The same build always gives the same file.
 name=tintcade-$version-linux-$arch
@@ -40,18 +42,30 @@ tar --sort=name --owner=0 --group=0 --numeric-owner \
   --mtime="@${SOURCE_DATE_EPOCH:-0}" -C "$work/tar" -cf - tintcade |
   gzip -9n > "$out/$name.tar.gz"
 
+appimage() {
+  cp -- "$here/$id.desktop" "$1/$id.desktop"
+  cp -- "$root/assets/icon.svg" "$1/$id.svg"
+  ln -s "$id.svg" "$1/.DirIcon"
+  chmod 755 "$1/AppRun"
+  ARCH=$arch APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream \
+    --runtime-file "$APPIMAGE_RUNTIME" "$1" "$out/$2.AppImage"
+}
+
 if [ -n "${APPIMAGETOOL:-}" ]; then
   app=$work/Tintcade.AppDir
   mkdir -p "$app/usr/lib"
   cp -R -- "$bundle/." "$app/usr/lib/tintcade"
-  cp -- "$here/$id.desktop" "$app/$id.desktop"
-  cp -- "$root/assets/icon.svg" "$app/$id.svg"
-  ln -s "$id.svg" "$app/.DirIcon"
   cat > "$app/AppRun" <<'RUN'
 #!/bin/sh
 exec "$(dirname -- "$(readlink -f -- "$0")")/usr/lib/tintcade/tintcade" "$@"
 RUN
-  chmod 755 "$app/AppRun"
-  ARCH=$arch APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream \
-    --runtime-file "$APPIMAGE_RUNTIME" "$app" "$out/$name.AppImage"
+  appimage "$app" "$name"
+
+  if [ "$arch" = x86_64 ]; then
+    deck=$work/Deck.AppDir
+    mkdir -p "$deck/usr/lib"
+    mv -- "$work/tar/tintcade" "$deck/usr/lib/tintcade"
+    cp -- "$here/deck-install.sh" "$deck/AppRun"
+    appimage "$deck" "tintcade-$version-steam-deck-installer"
+  fi
 fi

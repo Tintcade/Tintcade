@@ -1,5 +1,6 @@
 #include "couch_mode.h"
 
+#include "own_session.h"
 #include "pad_reader.h"
 #include "power.h"
 
@@ -205,6 +206,8 @@ void on_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
       set_fixed_size(false);
       back_to_size(nullptr);
     }
+  } else if (g_strcmp0(name, "front") == 0) {
+    own_session_front(on);
   } else if (g_strcmp0(name, "pads") == 0) {
     on ? pads_->start() : pads_->stop();
   } else if (g_strcmp0(name, "watch-pads") == 0) {

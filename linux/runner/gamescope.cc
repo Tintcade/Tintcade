@@ -35,7 +35,12 @@ bool is_first(const char* name) {
 
 }  // namespace
 
+bool Gamescope::is_own_session() {
+  return g_strcmp0(g_getenv("TINTCADE_SESSION"), "1") == 0;
+}
+
 bool Gamescope::is_steams_session() {
+  if (is_own_session()) return false;
   const char* desktop = g_getenv("XDG_CURRENT_DESKTOP");
   return g_getenv("SteamGamepadUI") != nullptr ||
          (desktop != nullptr && g_ascii_strcasecmp(desktop, "gamescope") == 0);

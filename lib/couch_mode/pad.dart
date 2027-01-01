@@ -18,6 +18,8 @@ Future<void> _tell(String what, Object on) async {
 
 Future<void> setFullscreen(bool on) => _tell('fullscreen', on);
 
+Future<void> showGame() => _tell('front', false);
+
 Future<void> keepAwake(bool on) => _tell('keepAwake', on);
 
 Future<void> restScreen(bool on) => _tell('restScreen', on);

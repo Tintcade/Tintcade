@@ -25,7 +25,7 @@ class _GameModeRowsState extends State<GameModeRows> {
   }
 
   Future<void> _read() async {
-    final opens = await opensInGameMode();
+    final opens = await replacesSteam();
     if (mounted) setState(() => _opens = opens);
   }
 
@@ -78,12 +78,12 @@ class _GameModeRowsState extends State<GameModeRows> {
           const SizedBox(height: 4),
           ToggleRow(
             settingsStyle: true,
-            label: 'Start Game Mode with Tintcade',
-            title: 'Start Game Mode with Tintcade',
-            detail: 'Tintcade opens by itself each time Game Mode starts. '
-                'Steam stays behind it.',
+            label: 'Tintcade instead of Steam in Game Mode',
+            title: 'Tintcade instead of Steam in Game Mode',
+            detail: 'Game Mode opens Tintcade, also when the device starts. '
+                "Steam's own Game Mode stays in Tintcade's menu.",
             checked: _opens,
-            onChanged: (on) => unawaited(_try(() => openInGameMode(on))),
+            onChanged: (on) => unawaited(_try(() => replaceSteam(on))),
           ),
         ],
       );
