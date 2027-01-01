@@ -14,6 +14,7 @@ import 'package:tintcade/big_picture/tile.dart';
 import 'package:tintcade/config.dart';
 import 'package:tintcade/game_library.dart';
 import 'package:tintcade/pages/downloads.dart';
+import 'package:tintcade/pages/settings.dart';
 import 'package:tintcade/paths.dart';
 import 'package:tintcade/steam_wallet.dart';
 import 'package:tintcade/widgets.dart';
@@ -51,10 +52,11 @@ class _AppState extends State<_App> {
   String _page = 'Home';
   int? _detail;
   bool _big = true;
+  Config _config = Config.defaultConfig.copyWith(soundNotifications: false);
 
   @override
   Widget build(BuildContext context) => Shell(
-        config: Config.defaultConfig.copyWith(soundNotifications: false),
+        config: _config,
         games: _games,
         activeIndex: const [
           'Home', 'Library', 'Stores', 'Friends', 'Downloads', 'Settings', //
@@ -68,7 +70,7 @@ class _AppState extends State<_App> {
           _page = 'Library';
         }),
         onBack: () => setState(() => _detail = null),
-        onChange: (_) {},
+        onChange: (config) => setState(() => _config = config),
         onNavigate: (page) => setState(() => _page = page),
         onSelectDock: (page) => setState(() => _page = page),
         updateGames: (_) {},
@@ -207,6 +209,99 @@ void main() {
     );
     await press(tester, 'l1');
     expect(find.byType(DownloadsView), findsNothing);
+    await close(tester);
+  });
+
+  Future<void> openSettings(WidgetTester tester) async {
+    await open(tester);
+    for (var i = 0; i < 5; i++) {
+      await press(tester, 'r1');
+    }
+    expect(find.byType(SettingsView), findsOneWidget);
+  }
+
+  const sections = [
+    'Appearance', 'Accessibility', 'Library', 'Downloads', 'Sound', //
+    'Notifications', 'Controllers', 'Recording', 'AI', 'Startup',
+  ];
+
+  String? section(WidgetTester tester) => tester
+      .widgetList<ChipButton>(find.descendant(
+          of: find.byType(SettingsView), matching: find.byType(ChipButton)))
+      .where((chip) => chip.selected && sections.contains(chip.label))
+      .firstOrNull
+      ?.label;
+
+  testWidgets('a controller reaches every setting', (tester) async {
+    await openSettings(tester);
+    for (final name in sections) {
+      expect(section(tester), name);
+      final scope = FocusManager.instance.primaryFocus!.nearestScope!;
+      final view = tester.element(find.byType(SettingsView));
+      Set<FocusNode> all() => scope.traversalDescendants.where((node) {
+            var inside = false;
+            node.context?.visitAncestorElements((element) {
+              inside = element == view;
+              return !inside;
+            });
+            return inside;
+          }).toSet();
+      final reached = <FocusNode>{};
+      final queue = [FocusManager.instance.primaryFocus!];
+      while (queue.isNotEmpty) {
+        final from = queue.removeLast();
+        if (!reached.add(from)) continue;
+        for (final way in ['down', 'up', 'left', 'right']) {
+          from.requestFocus();
+          await tester.pump();
+          await press(tester, way);
+          final to = FocusManager.instance.primaryFocus!;
+          if (all().contains(to)) queue.add(to);
+        }
+      }
+      final missed = all().difference(reached);
+      expect(missed.map((node) => '${node.context?.findRenderObject()}'),
+          isEmpty,
+          reason: name);
+      await press(tester, 'r2');
+    }
+    expect(section(tester), 'Startup');
+    await press(tester, 'l2');
+    expect(section(tester), 'AI');
+    await press(tester, 'back');
+    expect(find.byType(SettingsView), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('a controller picks from a list in the settings',
+      (tester) async {
+    await openSettings(tester);
+    final choice = find.byType(Choice).first;
+    Choice shown() => tester.widget<Choice>(choice);
+    for (var i = 0; i < 12; i++) {
+      if (FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<Choice>() !=
+          null) {
+        break;
+      }
+      await press(tester, 'down');
+    }
+    final button = FocusManager.instance.primaryFocus;
+    final before = shown().value;
+    await press(tester, 'accept');
+    expect(find.byType(SelectMenu), findsOneWidget);
+    await press(tester, 'back');
+    expect(find.byType(SelectMenu), findsNothing);
+    expect(find.byType(SettingsView), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus, button);
+
+    await press(tester, 'accept');
+    final options = shown().options;
+    await press(tester, options.last == before ? 'up' : 'down');
+    await press(tester, 'accept');
+    expect(find.byType(SelectMenu), findsNothing);
+    expect(shown().value, isNot(before));
+    expect(FocusManager.instance.primaryFocus, button);
     await close(tester);
   });
 

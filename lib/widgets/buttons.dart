@@ -287,18 +287,21 @@ class ChipButton extends StatelessWidget {
     required this.selected,
     this.onTap,
     this.enabled = true,
+    this.focusNode,
   });
 
   final String label;
   final bool selected;
   final VoidCallback? onTap;
   final bool enabled;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
     return Pressable(
       onTap: enabled ? onTap : null,
       enabled: enabled,
+      focusNode: focusNode,
       builder: (context, state) {
         Color bg;
         Color fg;

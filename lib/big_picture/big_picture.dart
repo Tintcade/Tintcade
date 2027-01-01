@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../config.dart';
 import '../css.dart';
 import '../download_queue.dart';
 import '../friends.dart';
@@ -12,6 +13,7 @@ import '../logo.dart';
 import '../pages/controllers_page.dart' show PadBatterySign;
 import '../pages/dialogs/picker_dialog.dart';
 import '../pages/downloads.dart';
+import '../pages/settings.dart';
 import '../shelves.dart';
 import '../tokens.dart';
 import '../widgets.dart';
@@ -36,7 +38,14 @@ typedef BigPictureHost = ({
 /// What a page does with the keys of its own. True when it used one.
 typedef PadHandler = bool Function(PadKey key);
 
-const _tabs = ['Home', 'Library', 'Search', 'Friends', 'Downloads'];
+const _tabs = [
+  'Home',
+  'Library',
+  'Search',
+  'Friends',
+  'Downloads',
+  'Settings',
+];
 
 /// Tintcade on a television: large, and steered with a controller or the
 /// arrows. It stands in the place of the desktop's pages, which are not kept
@@ -57,8 +66,9 @@ class BigPicture extends StatefulWidget {
     required this.downloads,
     required this.updates,
     required this.friends,
-    this.bigArt = false,
-    this.screensaver = Duration.zero,
+    required this.config,
+    required this.onChange,
+    required this.onReloadLibrary,
   });
 
   final BigPictureHost host;
@@ -78,12 +88,9 @@ class BigPicture extends StatefulWidget {
   final DownloadQueue downloads;
   final List<Game> updates;
   final FriendsModel friends;
-
-  /// Whether the art of a game fills the home page.
-  final bool bigArt;
-
-  /// How long nothing happens before it starts. Zero: never.
-  final Duration screensaver;
+  final Config config;
+  final ValueChanged<Config> onChange;
+  final VoidCallback onReloadLibrary;
 
   @override
   State<BigPicture> createState() => _BigPictureState();
@@ -114,6 +121,7 @@ class _BigPictureState extends State<BigPicture> {
   /// The game that has the focus.
   Game? _on;
   PadHandler? _handler;
+  final _settings = GlobalKey<SettingsViewState>();
 
   Timer? _idle;
   bool _saving = false;
@@ -145,8 +153,9 @@ class _BigPictureState extends State<BigPicture> {
 
   void _wait() {
     _idle?.cancel();
-    if (widget.screensaver <= Duration.zero) return;
-    _idle = Timer(widget.screensaver, () {
+    final minutes = widget.config.screensaver;
+    if (minutes <= 0) return;
+    _idle = Timer(Duration(minutes: minutes), () {
       if (!mounted) return;
       final watched = WidgetsBinding.instance.lifecycleState;
       if (widget.games.any(isGameActive) ||
@@ -161,7 +170,7 @@ class _BigPictureState extends State<BigPicture> {
   @override
   void didUpdateWidget(covariant BigPicture oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.screensaver != widget.screensaver) _wait();
+    if (oldWidget.config.screensaver != widget.config.screensaver) _wait();
     final gameBefore =
         oldWidget.page == 'Library' ? oldWidget.selected?.id : null;
     if (oldWidget.page != widget.page && _game == null && gameBefore == null) {
@@ -198,6 +207,9 @@ class _BigPictureState extends State<BigPicture> {
   /// was [again].
   void _focusSoon({bool again = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_tabNodes[_tab]?.context case final tab? when mounted) {
+        unawaited(Scrollable.ensureVisible(tab, alignment: .5));
+      }
       if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
       if (_game != null) {
         _gameScope.requestFocus();
@@ -295,7 +307,19 @@ class _BigPictureState extends State<BigPicture> {
     _key(key);
   }
 
+  bool _onSettings(PadKey key) {
+    if (key != PadKey.l2 && key != PadKey.r2) return false;
+    _settings.currentState?.step(key == PadKey.l2 ? -1 : 1);
+    return true;
+  }
+
   void _key(PadKey key) {
+    final menu = FocusManager.instance.primaryFocus?.context
+        ?.findAncestorStateOfType<SelectMenuState>();
+    if (menu != null) {
+      key == PadKey.back ? menu.dismiss() : steer(key);
+      return;
+    }
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
       if (key == PadKey.back) {
         unawaited(Navigator.of(context, rootNavigator: true).maybePop());
@@ -401,6 +425,7 @@ class _BigPictureState extends State<BigPicture> {
         if (on != null) (PadKey.west, on.installed ? 'Play' : 'Install'),
         (PadKey.north, 'Search'),
       ],
+      if (_tab == 'Settings') (PadKey.r2, 'Next section'),
       (PadKey.accept, 'Select'),
       if (_tab != 'Home') (PadKey.back, 'Back'),
     ];
@@ -413,7 +438,7 @@ class _BigPictureState extends State<BigPicture> {
             style: gs(20, color: C.onSurfaceVariant)),
       );
     }
-    _handler = null;
+    _handler = _tab == 'Settings' ? _onSettings : null;
     return switch (_tab) {
       'Library' => LibraryPage(
           key: const ValueKey('Library'),
@@ -452,10 +477,21 @@ class _BigPictureState extends State<BigPicture> {
             onUpdate: widget.onUpdate,
           ),
         ),
+      'Settings' => SingleChildScrollView(
+          key: const ValueKey('Settings'),
+          padding: const EdgeInsets.fromLTRB(56, 12, 56, 24),
+          child: SettingsView(
+            key: _settings,
+            config: widget.config,
+            onChange: widget.onChange,
+            onReloadLibrary: widget.onReloadLibrary,
+            first: _first,
+          ),
+        ),
       _ => HomePage(
           key: const ValueKey('Home'),
           games: widget.games,
-          bigArt: widget.bigArt,
+          bigArt: widget.config.bigArt,
           shown: _behind,
           onOpen: _open,
           onFocus: _focused,
@@ -491,7 +527,7 @@ class _BigPictureState extends State<BigPicture> {
                   fit: StackFit.expand,
                   children: [
                     if (home != null && widget.loaded)
-                      BigBackdrop(game: home, clear: widget.bigArt),
+                      BigBackdrop(game: home, clear: widget.config.bigArt),
                     FocusScope(
                       node: _tabScope,
                       child: Column(
@@ -592,66 +628,81 @@ class _TopBar extends StatelessWidget {
           children: [
             const LogoMark(width: 24, height: 32),
             const SizedBox(width: 28),
-            const KeyGlyph(PadKey.l1),
-            const SizedBox(width: 10),
-            for (final name in _tabs)
-              Pressable(
-                onTap: () => onSelect(name),
-                focusNode: nodes[name],
-                focusRadius: S.full,
-                semanticLabel: name,
-                builder: (context, state) => CssBox(
-                  'big-tab',
-                  id: name.toLowerCase(),
-                  checked: name == tab,
-                  height: 44,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: name == tab
-                        ? C.secondaryContainer
-                        : state.hovered
-                            ? fade(C.onSurface, .08)
-                            : null,
-                    borderRadius: BorderRadius.circular(S.full),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      CssText.raw(
-                        name,
-                        style: gs(18,
-                            weight: 600,
-                            lineHeight: 1.2,
-                            color: name == tab
-                                ? C.onSecondaryContainer
-                                : C.onSurfaceVariant),
-                      ),
-                      if (name == 'Downloads')
-                        ListenableBuilder(
-                          listenable: downloads,
-                          builder: (context, _) =>
-                              switch (downloads.active?.progress.fraction) {
-                            final done?
-                                when downloads.active!.state ==
-                                    DownloadState.running =>
-                              Padding(
-                                padding: const EdgeInsets.only(left: 8),
-                                child: CssText(
-                                  '${(done * 100).floor()}%',
-                                  style: gs(15, weight: 600, color: C.primary),
+            Expanded(
+              child: Row(
+                children: [
+                  const KeyGlyph(PadKey.l1),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.all(6),
+                      child: Row(
+                        children: [
+                          for (final name in _tabs)
+                            Pressable(
+                              onTap: () => onSelect(name),
+                              focusNode: nodes[name],
+                              focusRadius: S.full,
+                              semanticLabel: name,
+                              builder: (context, state) => CssBox(
+                                'big-tab',
+                                id: name.toLowerCase(),
+                                checked: name == tab,
+                                height: 44,
+                                padding: const EdgeInsets.symmetric(horizontal: 20),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: name == tab
+                                      ? C.secondaryContainer
+                                      : state.hovered
+                                          ? fade(C.onSurface, .08)
+                                          : null,
+                                  borderRadius: BorderRadius.circular(S.full),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    CssText.raw(
+                                      name,
+                                      style: gs(18,
+                                          weight: 600,
+                                          lineHeight: 1.2,
+                                          color: name == tab
+                                              ? C.onSecondaryContainer
+                                              : C.onSurfaceVariant),
+                                    ),
+                                    if (name == 'Downloads')
+                                      ListenableBuilder(
+                                        listenable: downloads,
+                                        builder: (context, _) =>
+                                            switch (downloads.active?.progress.fraction) {
+                                          final done?
+                                              when downloads.active!.state ==
+                                                  DownloadState.running =>
+                                            Padding(
+                                              padding: const EdgeInsets.only(left: 8),
+                                              child: CssText(
+                                                '${(done * 100).floor()}%',
+                                                style: gs(15, weight: 600, color: C.primary),
+                                              ),
+                                            ),
+                                          _ => const SizedBox.shrink(),
+                                        },
+                                      ),
+                                  ],
                                 ),
                               ),
-                            _ => const SizedBox.shrink(),
-                          },
-                        ),
-                    ],
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 4),
+                  const KeyGlyph(PadKey.r1),
+                ],
               ),
-            const SizedBox(width: 10),
-            const KeyGlyph(PadKey.r1),
-            const Spacer(),
+            ),
             const PadBatterySign(),
             const BigClock(),
           ],

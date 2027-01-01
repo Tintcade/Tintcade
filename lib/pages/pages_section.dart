@@ -851,8 +851,9 @@ class _PagesSectionState extends State<PagesSection> {
         downloads: _downloads,
         updates: _updates,
         friends: widget.friends,
-        bigArt: widget.config.bigArt,
-        screensaver: Duration(minutes: widget.config.screensaver),
+        config: widget.config,
+        onChange: widget.onChange,
+        onReloadLibrary: widget.onReloadLibrary,
       );
     }
     final libraryListMode = !(_detailId != null && detailSelected != null);

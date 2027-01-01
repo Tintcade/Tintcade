@@ -189,7 +189,10 @@ bool steer(PadKey key) {
   final context = focus?.context;
   if (focus == null || context == null) return false;
   if (_directions[key] case final direction?) {
-    Actions.maybeInvoke(context, DirectionalFocusIntent(direction));
+    Actions.maybeInvoke(
+      context,
+      DirectionalFocusIntent(direction, ignoreTextFields: false),
+    );
     return true;
   }
   if (key != PadKey.accept) return false;

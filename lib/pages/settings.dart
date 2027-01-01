@@ -49,19 +49,25 @@ class SettingsView extends StatefulWidget {
     required this.config,
     required this.onChange,
     required this.onReloadLibrary,
+    this.first,
   });
 
   final Config config;
   final ValueChanged<Config> onChange;
   final VoidCallback onReloadLibrary;
+  final FocusNode? first;
 
   @override
-  State<SettingsView> createState() => _SettingsViewState();
+  State<SettingsView> createState() => SettingsViewState();
 }
 
-class _SettingsViewState extends State<SettingsView>
+class SettingsViewState extends State<SettingsView>
     with TickerProviderStateMixin {
   late String _tab = settingsTab.value ?? 'appearance';
+  late final Map<String, FocusNode> _tabNodes = {
+    for (final (tab, _) in _settingsTabs)
+      tab: tab == _tab ? widget.first ?? FocusNode() : FocusNode(),
+  };
   bool _leaving = false;
   bool _importing = false;
   bool _cleaning = false;
@@ -78,6 +84,9 @@ class _SettingsViewState extends State<SettingsView>
   @override
   void dispose() {
     settingsTab.removeListener(_asked);
+    for (final node in _tabNodes.values) {
+      if (node != widget.first) node.dispose();
+    }
     _leaveTimer?.cancel();
     _tabIn.dispose();
     _leave.dispose();
@@ -92,6 +101,18 @@ class _SettingsViewState extends State<SettingsView>
 
   void _asked() {
     if (settingsTab.value case final tab?) _go(tab);
+  }
+
+  void step(int by) {
+    if (_leaving) return;
+    final at = _settingsTabs.indexWhere((tab) => tab.$1 == _tab) + by;
+    if (at < 0 || at >= _settingsTabs.length) return;
+    final next = _settingsTabs[at].$1;
+    _go(next);
+    final node = _tabNodes[next]!..requestFocus();
+    if (node.context case final chip?) {
+      unawaited(Scrollable.ensureVisible(chip, alignment: .5));
+    }
   }
 
   void _go(String next) {
@@ -919,6 +940,7 @@ class _SettingsViewState extends State<SettingsView>
               ChipButton(
                 label: tab.$2,
                 selected: _tab == tab.$1,
+                focusNode: _tabNodes[tab.$1],
                 onTap: () => _go(tab.$1),
               ),
           ],

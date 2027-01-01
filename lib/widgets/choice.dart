@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../big_picture/scale.dart';
 import '../css.dart';
 import '../tokens.dart';
 import 'icons.dart';
@@ -92,6 +93,7 @@ class _ChoiceState extends State<Choice> {
         (buttonWidth > maxOption + 12 ? buttonWidth : maxOption + 12)
             .clamp(0.0, 280.0);
 
+    final focused = _buttonFocus.hasFocus;
     setState(() => _open = true);
     _entry = OverlayEntry(
       builder: (context) {
@@ -102,9 +104,10 @@ class _ChoiceState extends State<Choice> {
               child: TapRegion(
                 groupId: _tapGroup,
                 onTapOutside: (_) => _close(),
-                child: _SelectMenu(
+                child: SelectMenu(
                   options: widget.options,
                   value: widget.value,
+                  focused: focused,
                   onChoose: (option) {
                     widget.onChange(option);
                     _close(refocus: true);
@@ -151,10 +154,12 @@ class _ChoiceState extends State<Choice> {
                 shortcuts: <ShortcutActivator, Intent>{
                   const SingleActivator(LogicalKeyboardKey.escape):
                       _DismissChoiceIntent(),
-                  const SingleActivator(LogicalKeyboardKey.arrowDown):
-                      _OpenChoiceIntent(),
-                  const SingleActivator(LogicalKeyboardKey.arrowUp):
-                      _OpenChoiceIntent(),
+                  if (!bigPicture.value) ...{
+                    const SingleActivator(LogicalKeyboardKey.arrowDown):
+                        _OpenChoiceIntent(),
+                    const SingleActivator(LogicalKeyboardKey.arrowUp):
+                        _OpenChoiceIntent(),
+                  },
                 },
                 extraActions: <Type, Action<Intent>>{
                   _DismissChoiceIntent: CallbackAction<_DismissChoiceIntent>(
@@ -242,6 +247,7 @@ class ChoiceButton extends StatefulWidget {
 
 class _ChoiceButtonState extends State<ChoiceButton> {
   final GlobalKey _buttonKey = GlobalKey();
+  final FocusNode _buttonFocus = FocusNode();
   final Object _tapGroup = Object();
   OverlayEntry? _entry;
   bool _open = false;
@@ -250,6 +256,7 @@ class _ChoiceButtonState extends State<ChoiceButton> {
   @override
   void dispose() {
     _removeEntry();
+    _buttonFocus.dispose();
     super.dispose();
   }
 
@@ -258,10 +265,11 @@ class _ChoiceButtonState extends State<ChoiceButton> {
     _entry = null;
   }
 
-  void _close() {
+  void _close({bool refocus = false}) {
     if (!_open) return;
     setState(() => _open = false);
     _removeEntry();
+    if (refocus) _buttonFocus.requestFocus();
   }
 
   void _toggle() {
@@ -295,6 +303,7 @@ class _ChoiceButtonState extends State<ChoiceButton> {
         (buttonWidth > maxOption + 12 ? buttonWidth : maxOption + 12)
             .clamp(0.0, 280.0);
 
+    final focused = _buttonFocus.hasFocus;
     setState(() => _open = true);
     _entry = OverlayEntry(
       builder: (context) {
@@ -305,14 +314,15 @@ class _ChoiceButtonState extends State<ChoiceButton> {
               child: TapRegion(
                 groupId: _tapGroup,
                 onTapOutside: (_) => _close(),
-                child: _SelectMenu(
+                child: SelectMenu(
                   options: widget.options,
                   value: widget.value,
+                  focused: focused,
                   onChoose: (option) {
                     widget.onChange(option);
-                    _close();
+                    _close(refocus: focused);
                   },
-                  onDismiss: _close,
+                  onDismiss: () => _close(refocus: focused),
                 ),
               ),
             ),
@@ -338,6 +348,7 @@ class _ChoiceButtonState extends State<ChoiceButton> {
         },
         child: Pressable(
           onTap: _toggle,
+          focusNode: _buttonFocus,
           focusRadius: S.full,
           focusOutlineWidth: 2,
           focusOutlineOffset: 2,
@@ -438,24 +449,27 @@ class _MenuPlace extends SingleChildLayoutDelegate {
       old.button != button || old.width != width;
 }
 
-class _SelectMenu extends StatefulWidget {
-  const _SelectMenu({
+class SelectMenu extends StatefulWidget {
+  const SelectMenu({
+    super.key,
     required this.options,
     required this.value,
+    required this.focused,
     required this.onChoose,
     required this.onDismiss,
   });
 
   final List<String> options;
   final String value;
+  final bool focused;
   final ValueChanged<String> onChoose;
   final VoidCallback onDismiss;
 
   @override
-  State<_SelectMenu> createState() => _SelectMenuState();
+  State<SelectMenu> createState() => SelectMenuState();
 }
 
-class _SelectMenuState extends State<_SelectMenu>
+class SelectMenuState extends State<SelectMenu>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
@@ -483,9 +497,11 @@ class _SelectMenuState extends State<_SelectMenu>
     super.dispose();
   }
 
+  void dismiss() => widget.onDismiss();
+
   @override
   Widget build(BuildContext context) {
-    return Focus(
+    return FocusScope(
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent &&
             event.logicalKey == LogicalKeyboardKey.escape) {
@@ -544,7 +560,10 @@ class _SelectMenuState extends State<_SelectMenu>
         : (hovered ? fade(C.onSurface, 0.08) : Colors.transparent);
     final fg = selected ? C.onSecondaryContainer : C.onSurface;
     return Pressable(
-      focusable: false,
+      focusable: widget.focused,
+      autofocus: widget.focused && selected,
+      focusRadius: S.s,
+      focusInside: true,
       onTap: () => widget.onChoose(option),
       cursor: SystemMouseCursors.click,
       builder: (context, state) {
