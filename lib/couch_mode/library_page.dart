@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../css.dart';
 import '../game_library.dart';
+import '../library_filter.dart';
+import '../library_sort.dart';
 import '../shelves.dart';
 import '../tokens.dart';
 import '../widgets.dart';
@@ -20,6 +23,10 @@ class LibraryPage extends StatefulWidget {
     required this.games,
     required this.shelf,
     required this.onShelf,
+    required this.sort,
+    required this.wanted,
+    required this.friendsIn,
+    required this.onMenu,
     required this.onOpen,
     required this.onFocus,
     required this.first,
@@ -29,6 +36,10 @@ class LibraryPage extends StatefulWidget {
   final List<Game> games;
   final String shelf;
   final ValueChanged<String> onShelf;
+  final String sort;
+  final LibraryFilter wanted;
+  final int Function(Game game) friendsIn;
+  final VoidCallback onMenu;
   final ValueChanged<Game> onOpen;
   final ValueChanged<Game> onFocus;
   final FocusNode first;
@@ -44,6 +55,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   final _scroll = ScrollController();
   final _nodes = <int, FocusNode>{};
+  final _menu = FocusNode();
   List<Game> _shown = const [];
   int _at = 0;
   int _columns = 1;
@@ -52,24 +64,54 @@ class _LibraryPageState extends State<LibraryPage> {
   @override
   void initState() {
     super.initState();
+    shelves.addListener(_shelved);
+    _learn();
     _sort();
   }
 
   @override
   void didUpdateWidget(covariant LibraryPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.shelf != widget.shelf ||
+    final other = oldWidget.shelf != widget.shelf ||
+        oldWidget.sort != widget.sort ||
+        !identical(oldWidget.wanted, widget.wanted);
+    if (other) _learn();
+    if (other ||
+        widget.sort == friendsSort ||
         !identical(oldWidget.games, widget.games)) {
       _sort();
     }
-    if (oldWidget.shelf != widget.shelf && _scroll.hasClients) {
+    if (other) {
       _at = 0;
-      _scroll.jumpTo(0);
+      if (_scroll.hasClients) _scroll.jumpTo(0);
     }
+  }
+
+  void _learn() {
+    if (shelves.fills ||
+        !widget.wanted.isEmpty ||
+        factSorts.contains(widget.sort)) {
+      unawaited(shelves.learn(widget.games));
+    }
+    unawaited(shelves.learnOwned(widget.wanted));
+    learnSort(widget.sort, widget.games);
+  }
+
+  void _shelved() => setState(_sort);
+
+  void _keepFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      final scope = FocusScope.of(context);
+      if (!scope.hasFocus || scope.focusedChild != null) return;
+      (_shown.isEmpty ? _menu : widget.first).requestFocus();
+    });
   }
 
   @override
   void dispose() {
+    shelves.removeListener(_shelved);
+    _menu.dispose();
     _scroll.dispose();
     for (final node in _nodes.values) {
       node.dispose();
@@ -79,8 +121,15 @@ class _LibraryPageState extends State<LibraryPage> {
 
   static String _key(Game game) => game.name.trim().toLowerCase();
 
-  void _sort() => _shown = gamesOn(widget.shelf, widget.games).toList()
-    ..sort((a, b) => _key(a).compareTo(_key(b)));
+  void _sort() => _shown = sortGames(
+        [
+          for (final game in gamesOn(widget.shelf, widget.games))
+            if (widget.wanted.isEmpty || shelves.fits(widget.wanted, game))
+              game,
+        ]..sort((a, b) => _key(a).compareTo(_key(b))),
+        widget.sort,
+        friendsIn: widget.friendsIn,
+      );
 
   static String _letter(Game game) {
     final key = _key(game);
@@ -95,6 +144,11 @@ class _LibraryPageState extends State<LibraryPage> {
   bool _onPad(PadKey key) {
     if (key != PadKey.l2 && key != PadKey.r2 || _shown.isEmpty) return false;
     final at = _at.clamp(0, _shown.length - 1);
+    if (!widget.sort.startsWith('Name')) {
+      final rows = _columns * (key == PadKey.r2 ? 3 : -3);
+      _focus((at + rows).clamp(0, _shown.length - 1));
+      return true;
+    }
     final letter = _letter(_shown[at]);
     var to = at;
     if (key == PadKey.r2) {
@@ -133,6 +187,7 @@ class _LibraryPageState extends State<LibraryPage> {
   @override
   Widget build(BuildContext context) {
     widget.onHandler(_onPad);
+    _keepFocus();
     final names = [
       '',
       installedShelf,
@@ -144,9 +199,12 @@ class _LibraryPageState extends State<LibraryPage> {
       children: [
         SizedBox(
           height: 60,
-          child: ListView.separated(
+          child: Row(
+            children: [
+              Expanded(
+                child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: _side, vertical: 9),
+            padding: const EdgeInsets.fromLTRB(_side, 9, 20, 9),
             itemCount: names.length,
             separatorBuilder: (_, _) => const SizedBox(width: 10),
             itemBuilder: (context, index) {
@@ -178,6 +236,23 @@ class _LibraryPageState extends State<LibraryPage> {
                 ),
               );
             },
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(right: _side),
+                child: CssButton(
+                  label: widget.wanted.isEmpty
+                      ? 'Sort and filter'
+                      : 'Filter (${widget.wanted.count})',
+                  icon: 'tune',
+                  kind: widget.wanted.isEmpty
+                      ? CssButtonKind.tonal
+                      : CssButtonKind.filled,
+                  focusNode: _menu,
+                  onTap: widget.onMenu,
+                ),
+              ),
+            ],
           ),
         ),
         Expanded(

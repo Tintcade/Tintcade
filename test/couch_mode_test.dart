@@ -21,8 +21,11 @@ import 'package:tintcade/game_library.dart';
 import 'package:tintcade/pages/downloads.dart';
 import 'package:tintcade/pages/settings.dart';
 import 'package:tintcade/pages/stores.dart';
-import 'package:tintcade/paths.dart';
 import 'package:tintcade/steam_wallet.dart';
+import 'package:tintcade/pages/dialogs/picker_dialog.dart';
+import 'package:tintcade/pages/filter_editor.dart';
+import 'package:tintcade/paths.dart';
+import 'package:tintcade/shelves.dart';
 import 'package:tintcade/widgets.dart';
 
 Game _game(int id, String name, {int played = 0, bool installed = true}) =>
@@ -110,6 +113,8 @@ class _AppState extends State<_App> {
 
 void main() {
   final told = <String>[];
+
+  setUpAll(() => shelves.load(steam: false));
 
   setUp(() {
     FocusManager.instance.highlightStrategy =
@@ -458,8 +463,10 @@ void main() {
   });
 
   bool focused(WidgetTester tester, String label) {
-    final context = FocusManager.instance.primaryFocus?.context;
+    final focus = FocusManager.instance.primaryFocus;
+    final context = focus?.context;
     return context != null &&
+        focus!.traversalDescendants.isEmpty &&
         find
             .descendant(
                 of: find.byElementPredicate((element) => element == context),
@@ -539,6 +546,114 @@ void main() {
       await goTo(tester, label);
     }
     await press(tester, 'back');
+    await close(tester);
+  });
+
+  List<String> covers(WidgetTester tester) => [
+        for (final tile in tester.widgetList<BigTile>(find.byType(BigTile)))
+          tile.game.name,
+      ];
+
+  testWidgets('the library is sorted and filtered with a controller',
+      (tester) async {
+    await open(tester);
+    await press(tester, 'view');
+    expect(find.byType(PickerDialog), findsNothing);
+    await press(tester, 'r1');
+    await press(tester, 'view');
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    expect(focused(tester, 'Name (A–Z)'), isTrue);
+    await press(tester, 'down');
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    expect(covers(tester),
+        ['Drift', 'Cinder', 'Borealis', 'Beacon', 'Anchor Bay']);
+
+    await press(tester, 'view');
+    await goTo(tester, 'Filter');
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    final installed = find.descendant(
+      of: find.byType(FilterEditor),
+      matching: find.widgetWithText(ChipButton, 'Installed'),
+    );
+    for (var i = 0; i < 6 && !focused(tester, 'Installed'); i++) {
+      await press(tester, i < 2 ? 'down' : 'left');
+    }
+    expect(focused(tester, 'Installed'), isTrue);
+    await press(tester, 'accept');
+    expect(tester.widget<ChipButton>(installed).selected, isTrue);
+    expect(find.text('4 games'), findsOneWidget);
+    for (var i = 0; i < 30 && !focused(tester, 'Close'); i++) {
+      await press(tester, 'down');
+    }
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    expect(covers(tester), ['Drift', 'Borealis', 'Beacon', 'Anchor Bay']);
+    expect(find.text('Filter (1)'), findsOneWidget);
+
+    await press(tester, 'view');
+    await goTo(tester, 'Clear filter');
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    expect(covers(tester), hasLength(5));
+    expect(on(tester), isNotNull);
+    await close(tester);
+  });
+
+  testWidgets('collections are made, filled and deleted with a controller',
+      (tester) async {
+    Future<void> settle() async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump();
+      }
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    await tester.runAsync(() => shelves.create('Evenings'));
+    addTearDown(() async {
+      for (final name in [...shelves.names]) {
+        await tester.runAsync(() => shelves.delete(name));
+      }
+    });
+    await open(tester);
+    await press(tester, 'accept');
+    await press(tester, 'menu');
+    await goTo(tester, 'Collections');
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    expect(focused(tester, 'Evenings'), isTrue);
+    await press(tester, 'accept');
+    await settle();
+    expect(shelves.contains('Evenings', _games[0]), isTrue);
+    expect(focused(tester, 'Evenings'), isTrue);
+    await goTo(tester, 'Close');
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    await press(tester, 'back');
+    await press(tester, 'r1');
+
+    for (var i = 0; i < 8 && !focused(tester, 'Evenings'); i++) {
+      await press(tester, i == 0 ? 'up' : 'right');
+    }
+    expect(focused(tester, 'Evenings'), isTrue);
+    await press(tester, 'accept');
+    expect(covers(tester), ['Anchor Bay']);
+    await press(tester, 'view');
+    await goTo(tester, 'Delete');
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Delete Evenings?'), findsOneWidget);
+    expect(focused(tester, 'Cancel'), isTrue);
+    await press(tester, 'right');
+    expect(focused(tester, 'Delete'), isTrue);
+    await press(tester, 'accept');
+    await settle();
+    expect(shelves.names, isEmpty);
+    expect(covers(tester), hasLength(5));
     await close(tester);
   });
 

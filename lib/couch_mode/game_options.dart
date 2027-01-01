@@ -13,6 +13,7 @@ import '../store_install.dart';
 import '../tokens.dart';
 import '../uninstall_games.dart';
 import '../widgets.dart';
+import 'library_menu.dart';
 
 Future<void> showGameOptions(
   BuildContext context,
@@ -50,6 +51,11 @@ Future<void> showGameOptions(
               show(ControllerDialog(appid: game.steamId!, title: game.name)),
             ),
       ),
+    (
+      'Collections',
+      'folder_open',
+      () => unawaited(showGameCollections(context, game)),
+    ),
     if (method != null)
       (
         method == UninstallMethod.local ? 'Remove from Tintcade' : 'Uninstall',

@@ -18,6 +18,7 @@ class KeyGlyph extends StatelessWidget {
     PadKey.west: 'F2',
     PadKey.north: 'F3',
     PadKey.menu: 'F10',
+    PadKey.view: 'F4',
     PadKey.l1: 'PgUp',
     PadKey.r1: 'PgDn',
     PadKey.l2: 'F7',
@@ -76,7 +77,14 @@ class KeyGlyph extends StatelessWidget {
               borderRadius: BorderRadius.circular(S.full),
             ),
             child: sign != null || text == null
-                ? Icon(sign ?? Icons.menu_rounded,
+                ? Icon(
+                    sign ??
+                        switch ((keyName, pads.kind)) {
+                          (PadKey.view, PadKind.nintendo) =>
+                            Icons.remove_rounded,
+                          (PadKey.view, _) => Icons.filter_none_rounded,
+                          _ => Icons.menu_rounded,
+                        },
                     size: size * .64, color: C.surface)
                 : Text(
                     text,

@@ -26,6 +26,7 @@ const _symbolIcons = <String, IconData>{
   'bolt': Icons.bolt_rounded,
   'filter_alt': Icons.filter_alt_rounded,
   'tune': Icons.tune_rounded,
+  'sort': Icons.sort_rounded,
   'select_all': Icons.select_all_rounded,
   'calendar_month': Icons.calendar_month_rounded,
   'chat': Icons.chat_rounded,

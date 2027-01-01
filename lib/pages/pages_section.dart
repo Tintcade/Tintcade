@@ -853,6 +853,7 @@ class _PagesSectionState extends State<PagesSection> {
         downloads: _downloads,
         updates: _updates,
         friends: widget.friends,
+        friendsIn: _friendsIn,
         config: widget.config,
         onChange: widget.onChange,
         onReloadLibrary: widget.onReloadLibrary,

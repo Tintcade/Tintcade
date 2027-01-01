@@ -167,6 +167,7 @@ class CssButton extends StatelessWidget {
     this.horizontalPadding,
     double? borderRadius,
     this.focusable,
+    this.focusNode,
   }) : _radius = borderRadius;
 
   final String label;
@@ -181,11 +182,13 @@ class CssButton extends StatelessWidget {
   final double? _radius;
   double get borderRadius => _radius ?? S.full;
   final bool? focusable;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
     final pad = horizontalPadding ?? (kind == CssButtonKind.text ? 16.0 : 24.0);
     return Pressable(
+      focusNode: focusNode,
       onTap: enabled ? onTap : null,
       enabled: enabled,
       focusable: focusable,

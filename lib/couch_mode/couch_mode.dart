@@ -10,6 +10,8 @@ import '../friends.dart';
 import '../game_action.dart';
 import '../game_detail/achievement_sets.dart' show SaveGame;
 import '../game_library.dart';
+import '../library_filter.dart';
+import '../library_sort.dart';
 import '../logo.dart';
 import '../pages/controllers_page.dart' show PadBatterySign;
 import '../pages/dialogs/picker_dialog.dart';
@@ -25,6 +27,7 @@ import 'game_page.dart';
 import 'hints.dart';
 import 'game_options.dart';
 import 'home_page.dart';
+import 'library_menu.dart';
 import 'library_page.dart';
 import 'keyboard.dart';
 import 'pad.dart';
@@ -84,6 +87,7 @@ class CouchMode extends StatefulWidget {
     required this.downloads,
     required this.updates,
     required this.friends,
+    required this.friendsIn,
     required this.config,
     required this.onChange,
     required this.onReloadLibrary,
@@ -109,6 +113,7 @@ class CouchMode extends StatefulWidget {
   final DownloadQueue downloads;
   final List<Game> updates;
   final FriendsModel friends;
+  final int Function(Game game) friendsIn;
   final Config config;
   final ValueChanged<Config> onChange;
   final VoidCallback onReloadLibrary;
@@ -136,6 +141,7 @@ class _CouchModeState extends State<CouchMode> {
 
   /// Which games the library shows.
   String _shelf = '';
+  LibraryFilter _wanted = const LibraryFilter();
 
   /// What to look for.
   String _query = '';
@@ -266,7 +272,10 @@ class _CouchModeState extends State<CouchMode> {
     setState(() {
       _tab = tab;
       _on = null;
-      if (tab != 'Library') _shelf = '';
+      if (tab != 'Library') {
+        _shelf = '';
+        _wanted = const LibraryFilter();
+      }
     });
     // Search has no page on the desktop.
     widget.host.onSelect(tab == 'Search' ? 'Library' : tab);
@@ -300,6 +309,29 @@ class _CouchModeState extends State<CouchMode> {
     if (_tab != 'Home') return _select('Home');
     unawaited(_menu());
   }
+
+  String get _sort => librarySorts.contains(widget.config.library.sort)
+      ? widget.config.library.sort
+      : librarySorts.first;
+
+  Future<void> _libraryMenu() => showLibraryMenu(
+        context,
+        games: widget.games,
+        shelf: _shelf,
+        sort: _sort,
+        wanted: _wanted,
+        onShelf: (shelf) {
+          if (mounted) setState(() => _shelf = shelf);
+        },
+        onSort: (sort) => widget.onChange(
+          widget.config.copyWith(
+            library: widget.config.library.copyWith(sort: sort),
+          ),
+        ),
+        onWanted: (wanted) {
+          if (mounted) setState(() => _wanted = wanted);
+        },
+      );
 
   Future<void> _accounts() => showDialog<void>(
         context: context,
@@ -476,6 +508,9 @@ class _CouchModeState extends State<CouchMode> {
       case PadKey.menu:
         final game = _game;
         unawaited(game == null ? _menu() : _options(game));
+      case PadKey.view
+          when _game == null && _tab == 'Library' && widget.loaded:
+        unawaited(_libraryMenu());
       case PadKey.l1 || PadKey.r1 when _game == null:
         final at = _tabs.indexOf(_tab) + (key == PadKey.l1 ? -1 : 1);
         if (at >= 0 && at < _tabs.length) _select(_tabs[at]);
@@ -507,6 +542,7 @@ class _CouchModeState extends State<CouchMode> {
     LogicalKeyboardKey.contextMenu: PadKey.menu,
     LogicalKeyboardKey.f2: PadKey.west,
     LogicalKeyboardKey.f3: PadKey.north,
+    LogicalKeyboardKey.f4: PadKey.view,
     LogicalKeyboardKey.pageUp: PadKey.l1,
     LogicalKeyboardKey.pageDown: PadKey.r1,
     LogicalKeyboardKey.f7: PadKey.l2,
@@ -585,6 +621,7 @@ class _CouchModeState extends State<CouchMode> {
       (PadKey.menu, 'Menu'),
       if (on != null) (PadKey.west, on.installed ? 'Play' : 'Install'),
       (PadKey.north, _tab == 'Search' ? 'Type' : 'Search'),
+      if (_tab == 'Library') (PadKey.view, 'Sort and filter'),
       if (_tab == 'Settings') (PadKey.r2, 'Next section'),
       (PadKey.accept, 'Select'),
       if (_tab != 'Home') (PadKey.back, 'Back'),
@@ -605,6 +642,10 @@ class _CouchModeState extends State<CouchMode> {
           games: widget.games,
           shelf: _shelf,
           onShelf: (shelf) => setState(() => _shelf = shelf),
+          sort: _sort,
+          wanted: _wanted,
+          friendsIn: widget.friendsIn,
+          onMenu: () => unawaited(_libraryMenu()),
           onOpen: _open,
           onFocus: _focused,
           first: _first,

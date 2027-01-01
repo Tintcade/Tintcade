@@ -15,6 +15,7 @@ import '../css.dart';
 import '../easings.dart';
 import '../game_library.dart';
 import '../library_filter.dart';
+import '../library_sort.dart';
 import '../shelves.dart';
 import '../steam.dart' show SteamFacts;
 import '../tokens.dart';
@@ -39,27 +40,6 @@ const _sizeIcons = {
   'Medium': 'grid_view',
   'Large': 'crop_portrait',
 };
-
-const librarySorts = [
-  'Name (A–Z)',
-  'Name (Z–A)',
-  'Recently played',
-  'Playtime',
-  'Size on disk',
-  _releaseSort,
-  _reviewSort,
-  _metacriticSort,
-  _friendsSort,
-  _addedSort,
-  _achievedSort,
-];
-
-const _releaseSort = 'Release date';
-const _reviewSort = 'Steam reviews';
-const _metacriticSort = 'Metacritic score';
-const _friendsSort = 'Friends playing';
-const _addedSort = 'Date added';
-const _achievedSort = 'Achievements';
 
 class LibraryView extends StatefulWidget {
   const LibraryView({
@@ -287,14 +267,11 @@ class _LibraryViewState extends State<LibraryView>
     if (shelves.fills ||
         _filtering ||
         !widget.wanted.isEmpty ||
-        const {_releaseSort, _reviewSort, _metacriticSort}.contains(_sort)) {
+        factSorts.contains(_sort)) {
       unawaited(shelves.learn(widget.games));
     }
     unawaited(shelves.learnOwned(widget.wanted));
-    if (_sort == _addedSort) unawaited(shelves.learnAdded());
-    if (_sort == _achievedSort) {
-      unawaited(shelves.learnAchieved(widget.games));
-    }
+    learnSort(_sort, widget.games);
   }
 
   SteamFacts? _facts(Game game) => shelves.facts[game.steamId];
@@ -555,7 +532,7 @@ class _LibraryViewState extends State<LibraryView>
             identical(wanted, widget.wanted) &&
             identical(facts, shelves.facts) &&
             // Friends come and go.
-            sort != _friendsSort) {
+            sort != friendsSort) {
       return _lastShown;
     }
     _shownFor = now;
@@ -565,65 +542,7 @@ class _LibraryViewState extends State<LibraryView>
             for (final game in all)
               if (shelves.fits(widget.wanted, game)) game,
           ];
-    final num Function(Game game)? value = switch (_sort) {
-      'Playtime' => _playtimeMinutes,
-      'Size on disk' => _sizeBytes,
-      'Recently played' => (game) => game.lastPlayedAt,
-      _releaseSort => (game) => _facts(game)?.releasedAt ?? 0,
-      _reviewSort => (game) => _facts(game)?.review ?? 0,
-      _metacriticSort => (game) => _facts(game)?.metacritic ?? 0,
-      _friendsSort => (game) => widget.friendsIn?.call(game) ?? 0,
-      _addedSort => (game) => _addedAt(game) ?? 0,
-      // Those without achievements come last.
-      _achievedSort => (game) => switch (_achieved(game)) {
-          (final done, final all) => done / all,
-          null => -1,
-        },
-      _ => null,
-    };
-    if (value == null) {
-      // They already are in the order of their names.
-      return _lastShown =
-          _sort == 'Name (Z–A)' ? games.reversed.toList() : games;
-    }
-    final values = {for (final game in games) game: value(game)};
-    final places = {for (final (place, game) in games.indexed) game: place};
-    return _lastShown = [...games]..sort((a, b) {
-        final result = values[b]!.compareTo(values[a]!);
-        return result != 0 ? result : places[a]!.compareTo(places[b]!);
-      });
-  }
-
-  /// Only the user's own were added by them.
-  int? _addedAt(Game game) => game.store == 'Steam' && game.steamOwner == null
-      ? shelves.added[game.steamId]
-      : null;
-
-  (int, int)? _achieved(Game game) =>
-      game.store == 'Steam' && game.steamOwner == null
-          ? shelves.achieved[game.steamId]
-          : null;
-
-  int _playtimeMinutes(Game game) {
-    final text = game.playtime ?? '';
-    final hours = RegExp(r'(\d+)\s*h').firstMatch(text);
-    final minutes = RegExp(r'(\d+)\s*m').firstMatch(text);
-    return (int.tryParse(hours?.group(1) ?? '') ?? 0) * 60 +
-        (int.tryParse(minutes?.group(1) ?? '') ?? 0);
-  }
-
-  double _sizeBytes(Game game) {
-    final match = RegExp(r'([\d.]+)\s*(KB|MB|GB|TB)', caseSensitive: false)
-        .firstMatch(game.size ?? '');
-    if (match == null) return 0;
-    final value = double.tryParse(match.group(1)!) ?? 0;
-    const factors = {
-      'KB': 1024.0,
-      'MB': 1024.0 * 1024,
-      'GB': 1024.0 * 1024 * 1024,
-      'TB': 1024.0 * 1024 * 1024 * 1024,
-    };
-    return value * (factors[match.group(2)!.toUpperCase()] ?? 1);
+    return _lastShown = sortGames(games, _sort, friendsIn: widget.friendsIn);
   }
 
   static const _months = [
@@ -642,28 +561,28 @@ class _LibraryViewState extends State<LibraryView>
     final wanted = switch (_sort) {
       'Size on disk' => game.size,
       'Recently played' => game.lastPlayed,
-      _releaseSort => switch (_facts(game)?.releasedAt ?? 0) {
+      releaseSort => switch (_facts(game)?.releasedAt ?? 0) {
           0 => null,
           final at => _day(at),
         },
-      _reviewSort => switch (_facts(game)?.review ?? 0) {
+      reviewSort => switch (_facts(game)?.review ?? 0) {
           0 => null,
           final percent => '$percent% positive reviews',
         },
-      _metacriticSort => switch (_facts(game)?.metacritic ?? 0) {
+      metacriticSort => switch (_facts(game)?.metacritic ?? 0) {
           0 => null,
           final score => 'Metacritic $score',
         },
-      _friendsSort => switch (widget.friendsIn?.call(game) ?? 0) {
+      friendsSort => switch (widget.friendsIn?.call(game) ?? 0) {
           0 => null,
           1 => '1 friend playing',
           final count => '$count friends playing',
         },
-      _addedSort => switch (_addedAt(game)) {
+      addedSort => switch (addedAt(game)) {
           null => null,
           final at => 'Added ${_day(at)}',
         },
-      _achievedSort => switch (_achieved(game)) {
+      achievedSort => switch (achieved(game)) {
           null => null,
           (final done, final all) when done == all => 'All $all achievements',
           (final done, final all) => '$done of $all achievements',
