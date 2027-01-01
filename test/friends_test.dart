@@ -1,10 +1,16 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tintcade/couch_mode/friends_page.dart';
+import 'package:tintcade/couch_mode/keyboard.dart';
+import 'package:tintcade/couch_mode/pad.dart';
+import 'package:tintcade/couch_mode/scale.dart';
 import 'package:tintcade/friends.dart';
 import 'package:tintcade/pages/friends.dart';
 import 'package:tintcade/pages/reader.dart';
 import 'package:tintcade/steam.dart';
+import 'package:tintcade/widgets.dart';
 
 const _me = '76561190000000001';
 const _mira = '76561190000000002';
@@ -339,6 +345,136 @@ void main() {
     await _show(tester, apart, connected: false);
     expect(find.text('Open Stores'), findsOneWidget);
     await _done(tester, apart);
+  });
+
+  group('in couch mode', () {
+    late BuildContext page;
+
+    setUpAll(() => (FontLoader('Google Sans')
+          ..addFont(rootBundle.load('assets/fonts/GoogleSans.ttf')))
+        .load());
+
+    setUp(() {
+      couchMode.value = true;
+      FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.alwaysTraditional;
+    });
+    tearDown(() => couchMode.value = false);
+
+    Future<void> press(WidgetTester tester, PadKey key) async {
+      if (!steerPopup(page, key)) steer(key);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 150));
+      }
+    }
+
+    String? label() => FocusManager.instance.primaryFocus?.context
+        ?.findAncestorWidgetOfExactType<Pressable>()
+        ?.semanticLabel;
+
+    Future<void> goTo(WidgetTester tester, String name) async {
+      for (var i = 0; i < 12 && label() != name; i++) {
+        await press(tester, PadKey.down);
+      }
+      expect(label(), name);
+    }
+
+    Future<void> open(WidgetTester tester, FriendsModel model) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      model.watch(shown: true, connected: true);
+      final first = FocusNode();
+      addTearDown(first.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Builder(builder: (context) {
+            page = context;
+            return FriendsPage(
+              model: model,
+              games: const [],
+              onOpen: (_) {},
+              first: first,
+            );
+          }),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 50));
+      first.requestFocus();
+      await tester.pump();
+    }
+
+    testWidgets('a friend is written to with a controller', (tester) async {
+      final chat = _FakeChat()
+        ..lines[_mira]!.add((
+          text: '[lobbyinvite appid="480" lobbyid="12"][/lobbyinvite]',
+          mine: false,
+          time: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        ));
+      final model = _model(chat);
+      await open(tester, model);
+      await goTo(tester, 'Mira');
+      await press(tester, PadKey.accept);
+      expect(find.text('Join game'), findsOneWidget);
+      expect(label(), 'Message');
+      await press(tester, PadKey.accept);
+      expect(find.byType(FriendChat), findsOneWidget);
+      expect(model.chatWith, _mira);
+
+      await press(tester, PadKey.accept);
+      expect(find.byType(TouchKeyboard), findsOneWidget);
+      await press(tester, PadKey.accept);
+      await press(tester, PadKey.menu);
+      expect(find.byType(TouchKeyboard), findsNothing);
+      expect(chat.sent, hasLength(1));
+      expect(chat.sent.single, isNotEmpty);
+
+      bool onJoin() =>
+          FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<CssButton>()
+              ?.label ==
+          'Join';
+      for (var i = 0; i < 4 && !onJoin(); i++) {
+        await press(tester, PadKey.up);
+      }
+      expect(find.text('Join'), findsOneWidget);
+      expect(onJoin(), isTrue);
+
+      await press(tester, PadKey.back);
+      expect(find.byType(FriendChat), findsNothing);
+      expect(model.chatWith, isEmpty);
+      expect(label(), 'Mira');
+      await _done(tester, model);
+    });
+
+    testWidgets('a request is answered with a controller', (tester) async {
+      final model = _model(_FakeChat());
+      await open(tester, model);
+      await press(tester, PadKey.down);
+      expect(label(), 'Wren');
+      await press(tester, PadKey.accept);
+      expect(label(), 'Accept request');
+      await goTo(tester, 'Ignore request');
+      await press(tester, PadKey.back);
+      expect(model.requests, hasLength(1));
+      await _done(tester, model);
+    });
+
+    testWidgets('the own status is changed with a controller', (tester) async {
+      final states = <int>[];
+      final model = _model(_FakeChat(), changeState: (state) async {
+        states.add(state);
+        return state;
+      });
+      await open(tester, model);
+      await press(tester, PadKey.accept);
+      expect(label(), 'Online');
+      await goTo(tester, 'Invisible');
+      await press(tester, PadKey.accept);
+      expect(states, [7]);
+      expect(find.text('Invisible'), findsOneWidget);
+      await _done(tester, model);
+    });
   });
 
   test('previews and days', () {

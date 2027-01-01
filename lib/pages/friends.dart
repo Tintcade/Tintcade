@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../css.dart';
 import '../art_cache.dart';
+import '../couch_mode/scale.dart';
+import '../couch_mode/tile.dart' show OnFocus, bringIntoView;
 import '../friends.dart';
 import '../open_files.dart';
 import '../notifications.dart';
@@ -31,6 +33,8 @@ Future<void> showFriendMenu(
   BuildContext context,
   Offset at, {
   required String id,
+  String title = '',
+  List<(String, String, VoidCallback)> extras = const [],
   VoidCallback? onMessage,
   VoidCallback? onJoin,
   VoidCallback? onInvite,
@@ -47,8 +51,9 @@ Future<void> showFriendMenu(
   VoidCallback? onBlock,
   bool blocked = false,
 }) =>
-    showPopMenu(context, at, [
+    showPopMenu(context, at, title: title, [
       if (onMessage != null) ('chat', 'Message', onMessage),
+      ...extras,
       if (onJoin != null) ('play_arrow', 'Join game', onJoin),
       if (onInvite != null)
         ('sports_esports', 'Invite to game', onInvite),
@@ -80,6 +85,167 @@ Future<void> showFriendMenu(
       if (onBlock != null)
         ('block', blocked ? 'Unblock' : 'Block', onBlock),
     ]);
+
+class FriendActions {
+  FriendActions(this.context, this.model, {ValueChanged<String>? onOpen})
+      : onOpen = onOpen ?? model.open;
+
+  final BuildContext context;
+  final FriendsModel model;
+  final ValueChanged<String> onOpen;
+
+  Future<bool> sure(String title, String text, String action) =>
+      sureTo(context, title, text, action);
+
+  Future<void> _remove(SteamPerson person) async {
+    if (await sure(
+      'Remove ${steamPersonName(person)}?',
+      'You will no longer be friends on Steam. They are not told.',
+      'Remove',
+    )) {
+      await model.remove(person);
+    }
+  }
+
+  Future<void> _block(SteamPerson person, bool blocked) async {
+    if (blocked ||
+        await sure(
+          'Block ${steamPersonName(person)}?',
+          'They can no longer message or invite you on Steam, and you are no '
+              'longer friends.',
+          'Block',
+        )) {
+      await model.block(person, on: !blocked);
+    }
+  }
+
+  Future<void> _rename(SteamPerson person) async {
+    final name = await askName(
+      context,
+      title: 'Nickname for ${person.name}',
+      name: person.nickname,
+      hint: 'Only you see it. Empty removes it.',
+      empty: true,
+    );
+    if (name != null) await model.rename(person, name);
+  }
+
+  Future<void> _together(int appid, SteamPerson person) async {
+    final off = await steamBrowserOff();
+    if (!context.mounted) return;
+    if (await sure(
+      'Play together with ${steamPersonName(person)}?',
+      off
+          ? 'They see and play the game that runs here, without owning it. '
+              'Steam’s web helper starts for a moment to send the invite.'
+          : 'They see and play the game that runs here, without owning it. '
+              'Steam sends them an invite.',
+      'Invite',
+    )) {
+      await model.playTogether(appid, person);
+    }
+  }
+
+  void groupMenu(SteamGroup group, Offset at, {VoidCallback? onMessage}) {
+    unawaited(showPopMenu(context, at, title: group.name, [
+      if (onMessage != null) ('chat', 'Message', onMessage),
+      (
+        'person_add',
+        'Invite friends',
+        () => unawaited(showDialog<void>(
+              context: context,
+              builder: (context) => GroupChatDialog(model: model, group: group),
+            )),
+      ),
+      (
+        'edit',
+        'Rename group',
+        () async {
+          final name = await askName(
+            context,
+            title: 'Rename ${group.name}',
+            name: group.name,
+          );
+          if (name != null) await model.renameGroup(group, name);
+        },
+      ),
+      (
+        'forum',
+        'Rooms',
+        () => unawaited(showDialog<void>(
+              context: context,
+              builder: (context) =>
+                  GroupRoomsDialog(model: model, group: group.id),
+            )),
+      ),
+      ('logout', 'Leave group', () => unawaited(_leave(group))),
+    ]));
+  }
+
+  Future<void> _leave(SteamGroup group) async {
+    if (await sure(
+      'Leave ${group.name}?',
+      'You need an invite to come back.',
+      'Leave',
+    )) {
+      await model.leaveGroup(group);
+    }
+  }
+
+  void menu(SteamPerson person, Offset at, {
+    bool request = false,
+    List<(String, String, VoidCallback)> extras = const [],
+  }) {
+    final friend = model.isFriend(person.id);
+    final blocked = model.isBlocked(person.id);
+    final invite = FriendsModel.inviteOf(person);
+    unawaited(showFriendMenu(
+      context,
+      at,
+      title: steamPersonName(person),
+      id: person.id,
+      extras: extras,
+      onMessage: friend ? () => onOpen(person.id) : null,
+      onJoin: friend && invite != null
+          ? () => unawaited(model.join(invite, person.id))
+          : null,
+      onInvite: friend && SteamOverlaySession.canInvite
+          ? () => unawaited(model.invite(person))
+          : null,
+      onTogether: switch (steamPlayingApp) {
+        final appid? when friend && person.status != 'Offline' =>
+          () => unawaited(_together(appid, person)),
+        _ => null,
+      },
+      favorite: model.isFavorite(person.id),
+      onFavorite: friend
+          ? () => unawaited(
+              model.setFavorite(person, !model.isFavorite(person.id)))
+          : null,
+      onCategories: friend
+          ? () => unawaited(showDialog<void>(
+                context: context,
+                builder: (context) =>
+                    FriendCategoriesDialog(model: model, person: person),
+              ))
+          : null,
+      trade: friend && !couchMode.value,
+      onAccept: request
+          ? () => unawaited(model.answer(person, accept: true))
+          : null,
+      onIgnore: request
+          ? () => unawaited(model.answer(person, accept: false))
+          : null,
+      onRename: friend ? () => unawaited(_rename(person)) : null,
+      onRemove: friend ? () => unawaited(_remove(person)) : null,
+      onBlock: () => unawaited(_block(person, blocked)),
+      blocked: blocked,
+      onAdd: !request && !friend && !blocked
+          ? () => unawaited(model.answer(person, accept: true))
+          : null,
+    ));
+  }
+}
 
 /// The friends on Steam, and the conversation with one of them.
 class FriendsView extends StatefulWidget {
@@ -163,6 +329,8 @@ typedef _Entry = ({
 });
 
 class _FriendsViewState extends State<FriendsView> {
+  FriendActions get _actions => FriendActions(context, widget.model);
+
   final _search = TextEditingController();
   final _scroll = SmoothScrollController();
   final _folded = {'Offline', 'Recently played with', 'Blocked'};
@@ -307,58 +475,6 @@ class _FriendsViewState extends State<FriendsView> {
     ];
   }
 
-  Future<bool> _sure(String title, String text, String action) =>
-      sureTo(context, title, text, action);
-
-  Future<void> _remove(SteamPerson person) async {
-    if (await _sure(
-      'Remove ${steamPersonName(person)}?',
-      'You will no longer be friends on Steam. They are not told.',
-      'Remove',
-    )) {
-      await widget.model.remove(person);
-    }
-  }
-
-  Future<void> _block(SteamPerson person, bool blocked) async {
-    if (blocked ||
-        await _sure(
-          'Block ${steamPersonName(person)}?',
-          'They can no longer message or invite you on Steam, and you are no '
-              'longer friends.',
-          'Block',
-        )) {
-      await widget.model.block(person, on: !blocked);
-    }
-  }
-
-  Future<void> _rename(SteamPerson person) async {
-    final name = await askName(
-      context,
-      title: 'Nickname for ${person.name}',
-      name: person.nickname,
-      hint: 'Only you see it. Empty removes it.',
-      empty: true,
-    );
-    if (name != null) await widget.model.rename(person, name);
-  }
-
-  Future<void> _together(int appid, SteamPerson person) async {
-    final off = await steamBrowserOff();
-    if (!mounted) return;
-    if (await _sure(
-      'Play together with ${steamPersonName(person)}?',
-      off
-          ? 'They see and play the game that runs here, without owning it. '
-              'Steam’s web helper starts for a moment to send the invite.'
-          : 'They see and play the game that runs here, without owning it. '
-              'Steam sends them an invite.',
-      'Invite',
-    )) {
-      await widget.model.playTogether(appid, person);
-    }
-  }
-
   void _categoryMenu(int id, Offset at) {
     final model = widget.model;
     final group = model.categories.where((group) => group.id == id).firstOrNull;
@@ -380,7 +496,7 @@ class _FriendsViewState extends State<FriendsView> {
         'delete',
         'Delete category',
         () async {
-          if (await _sure(
+          if (await _actions.sure(
             'Delete ${group.name}?',
             'The friends in it stay your friends.',
             'Delete',
@@ -390,103 +506,6 @@ class _FriendsViewState extends State<FriendsView> {
         },
       ),
     ]));
-  }
-
-  void _groupMenu(SteamGroup group, Offset at) {
-    final model = widget.model;
-    unawaited(showPopMenu(context, at, [
-      (
-        'person_add',
-        'Invite friends',
-        () => unawaited(showDialog<void>(
-              context: context,
-              builder: (context) => GroupChatDialog(model: model, group: group),
-            )),
-      ),
-      (
-        'edit',
-        'Rename group',
-        () async {
-          final name = await askName(
-            context,
-            title: 'Rename ${group.name}',
-            name: group.name,
-          );
-          if (name != null) await model.renameGroup(group, name);
-        },
-      ),
-      (
-        'forum',
-        'Rooms',
-        () => unawaited(showDialog<void>(
-              context: context,
-              builder: (context) =>
-                  GroupRoomsDialog(model: model, group: group.id),
-            )),
-      ),
-      ('logout', 'Leave group', () => unawaited(_leave(group))),
-    ]));
-  }
-
-  Future<void> _leave(SteamGroup group) async {
-    if (await _sure(
-      'Leave ${group.name}?',
-      'You need an invite to come back.',
-      'Leave',
-    )) {
-      await widget.model.leaveGroup(group);
-    }
-  }
-
-  void _menu(SteamPerson person, Offset at, String group) {
-    final model = widget.model;
-    final request = group == 'Friend requests';
-    final friend = model.isFriend(person.id);
-    final blocked = model.isBlocked(person.id);
-    final invite = FriendsModel.inviteOf(person);
-    unawaited(showFriendMenu(
-      context,
-      at,
-      id: person.id,
-      onMessage: friend ? () => model.open(person.id) : null,
-      onJoin: friend && invite != null
-          ? () => unawaited(model.join(invite, person.id))
-          : null,
-      onInvite: friend && SteamOverlaySession.canInvite
-          ? () => unawaited(model.invite(person))
-          : null,
-      onTogether: switch (steamPlayingApp) {
-        final appid? when friend && person.status != 'Offline' =>
-          () => unawaited(_together(appid, person)),
-        _ => null,
-      },
-      favorite: model.isFavorite(person.id),
-      onFavorite: friend
-          ? () => unawaited(
-              model.setFavorite(person, !model.isFavorite(person.id)))
-          : null,
-      onCategories: friend
-          ? () => unawaited(showDialog<void>(
-                context: context,
-                builder: (context) =>
-                    FriendCategoriesDialog(model: model, person: person),
-              ))
-          : null,
-      trade: friend,
-      onAccept: request
-          ? () => unawaited(model.answer(person, accept: true))
-          : null,
-      onIgnore: request
-          ? () => unawaited(model.answer(person, accept: false))
-          : null,
-      onRename: friend ? () => unawaited(_rename(person)) : null,
-      onRemove: friend ? () => unawaited(_remove(person)) : null,
-      onBlock: () => unawaited(_block(person, blocked)),
-      blocked: blocked,
-      onAdd: !request && !friend && !blocked
-          ? () => unawaited(model.answer(person, accept: true))
-          : null,
-    ));
   }
 
   Widget _row(_Entry entry) {
@@ -502,7 +521,7 @@ class _FriendsViewState extends State<FriendsView> {
         selected: key == model.chatWith,
         unread: model.isUnread(key),
         onTap: () => model.open(key),
-        onMenu: (at) => _groupMenu(group, at),
+        onMenu: (at) => _actions.groupMenu(group, at),
       );
     }
     final person = entry.person;
@@ -557,7 +576,7 @@ class _FriendsViewState extends State<FriendsView> {
       onTap: friend
           ? () => model.open(person.id)
           : () => unawaited(openSteamProfile(context, person.id)),
-      onMenu: (at) => _menu(person, at, entry.heading),
+      onMenu: (at) => _actions.menu(person, at, request: entry.heading == 'Friend requests'),
       onAccept: request
           ? () => unawaited(model.answer(person, accept: true))
           : null,
@@ -662,16 +681,16 @@ class _FriendsViewState extends State<FriendsView> {
                         ChatTabs(model: model, tabs: [...model.tabs]),
                         const SizedBox(height: 8),
                       ],
-                      Expanded(child: _Card(child: _Chat(
+                      Expanded(child: _Card(child: FriendChat(
                       key: ValueKey(open),
                       model: model,
                       id: open,
                       person: person,
                       room: model.findRoom(open),
                       onMenu: switch ((person, model.findRoom(open))) {
-                        (final person?, _) => (at) => _menu(person, at, ''),
+                        (final person?, _) => (at) => _actions.menu(person, at),
                         (_, (final group, _)) =>
-                          (at) => _groupMenu(group, at),
+                          (at) => _actions.groupMenu(group, at),
                         _ => null,
                       },
                     ))),
@@ -839,14 +858,15 @@ class _Card extends StatelessWidget {
       );
 }
 
-class _Chat extends StatefulWidget {
-  const _Chat({
+class FriendChat extends StatefulWidget {
+  const FriendChat({
     super.key,
     required this.model,
     required this.id,
     required this.person,
     required this.onMenu,
     this.room,
+    this.onClose,
   });
 
   final FriendsModel model;
@@ -856,12 +876,13 @@ class _Chat extends StatefulWidget {
   final String id;
   final SteamPerson? person;
   final ValueChanged<Offset>? onMenu;
+  final VoidCallback? onClose;
 
   @override
-  State<_Chat> createState() => _ChatState();
+  State<FriendChat> createState() => _FriendChatState();
 }
 
-class _ChatState extends State<_Chat> {
+class _FriendChatState extends State<FriendChat> {
   late final _text =
       TextEditingController(text: widget.model.drafts[widget.id] ?? '');
   final _focus = FocusNode();
@@ -1043,7 +1064,7 @@ class _ChatState extends State<_Chat> {
         ProfileIconButton(
           icon: 'close',
           label: 'Close chat',
-          onTap: () => widget.model.closeTab(widget.id),
+          onTap: widget.onClose ?? () => widget.model.closeTab(widget.id),
         ),
       ],
     );
@@ -1070,80 +1091,79 @@ class _ChatState extends State<_Chat> {
             : null;
     final now = DateTime.now();
     final invited = lines.lastIndexWhere(steamInviteOpen);
-    return SelectionArea(
-      child: ListView.builder(
-        reverse: true,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        itemCount: lines.length,
-        itemBuilder: (context, back) {
-          final index = lines.length - 1 - back;
-          final line = lines[index];
-          final at = DateTime.fromMillisecondsSinceEpoch(line.time * 1000);
-          final before = index == 0
-              ? null
-              : DateTime.fromMillisecondsSinceEpoch(
-                  lines[index - 1].time * 1000,
-                );
-          final next = index + 1 < lines.length ? lines[index + 1] : null;
-          final ends = next == null ||
-              next.mine != line.mine ||
-              author(index + 1) != author(index) ||
-              next.time - line.time > 300;
-          return Column(
-            crossAxisAlignment:
-                line.mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-            children: [
-              if (before == null || !DateUtils.isSameDay(before, at))
-                Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: CssText(
-                      chatDay(at, now),
-                      style: gs(12, weight: 500, color: C.onSurfaceVariant),
-                    ),
-                  ),
-                ),
-              if (author(index) case final from?
-                  when !line.mine && author(index - 1) != from)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-                  child: CssText.raw(
-                    widget.model.nameOf(from),
-                    style: gs(12, weight: 600, color: C.onSurfaceVariant),
-                  ),
-                ),
-              _Bubble(
-                key: ValueKey('${line.time}:${line.text}'),
-                line: line,
-              ),
-              if (index == invited)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: CssButton(
-                    label: 'Join',
-                    kind: CssButtonKind.tonal,
-                    height: 36,
-                    onTap: () => unawaited(
-                      widget.model.join(steamInvite(line.text)!, widget.id),
-                    ),
-                  ),
-                ),
-              if (ends)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+    final list = ListView.builder(
+      reverse: true,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      itemCount: lines.length,
+      itemBuilder: (context, back) {
+        final index = lines.length - 1 - back;
+        final line = lines[index];
+        final at = DateTime.fromMillisecondsSinceEpoch(line.time * 1000);
+        final before = index == 0
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(
+                lines[index - 1].time * 1000,
+              );
+        final next = index + 1 < lines.length ? lines[index + 1] : null;
+        final ends = next == null ||
+            next.mine != line.mine ||
+            author(index + 1) != author(index) ||
+            next.time - line.time > 300;
+        return Column(
+          crossAxisAlignment:
+              line.mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          children: [
+            if (before == null || !DateUtils.isSameDay(before, at))
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
                   child: CssText(
-                    '${at.hour.toString().padLeft(2, '0')}:'
-                    '${at.minute.toString().padLeft(2, '0')}',
-                    style: gs(11, color: C.outline),
+                    chatDay(at, now),
+                    style: gs(12, weight: 500, color: C.onSurfaceVariant),
                   ),
-                )
-              else
-                const SizedBox(height: 4),
-            ],
-          );
-        },
-      ),
+                ),
+              ),
+            if (author(index) case final from?
+                when !line.mine && author(index - 1) != from)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                child: CssText.raw(
+                  widget.model.nameOf(from),
+                  style: gs(12, weight: 600, color: C.onSurfaceVariant),
+                ),
+              ),
+            _Bubble(
+              key: ValueKey('${line.time}:${line.text}'),
+              line: line,
+            ),
+            if (index == invited)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: CssButton(
+                  label: 'Join',
+                  kind: CssButtonKind.tonal,
+                  height: 36,
+                  onTap: () => unawaited(
+                    widget.model.join(steamInvite(line.text)!, widget.id),
+                  ),
+                ),
+              ),
+            if (ends)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 4, 6, 8),
+                child: CssText(
+                  '${at.hour.toString().padLeft(2, '0')}:'
+                  '${at.minute.toString().padLeft(2, '0')}',
+                  style: gs(11, color: C.outline),
+                ),
+              )
+            else
+              const SizedBox(height: 4),
+          ],
+        );
+      },
     );
+    return couchMode.value ? list : SelectionArea(child: list);
   }
 
   Widget _picker() {
@@ -1258,11 +1278,12 @@ class _ChatState extends State<_Chat> {
               ),
             ),
             const SizedBox(width: 4),
-            ProfileIconButton(
-              icon: 'image',
-              label: 'Send a picture',
-              onTap: () => unawaited(_sendPicture()),
-            ),
+            if (!couchMode.value)
+              ProfileIconButton(
+                icon: 'image',
+                label: 'Send a picture',
+                onTap: () => unawaited(_sendPicture()),
+              ),
             ProfileIconButton(
               icon: 'face',
               label: 'Stickers',
@@ -1371,8 +1392,34 @@ class _BubbleState extends State<_Bubble> {
     return spans;
   }
 
+  void _open() {
+    if (_pictures.firstOrNull case final url?) return _enlarge(url);
+    if (_link.firstMatch(_content.text)?[0] case final url?) {
+      unawaited(openInside(context, url));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (!couchMode.value) return _message();
+    final mine = widget.line.mine;
+    return OnFocus(
+      onFocus: bringIntoView,
+      child: Pressable(
+        onTap: _open,
+        focusRadius: S.l,
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.all(4),
+          child: Align(
+            alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+            child: _message(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _message() {
     if (_content.sticker.isNotEmpty) {
       return CssTip(
         message: _content.sticker,
@@ -1404,22 +1451,25 @@ class _BubbleState extends State<_Bubble> {
     return _words(mine);
   }
 
+  void _enlarge(String url) => unawaited(showDialog<void>(
+    context: context,
+    builder: (context) => GestureDetector(
+      onTap: () => Navigator.pop(context),
+      child: Padding(
+        padding: const EdgeInsets.all(48),
+        child: ArtImage(
+          url: overlayImageUrl(url, width: 1600),
+          fit: BoxFit.contain,
+        ),
+      ),
+    ),
+  ));
+
   Widget _picture(String url) {
     final small = overlayImageUrl(url, width: 480);
     return Pressable(
-      onTap: () => unawaited(showDialog<void>(
-        context: context,
-        builder: (context) => GestureDetector(
-          onTap: () => Navigator.pop(context),
-          child: Padding(
-            padding: const EdgeInsets.all(48),
-            child: ArtImage(
-              url: overlayImageUrl(url, width: 1600),
-              fit: BoxFit.contain,
-            ),
-          ),
-        ),
-      )),
+      onTap: () => _enlarge(url),
+      focusable: couchMode.value ? false : null,
       focusRadius: S.m,
       semanticLabel: 'Picture',
       builder: (context, _) => ClipRRect(

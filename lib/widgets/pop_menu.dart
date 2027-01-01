@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../couch_mode/scale.dart';
+import '../pages/dialogs/picker_dialog.dart';
 import '../tokens.dart';
 import 'icons.dart';
 import '../css.dart';
@@ -16,8 +18,31 @@ Offset placeInLayer(BuildContext context, RenderBox box, [Offset? point]) =>
 Future<void> showPopMenu(
   BuildContext context,
   Offset at,
-  List<(String, String, VoidCallback)> entries,
-) async {
+  List<(String, String, VoidCallback)> entries, {
+  String title = '',
+}) async {
+  if (couchMode.value) {
+    final picked = await showDialog<VoidCallback>(
+      context: context,
+      barrierColor: fade(C.scrim, .7),
+      builder: (context) => PickerDialog(
+        title: title.isEmpty ? 'Options' : title,
+        description: '',
+        close: 'Close',
+        children: [
+          for (final (at, (icon, label, action)) in entries.indexed)
+            PickerOption(
+              label: label,
+              leading: SymbolIcon(icon, size: 24, color: C.onSurfaceVariant),
+              autofocus: at == 0,
+              onTap: () => Navigator.pop(context, action),
+            ),
+        ],
+      ),
+    );
+    picked?.call();
+    return;
+  }
   final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
   final point = overlay.globalToLocal(at);
   final picked = await showMenu<VoidCallback>(
