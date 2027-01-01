@@ -89,9 +89,9 @@ static FlView* new_view(FlDartProject* project) {
   constexpr char kRenderer[] = "FLUTTER_LINUX_RENDERER";
   // GTK loads it in any case.
   load_only_needed_driver();
-  if (g_getenv(kRenderer) != nullptr || draws_with_card()) return fl_view_new(project);
-  // Impeller only draws with a card.
+  // Impeller needs a card, and draws gradients as hard steps with OpenGL.
   fl_dart_project_set_enable_impeller(project, FALSE);
+  if (g_getenv(kRenderer) != nullptr || draws_with_card()) return fl_view_new(project);
   // It is only read here. Games must not get to see it.
   g_setenv(kRenderer, "software", TRUE);
   FlView* view = fl_view_new(project);
