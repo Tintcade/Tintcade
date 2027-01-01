@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tintcade/notifications.dart';
@@ -114,5 +115,44 @@ void main() {
     notifications.enabled = false;
     notifications.notify(title: 'Hidden');
     expect(notifications.items, isEmpty);
+  });
+
+  testWidgets('a sound that cannot be played is left out', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const codec = StandardMethodCodec();
+    var failed = 0;
+    messenger.setMockMethodCallHandler(
+        const MethodChannel('xyz.luan/audioplayers.global'), (_) async => null);
+    messenger.setMockMethodCallHandler(
+        const MethodChannel('xyz.luan/audioplayers'), (call) async {
+      if (call.method == 'create') {
+        final id = (call.arguments as Map)['playerId'];
+        messenger.setMockMethodCallHandler(
+            MethodChannel('xyz.luan/audioplayers/events/$id'), (call) async {
+          if (call.method == 'listen') {
+            Future<void>.delayed(const Duration(milliseconds: 50), () {
+              failed++;
+              messenger.handlePlatformMessage(
+                  'xyz.luan/audioplayers/events/$id',
+                  codec.encodeErrorEnvelope(
+                      code: 'LinuxAudioError', message: 'missing a plug-in'),
+                  (_) {});
+            });
+          }
+          return null;
+        });
+      }
+      return null;
+    });
+    await tester.pumpWidget(const MaterialApp(
+        home: NotificationToasts(enabled: true, soundEnabled: true, volume: 1)));
+    notifications.notify(title: 'Game added', icon: 'download');
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(failed, 1);
+    expect(find.text('Game added'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 40));
   });
 }

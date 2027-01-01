@@ -45,14 +45,15 @@ class SoundtrackPlayer extends ChangeNotifier {
   AudioPlayer _open() {
     final player = _player = _make();
     _heard
-      ..add(player.onPlayerComplete.listen((_) => unawaited(skip(1))))
+      ..add(player.onPlayerComplete.listen((_) => unawaited(skip(1)),
+          onError: (_) {}))
       ..add(player.onPlayerStateChanged.listen((state) {
         final playing = state == PlayerState.playing;
         // Between two songs it stands still for a moment.
         if (state == PlayerState.completed || playing == _playing) return;
         _playing = playing;
         _changed();
-      }));
+      }, onError: (_) {}));
     windowClosed.addListener(_onWindow);
     return player;
   }

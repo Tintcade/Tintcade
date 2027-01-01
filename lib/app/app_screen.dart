@@ -253,7 +253,7 @@ class _AppScreenState extends State<AppScreen> {
       if (!mounted) return;
       final playing = state == PlayerState.playing;
       if (playing != _playing) setState(() => _playing = playing);
-    });
+    }, onError: (_) {});
     return player;
   }
 

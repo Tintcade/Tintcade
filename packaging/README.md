@@ -13,6 +13,9 @@ Both use GTK 3, libsoup 3 and GStreamer from the system, and need a glibc as new
 as the one they were built with (2.39 from the workflow). With gtk-layer-shell
 installed the overlay stays above games on Hyprland, Sway and KDE as well.
 
+Sounds and music need GStreamer's plugins "good" (`gst-plugins-good` on Arch).
+Without them Tintcade stays silent.
+
 Games are recorded with GStreamer's plugins "good" and "bad"; AMD and Intel also
 need the one for VA-API (`gst-plugin-va` on Arch, part of "bad" elsewhere). Where
 they are missing, `gpu-screen-recorder` is used if it is installed.

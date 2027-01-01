@@ -89,7 +89,7 @@ class _NotificationToastsState extends State<NotificationToasts> {
     player.onPlayerComplete.listen((_) {
       _sounds.remove(player);
       player.dispose();
-    });
+    }, onError: (_) {});
     try {
       await player.play(
         AssetSource('sounds/ui/couchmode/notification.wav'),
