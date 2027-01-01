@@ -237,7 +237,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [x] On-screen keyboard for every text field, not only search
 - [x] Sounds as you move around
 - [ ] Vibration as you move around
-- [ ] Choose the screen and resolution for a TV
+- [ ] Choose the screen and resolution for a TV on the first time of Couch Mode turned on
 
 On the Steam Deck and other handhelds:
 
