@@ -7,6 +7,7 @@
 #include <X11/XF86keysym.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
 #include <gdk/gdkx.h>
 #include <linux/input.h>
 
@@ -60,7 +61,7 @@ std::vector<unsigned long> cardinals(Window window, const char* name) {
   unsigned char* data = nullptr;
   std::vector<unsigned long> values;
   if (XGetWindowProperty(display_, window, XInternAtom(display_, name, False),
-                         0, 4096, False, XA_CARDINAL, &type, &format, &count,
+                         0, 4096, False, AnyPropertyType, &type, &format, &count,
                          &left, &data) == Success &&
       data != nullptr && format == 32) {
     const auto* all = reinterpret_cast<const unsigned long*>(data);
@@ -144,6 +145,44 @@ bool is_small(Window window, unsigned long app) {
   return small;
 }
 
+void watch_focus(Window window) {
+  gdk_x11_display_error_trap_push(gdk_);
+  XWindowAttributes look{};
+  if (XGetWindowAttributes(display_, window, &look) &&
+      (look.your_event_mask & FocusChangeMask) == 0) {
+    XSelectInput(display_, window, look.your_event_mask | FocusChangeMask);
+  }
+  gdk_x11_display_error_trap_pop_ignored(gdk_);
+}
+
+void activate(Window window) {
+  gdk_x11_display_error_trap_push(gdk_);
+  const Atom state = XInternAtom(display_, "WM_STATE", False);
+  if (cardinal(window, "WM_STATE") == IconicState) {
+    const long normal[] = {NormalState, None};
+    XChangeProperty(display_, window, state, state, 32, PropModeReplace,
+                    reinterpret_cast<const unsigned char*>(normal), 2);
+  }
+  const Atom take = XInternAtom(display_, "WM_TAKE_FOCUS", False);
+  Atom* protocols = nullptr;
+  int count = 0;
+  if (XGetWMProtocols(display_, window, &protocols, &count)) {
+    if (std::find(protocols, protocols + count, take) != protocols + count) {
+      XEvent event{};
+      event.xclient.type = ClientMessage;
+      event.xclient.window = window;
+      event.xclient.message_type = XInternAtom(display_, "WM_PROTOCOLS", False);
+      event.xclient.format = 32;
+      event.xclient.data.l[0] = static_cast<long>(take);
+      event.xclient.data.l[1] = CurrentTime;
+      XSendEvent(display_, window, False, NoEventMask, &event);
+    }
+    XFree(protocols);
+  }
+  XFlush(display_);
+  gdk_x11_display_error_trap_pop_ignored(gdk_);
+}
+
 bool lists(const std::vector<unsigned long>& all, unsigned long one) {
   return std::find(all.begin(), all.end(), one) != all.end();
 }
@@ -175,6 +214,7 @@ void follow() {
     const Window window = all[i];
     const unsigned long app = all[i + 1];
     if (app == 0 || all[i + 2] == static_cast<unsigned long>(getpid())) continue;
+    if (app != kSteam) watch_focus(window);
     if (app == kSteam) {
       mark(window);
     } else if (is_small(window, app)) {
@@ -246,6 +286,11 @@ GdkFilterReturn on_event(GdkXEvent* raw, GdkEvent*, gpointer) {
              event->xconfigure.width > kSmallest &&
              event->xconfigure.height > kSmallest) {
     follow();
+  } else if (event->type == FocusIn && event->xfocus.window != root_ &&
+             event->xfocus.window != own_ &&
+             event->xfocus.mode == NotifyNormal &&
+             event->xfocus.detail != NotifyPointer) {
+    activate(event->xfocus.window);
   } else if (event->type == KeyPress && event->xkey.window == root_) {
     const KeySym key = XLookupKeysym(&event->xkey, 0);
     if (key == XF86XK_AudioRaiseVolume || key == XF86XK_AudioLowerVolume ||

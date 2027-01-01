@@ -24,7 +24,7 @@ gboolean on_window_key(GtkWidget*, GdkEventKey* event, gpointer) {
 }
 
 gboolean on_terminate(gpointer) {
-  menu_->restore();
+  menu_->restore(true);
   if (GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr)) {
     g_dbus_connection_flush_sync(bus, nullptr, nullptr);
   }

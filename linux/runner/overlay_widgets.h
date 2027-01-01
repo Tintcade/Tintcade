@@ -101,10 +101,6 @@ void animate_in(GtkWidget* widget, const Motion& motion);
 // Use this for widgets that animate_in() may be busy with.
 void set_opacity(GtkWidget* widget, double opacity);
 
-// Draws an icon from overlay_icons.h into a square.
-void draw_icon(cairo_t* cr, const char* name, double x, double y, double size,
-               guint32 rgb);
-
 GtkWidget* icon_new(const char* name, int size, guint32 rgb);
 
 struct PictureOptions {

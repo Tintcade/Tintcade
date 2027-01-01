@@ -623,7 +623,7 @@ class _CouchModeState extends State<CouchMode> {
   void _onQuickButton() {
     if (!mounted) return;
     if (!sessionFront.value) {
-      if (SteamOverlaySession.toggleQuickMenu()) return;
+      if (SteamOverlaySession.toggleQuickMenu(settings: true)) return;
       unawaited(showTintcade());
     }
     if (!_wake()) unawaited(toggleQuickSettings());

@@ -3,6 +3,9 @@
 #include <fontconfig/fontconfig.h>
 
 #include <algorithm>
+#include <cstring>
+
+#include "overlay_icons.h"
 
 namespace tint {
 guint32 kText = 0xE6E0E9;
@@ -16,6 +19,55 @@ guint32 kMarker = 0xEFB8C8;
 guint32 kRow = 0x36343B;
 guint32 kEmpty = 0x2B2930;
 }  // namespace tint
+
+namespace {
+
+const char* icon_path(const char* name) {
+  for (const OverlayIcon& icon : kOverlayIcons) {
+    if (std::strcmp(icon.name, name) == 0) return icon.path;
+  }
+  return "";
+}
+
+void append_path(cairo_t* cr, const char* p) {
+  double v[6];
+  while (*p != '\0') {
+    const char command = *p++;
+    const int count = command == 'C' ? 6 : command == 'Q' ? 4 : command == 'Z' ? 0 : 2;
+    for (int i = 0; i < count; ++i) {
+      char* end = nullptr;
+      v[i] = g_ascii_strtod(p, &end);
+      if (end == p) return;
+      p = end;
+    }
+    switch (command) {
+      case 'M':
+        cairo_move_to(cr, v[0], v[1]);
+        break;
+      case 'L':
+        cairo_line_to(cr, v[0], v[1]);
+        break;
+      case 'C':
+        cairo_curve_to(cr, v[0], v[1], v[2], v[3], v[4], v[5]);
+        break;
+      case 'Q': {
+        double x = 0, y = 0;
+        cairo_get_current_point(cr, &x, &y);
+        cairo_curve_to(cr, x + (v[0] - x) * 2 / 3, y + (v[1] - y) * 2 / 3,
+                       v[2] + (v[0] - v[2]) * 2 / 3, v[3] + (v[1] - v[3]) * 2 / 3,
+                       v[2], v[3]);
+        break;
+      }
+      case 'Z':
+        cairo_close_path(cr);
+        break;
+      default:
+        return;
+    }
+  }
+}
+
+}  // namespace
 
 void set_color(cairo_t* cr, guint32 rgb, double alpha) {
   cairo_set_source_rgba(cr, ((rgb >> 16) & 0xff) / 255.0,
@@ -35,6 +87,18 @@ void rounded_rect_path(cairo_t* cr, double x, double y, double width,
   cairo_arc(cr, x + radius, y + height - radius, radius, G_PI / 2.0, G_PI);
   cairo_arc(cr, x + radius, y + radius, radius, G_PI, 3.0 * G_PI / 2.0);
   cairo_close_path(cr);
+}
+
+void draw_icon(cairo_t* cr, const char* name, double x, double y, double size,
+               guint32 rgb) {
+  cairo_save(cr);
+  cairo_translate(cr, x, y);
+  cairo_scale(cr, size / 24.0, size / 24.0);
+  cairo_new_path(cr);
+  append_path(cr, icon_path(name));
+  set_color(cr, rgb);
+  cairo_fill(cr);
+  cairo_restore(cr);
 }
 
 void add_app_font() {

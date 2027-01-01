@@ -1504,7 +1504,7 @@ static void plan_tick(Overlay* o, FocusKind kind, bool active_known, gint64 now)
 }
 
 static void close_quick(Overlay* o);
-static void toggle_quick(Overlay* o);
+static void toggle_quick(Overlay* o, bool settings = false);
 
 static void refresh(Overlay* o) {
   GdkDisplay* gdk = o->x11;
@@ -1928,7 +1928,8 @@ static void process_message(Overlay* o, const char* line) {
     }
   }
   if (g_strcmp0(type, "quick") == 0) {
-    toggle_quick(o);
+    toggle_quick(o, json_object_get_boolean_member_with_default(
+                        object, "settings", FALSE));
     g_object_unref(parser);
     return;
   }
@@ -2551,6 +2552,7 @@ static void enable_raw_events(Overlay* o) {
 static void close_quick(Overlay* o) {
   if (o->quick == nullptr || !o->quick->is_open()) return;
   o->quick->close();
+  gdk_seat_ungrab(gdk_display_get_default_seat(o->scope->display()));
   o->scope->take_input(o->quick_window, false);
   gtk_widget_hide(GTK_WIDGET(o->quick_window));
   o->pads->take(false);
@@ -2558,7 +2560,7 @@ static void close_quick(Overlay* o) {
   overlay_log("quick menu closed");
 }
 
-static void open_quick(Overlay* o) {
+static void open_quick(Overlay* o, bool settings) {
   if (o->quick == nullptr || o->quick->is_open()) return;
   if (o->game == None &&
       (!Gamescope::is_own_session() || o->scope->steam_in_front())) {
@@ -2567,20 +2569,27 @@ static void open_quick(Overlay* o) {
   hide_overlay(o, false, false, "quick menu");
   o->pads->quiet(false);
   o->pads->take(true);
-  o->quick->open();
+  o->quick->open(settings);
   gtk_widget_show_all(GTK_WIDGET(o->quick_window));
-  o->scope->take_input(o->quick_window, true);
+  const bool shares = Gamescope::is_own_session();
+  o->scope->take_input(o->quick_window, true, shares);
+  if (shares) {
+    GdkWindow* window = gtk_widget_get_window(GTK_WIDGET(o->quick_window));
+    gdk_seat_grab(gdk_display_get_default_seat(o->scope->display()), window,
+                  GDK_SEAT_CAPABILITY_KEYBOARD, FALSE, nullptr, nullptr, nullptr,
+                  nullptr);
+  }
   overlay_log("quick menu opened");
 }
 
-static void toggle_quick(Overlay* o) {
+static void toggle_quick(Overlay* o, bool settings) {
   if (o->quick == nullptr) return;
   if (o->quick->is_open()) {
     close_quick(o);
   } else if (o->open) {
     hide_overlay(o, true, false, "controller");
   } else {
-    open_quick(o);
+    open_quick(o, settings);
   }
 }
 
@@ -2588,7 +2597,7 @@ static void on_pad(Overlay* o, const std::string& what,
                    const PadReader::Pad& pad) {
   if (what == "guide" || what == "quick") {
     if (Gamescope::is_own_session() && is_system_button(what, pad)) {
-      toggle_quick(o);
+      toggle_quick(o, what == "quick");
     }
     return;
   }
@@ -2824,7 +2833,7 @@ int main(int argc, char** argv) {
   if (o.quick != nullptr) {
     close_quick(&o);
     o.pads->stop();
-    o.quick->restore();
+    o.quick->restore(!o.quit);
     for (GBusType type : {G_BUS_TYPE_SESSION, G_BUS_TYPE_SYSTEM}) {
       if (GDBusConnection* bus = g_bus_get_sync(type, nullptr, nullptr)) {
         g_dbus_connection_flush_sync(bus, nullptr, nullptr);

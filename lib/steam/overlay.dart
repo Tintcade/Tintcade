@@ -1059,10 +1059,10 @@ class SteamOverlaySession {
   /// The game being played, while Steam can invite to it.
   static SteamOverlaySession? _playing;
 
-  static bool toggleQuickMenu() {
+  static bool toggleQuickMenu({bool settings = false}) {
     final playing = _playing;
     if (playing == null || playing._closing) return false;
-    playing._send({'type': 'quick'});
+    playing._send({'type': 'quick', 'settings': settings});
     return true;
   }
 

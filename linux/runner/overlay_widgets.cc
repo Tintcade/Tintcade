@@ -8,7 +8,6 @@
 #include <utility>
 #include <vector>
 
-#include "overlay_icons.h"
 
 namespace {
 
@@ -35,51 +34,6 @@ struct Picture {
 bool ends_with(const std::string& value, const std::string& suffix) {
   return value.size() >= suffix.size() &&
          value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
-
-const char* icon_path(const char* name) {
-  for (const OverlayIcon& icon : kOverlayIcons) {
-    if (std::strcmp(icon.name, name) == 0) return icon.path;
-  }
-  return "";
-}
-
-void append_path(cairo_t* cr, const char* p) {
-  double v[6];
-  while (*p != '\0') {
-    const char command = *p++;
-    const int count = command == 'C' ? 6 : command == 'Q' ? 4 : command == 'Z' ? 0 : 2;
-    for (int i = 0; i < count; ++i) {
-      char* end = nullptr;
-      v[i] = g_ascii_strtod(p, &end);
-      if (end == p) return;
-      p = end;
-    }
-    switch (command) {
-      case 'M':
-        cairo_move_to(cr, v[0], v[1]);
-        break;
-      case 'L':
-        cairo_line_to(cr, v[0], v[1]);
-        break;
-      case 'C':
-        cairo_curve_to(cr, v[0], v[1], v[2], v[3], v[4], v[5]);
-        break;
-      case 'Q': {
-        double x = 0, y = 0;
-        cairo_get_current_point(cr, &x, &y);
-        cairo_curve_to(cr, x + (v[0] - x) * 2 / 3, y + (v[1] - y) * 2 / 3,
-                       v[2] + (v[0] - v[2]) * 2 / 3, v[3] + (v[1] - v[3]) * 2 / 3,
-                       v[2], v[3]);
-        break;
-      }
-      case 'Z':
-        cairo_close_path(cr);
-        break;
-      default:
-        return;
-    }
-  }
 }
 
 struct Icon {
@@ -750,18 +704,6 @@ void set_opacity(GtkWidget* widget, double opacity) {
   } else {
     gtk_widget_set_opacity(widget, opacity);
   }
-}
-
-void draw_icon(cairo_t* cr, const char* name, double x, double y, double size,
-               guint32 rgb) {
-  cairo_save(cr);
-  cairo_translate(cr, x, y);
-  cairo_scale(cr, size / 24.0, size / 24.0);
-  cairo_new_path(cr);
-  append_path(cr, icon_path(name));
-  set_color(cr, rgb);
-  cairo_fill(cr);
-  cairo_restore(cr);
 }
 
 // A drawing area with a window of its own would lie above the button it is put

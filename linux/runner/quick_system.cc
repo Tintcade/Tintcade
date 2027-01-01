@@ -15,6 +15,13 @@ constexpr char kBluez[] = "org.bluez";
 constexpr char kManager[] = "com.steampowered.SteamOSManager1";
 constexpr char kManagerPath[] = "/com/steampowered/SteamOSManager1";
 constexpr char kPowerLimit[] = "com.steampowered.SteamOSManager1.TdpLimit1";
+constexpr char kGpu[] = "com.steampowered.SteamOSManager1.GpuPerformanceLevel1";
+constexpr char kProfile[] =
+    "com.steampowered.SteamOSManager1.PerformanceProfile1";
+constexpr char kCpuBoost[] = "com.steampowered.SteamOSManager1.CpuBoost1";
+constexpr char kFan[] = "com.steampowered.SteamOSManager1.FanControl1";
+constexpr char kCharge[] =
+    "com.steampowered.SteamOSManager1.BatteryChargeLimit1";
 
 std::string first_line(const std::string& path) {
   std::string line;
@@ -163,6 +170,7 @@ void QuickSystem::update() {
   update_wifi();
   update_bluetooth();
   read_power_limit();
+  update_manager();
   changed_();
 }
 
@@ -180,6 +188,8 @@ void QuickSystem::read_files() {
     break;
   }
   battery = -1;
+  watts = 0;
+  minutes_left = -1;
   for (const std::string& name : entries("/sys/class/power_supply")) {
     const std::string folder = "/sys/class/power_supply/" + name + "/";
     if (first_line(folder + "type") != "Battery" ||
@@ -190,26 +200,54 @@ void QuickSystem::read_files() {
     if (capacity.empty()) continue;
     battery = std::atoi(capacity.c_str());
     charging = first_line(folder + "status") == "Charging";
+    const auto number = [&](const char* name) {
+      return g_ascii_strtod(first_line(folder + name).c_str(), nullptr) / 1e6;
+    };
+    const double volts = number("voltage_now");
+    watts = std::abs(number("power_now"));
+    if (watts == 0) watts = std::abs(number("current_now")) * volts;
+    const double energy = number("energy_now"), charge = number("charge_now");
+    const double stored = energy > 0 ? energy : charge * volts;
+    const double full =
+        energy > 0 ? number("energy_full") : number("charge_full") * volts;
+    if (watts > .1 && stored > 0) {
+      minutes_left = static_cast<int>(
+          std::lround(60 * (charging ? std::max(0.0, full - stored) : stored) /
+                      watts));
+    }
     break;
   }
 }
 
-void QuickSystem::update_sound() {
-  run({"pactl", "get-sink-volume", "@DEFAULT_SINK@"},
-      [this](const std::string& text) {
-        if (sending_volume_) return;
+void QuickSystem::read_sound(Sound& sound) {
+  const std::string kind = sound.kind;
+  run({"pactl", "get-" + kind + "-volume", sound.target},
+      [this, &sound](const std::string& text) {
+        if (sound.sending) return;
         const size_t end = text.find('%');
         const size_t start =
             end == std::string::npos ? end : text.rfind(' ', end);
-        volume = start == std::string::npos ? -1
-                                            : std::atoi(text.c_str() + start);
+        sound.volume =
+            start == std::string::npos ? -1 : std::atoi(text.c_str() + start);
         changed_();
       });
-  run({"pactl", "get-sink-mute", "@DEFAULT_SINK@"},
-      [this](const std::string& text) {
-        muted = text.find("yes") != std::string::npos;
+  run({"pactl", "get-" + kind + "-mute", sound.target},
+      [this, &sound](const std::string& text) {
+        sound.muted = text.find("yes") != std::string::npos;
         changed_();
       });
+}
+
+void QuickSystem::update_sound() {
+  read_sound(speakers);
+  run({"pactl", "get-default-source"}, [this](const std::string& text) {
+    const std::string name = text.substr(0, text.find('\n'));
+    if (name.empty() || g_str_has_suffix(name.c_str(), ".monitor")) {
+      microphone.volume = -1;
+      return;
+    }
+    read_sound(microphone);
+  });
   run({"pactl", "--format=json", "list", "sinks"},
       [this](const std::string& text) {
         std::vector<Output> found;
@@ -242,22 +280,23 @@ void QuickSystem::update_sound() {
       });
 }
 
-void QuickSystem::set_volume(int percent) {
-  volume = std::clamp(percent, 0, 100);
-  wanted_volume_ = volume;
-  if (sending_volume_) return;
-  sending_volume_ = true;
-  const int sent = wanted_volume_;
-  run({"pactl", "set-sink-volume", "@DEFAULT_SINK@", std::to_string(sent) + "%"},
-      [this, sent](const std::string&) {
-        sending_volume_ = false;
-        if (wanted_volume_ != sent) set_volume(wanted_volume_);
+void QuickSystem::set_volume(Sound& sound, int percent) {
+  sound.volume = sound.wanted = std::clamp(percent, 0, 100);
+  if (sound.sending) return;
+  sound.sending = true;
+  const int sent = sound.wanted;
+  run({"pactl", std::string("set-") + sound.kind + "-volume", sound.target,
+       std::to_string(sent) + "%"},
+      [this, sent, &sound](const std::string&) {
+        sound.sending = false;
+        if (sound.wanted != sent) set_volume(sound, sound.wanted);
       });
 }
 
-void QuickSystem::toggle_muted() {
-  muted = !muted;
-  run({"pactl", "set-sink-mute", "@DEFAULT_SINK@", muted ? "1" : "0"},
+void QuickSystem::toggle_muted(Sound& sound) {
+  sound.muted = !sound.muted;
+  run({"pactl", std::string("set-") + sound.kind + "-mute", sound.target,
+       sound.muted ? "1" : "0"},
       [](const std::string&) {});
 }
 
@@ -388,6 +427,12 @@ void QuickSystem::toggle_bluetooth() {
       g_variant_new_boolean(bluetooth));
 }
 
+void QuickSystem::toggle_airplane() {
+  const bool on = wifi || bluetooth;
+  if (has_wifi && wifi == on) toggle_wifi();
+  if (has_bluetooth && bluetooth == on) toggle_bluetooth();
+}
+
 void QuickSystem::toggle_device(const std::string& path) {
   for (Device& device : devices) {
     if (device.path != path) continue;
@@ -423,4 +468,102 @@ void QuickSystem::set_power_limit(int watts) {
        g_variant_new("(ssv)", kPowerLimit, "TdpLimit",
                      g_variant_new_uint32(power_limit)),
        nullptr);
+}
+
+void QuickSystem::read_manager(const char* interface, const char* property,
+                               std::function<void(GVariant*)> answer) {
+  get(session_, kManager, kManagerPath, interface, property,
+      [this, answer = std::move(answer)](GVariant* value) {
+        if (value == nullptr) return;
+        answer(value);
+        changed_();
+      });
+}
+
+void QuickSystem::set_manager(const char* interface, const char* property,
+                              GVariant* value, std::function<void()> then) {
+  call(session_, kManager, kManagerPath, "org.freedesktop.DBus.Properties",
+       "Set", g_variant_new("(ssv)", interface, property, value),
+       [this, then = std::move(then)](GVariant*) {
+         if (then) return then();
+         update_soon();
+       });
+}
+
+void QuickSystem::update_manager() {
+  const auto number = [this](const char* interface, const char* property,
+                             int* into) {
+    read_manager(interface, property, [into](GVariant* value) {
+      if (g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32)) {
+        *into = static_cast<int>(g_variant_get_uint32(value));
+      } else if (g_variant_is_of_type(value, G_VARIANT_TYPE_INT32)) {
+        *into = g_variant_get_int32(value);
+      }
+    });
+  };
+  number(kGpu, "ManualGpuClockMin", &gpu_min);
+  number(kGpu, "ManualGpuClockMax", &gpu_max);
+  number(kGpu, "ManualGpuClock", &gpu_clock);
+  number(kCpuBoost, "CpuBoostState", &cpu_boost);
+  number(kFan, "FanControlState", &fan_control);
+  number(kCharge, "SuggestedMinimumLimit", &charge_min);
+  read_manager(kCharge, "MaxChargeLevel", [this](GVariant* value) {
+    if (!g_variant_is_of_type(value, G_VARIANT_TYPE_INT32)) return;
+    const int limit = g_variant_get_int32(value);
+    charge_limit = limit > 0 && limit < 100 ? limit : 100;
+  });
+  read_manager(kProfile, "AvailablePerformanceProfiles", [this](GVariant* all) {
+    if (!g_variant_is_of_type(all, G_VARIANT_TYPE_STRING_ARRAY)) return;
+    std::vector<std::string> found;
+    const gchar** names = g_variant_get_strv(all, nullptr);
+    for (const gchar** name = names; *name != nullptr; ++name) {
+      found.push_back(*name);
+    }
+    g_free(names);
+    profiles = found;
+    read_manager(kProfile, "PerformanceProfile", [this](GVariant* value) {
+      if (!g_variant_is_of_type(value, G_VARIANT_TYPE_STRING)) return;
+      const auto at = std::find(profiles.begin(), profiles.end(),
+                                g_variant_get_string(value, nullptr));
+      profile = at == profiles.end() ? -1 : static_cast<int>(at - profiles.begin());
+    });
+  });
+}
+
+void QuickSystem::set_gpu_clock(int megahertz) {
+  if (megahertz <= 0) {
+    wanted_clock_ = 0;
+    set_manager(kGpu, "GpuPerformanceLevel", g_variant_new_string("auto"));
+    return;
+  }
+  gpu_clock = wanted_clock_ = megahertz;
+  set_manager(kGpu, "GpuPerformanceLevel", g_variant_new_string("manual"),
+              [this, megahertz] {
+                if (wanted_clock_ != megahertz) return;
+                set_manager(kGpu, "ManualGpuClock",
+                            g_variant_new_uint32(megahertz));
+              });
+}
+
+void QuickSystem::set_profile(int index) {
+  if (index < 0 || index >= static_cast<int>(profiles.size())) return;
+  profile = index;
+  set_manager(kProfile, "PerformanceProfile",
+              g_variant_new_string(profiles[index].c_str()));
+}
+
+void QuickSystem::toggle_cpu_boost() {
+  cpu_boost = cpu_boost == 0 ? 1 : 0;
+  set_manager(kCpuBoost, "CpuBoostState", g_variant_new_uint32(cpu_boost));
+}
+
+void QuickSystem::toggle_fan_control() {
+  fan_control = fan_control == 0 ? 1 : 0;
+  set_manager(kFan, "FanControlState", g_variant_new_uint32(fan_control));
+}
+
+void QuickSystem::set_charge_limit(int percent) {
+  charge_limit = std::clamp(percent, std::max(50, charge_min), 100);
+  set_manager(kCharge, "MaxChargeLevel",
+              g_variant_new_int32(charge_limit == 100 ? -1 : charge_limit));
 }

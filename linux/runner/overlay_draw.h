@@ -25,6 +25,10 @@ void set_color(cairo_t* cr, guint32 rgb, double alpha = 1.0);
 void rounded_rect_path(cairo_t* cr, double x, double y, double width,
                        double height, double radius);
 
+// Draws an icon from overlay_icons.h into a square.
+void draw_icon(cairo_t* cr, const char* name, double x, double y, double size,
+               guint32 rgb);
+
 // The font the rest of Tintcade uses ships with the app.
 void add_app_font();
 

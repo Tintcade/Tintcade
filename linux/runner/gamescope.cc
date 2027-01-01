@@ -4,6 +4,8 @@
 #include <X11/Xlib.h>
 #include <gdk/gdkx.h>
 
+#include <cstring>
+
 namespace {
 
 long read_cardinal(Display* display, Window window, const char* name,
@@ -110,8 +112,8 @@ void Gamescope::make_overlay(GtkWindow* window, unsigned level) {
   take_input(window, false);
 }
 
-void Gamescope::take_input(GtkWindow* window, bool on) {
-  set_window(window, "STEAM_INPUT_FOCUS", on ? 1 : 0);
+void Gamescope::take_input(GtkWindow* window, bool on, bool game_stays_active) {
+  set_window(window, "STEAM_INPUT_FOCUS", !on ? 0 : game_stays_active ? 2 : 1);
 }
 
 bool Gamescope::steam_wants_input(GtkWindow* const* ours, int count) const {
@@ -157,5 +159,21 @@ void Gamescope::set(const char* name, long value) {
   XChangeProperty(display, DefaultRootWindow(display),
                   XInternAtom(display, name, False), XA_CARDINAL, 32,
                   PropModeReplace, reinterpret_cast<unsigned char*>(&data), 1);
+  XFlush(display);
+}
+
+void Gamescope::set(const char* name, const std::vector<float>& values) {
+  Display* display = GDK_DISPLAY_XDISPLAY(display_);
+  std::vector<unsigned long> data;
+  for (const float value : values) {
+    guint32 bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    data.push_back(bits);
+  }
+  XChangeProperty(display, DefaultRootWindow(display),
+                  XInternAtom(display, name, False), XA_CARDINAL, 32,
+                  PropModeReplace,
+                  reinterpret_cast<const unsigned char*>(data.data()),
+                  static_cast<int>(data.size()));
   XFlush(display);
 }

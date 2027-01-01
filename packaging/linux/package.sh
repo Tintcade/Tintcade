@@ -32,7 +32,7 @@ cp -R -- "$bundle/." "$work/tar/tintcade/"
 cp -- "$here/install.sh" "$here/uninstall.sh" "$here/game-mode.sh" \
   "$here/$id.desktop" \
   "$work/tar/tintcade/"
-cp -- "$root/assets/icon.svg" "$work/tar/tintcade/$id.svg"
+cp -- "$root/assets/logo.svg" "$work/tar/tintcade/$id.svg"
 chmod 755 "$work/tar/tintcade/install.sh" "$work/tar/tintcade/uninstall.sh" \
   "$work/tar/tintcade/game-mode.sh"
 
@@ -44,7 +44,7 @@ tar --sort=name --owner=0 --group=0 --numeric-owner \
 
 appimage() {
   cp -- "$here/$id.desktop" "$1/$id.desktop"
-  cp -- "$root/assets/icon.svg" "$1/$id.svg"
+  cp -- "$root/assets/logo.svg" "$1/$id.svg"
   ln -s "$id.svg" "$1/.DirIcon"
   chmod 755 "$1/AppRun"
   ARCH=$arch APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream \
