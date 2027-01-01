@@ -25,7 +25,7 @@ All of your launchers in one place, at your desk or on the couch.
 <p align="center">
 <img src="assets/readme/library.svg" alt="One library: Steam and Epic games side by side" width="49%" />
 <img src="assets/readme/desktop.svg" alt="Desktop mode for mouse and keyboard" width="49%" />
-<img src="assets/readme/couch.svg" alt="Big Picture mode for controllers" width="49%" />
+<img src="assets/readme/couch.svg" alt="Couch mode for controllers" width="49%" />
 <img src="assets/readme/color.svg" alt="Dynamic color that follows your palette" width="49%" />
 </p>
 
@@ -34,7 +34,7 @@ Tintcade is still being built, so this is where it's headed. Some of it may not 
 <!--
 <p align="center">
 <img src="https://placehold.co/640x360/EADDFF/21005D?text=Desktop+mode" alt="Desktop mode screenshot placeholder" width="49%" />
-<img src="https://placehold.co/640x360/D6E3FF/001B3E?text=Big+Picture" alt="Big Picture screenshot placeholder" width="49%" />
+<img src="https://placehold.co/640x360/D6E3FF/001B3E?text=Couch+mode" alt="Couch mode screenshot placeholder" width="49%" />
 </p>
 -->
 
@@ -217,16 +217,16 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 </details>
 
 <details>
-<summary><b>6. Big Picture mode</b></summary>
+<summary><b>6. Couch mode</b></summary>
  
 - [x] Fullscreen layout with large tiles
 - [x] Keyboard navigation
 - [x] Controller navigation
 - [x] On-screen keyboard
 - [x] Switch modes with one button
-- [x] Start in Big Picture
+- [x] Start in couch mode
 - [x] Big Art Mode and a screensaver
-- [x] Settings in Big Picture, all of them within reach of a controller
+- [x] Settings in couch mode, all of them within reach of a controller
 - [ ] Log in and set up Tintcade without a mouse or keyboard
 - [ ] Options of a game: properties, Proton version, controller layout, DLC and uninstall
 - [ ] Sort and filter the library, and edit collections

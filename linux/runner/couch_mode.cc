@@ -1,4 +1,4 @@
-#include "big_picture.h"
+#include "couch_mode.h"
 
 #include "pads.h"
 
@@ -427,12 +427,12 @@ void on_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
 
 }  // namespace
 
-void big_picture_register(GtkWindow* window, FlBinaryMessenger* messenger) {
+void couch_mode_register(GtkWindow* window, FlBinaryMessenger* messenger) {
   window_ = window;
   g_signal_connect(window, "window-state-event", G_CALLBACK(on_state), nullptr);
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   FlMethodChannel* channel = fl_method_channel_new(
-      messenger, "tintcade/big_picture", FL_METHOD_CODEC(codec));
+      messenger, "tintcade/couch_mode", FL_METHOD_CODEC(codec));
   pads_ = new Pads(channel);
   fl_method_channel_set_method_call_handler(channel, on_call, nullptr, nullptr);
 }

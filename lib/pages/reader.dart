@@ -352,7 +352,7 @@ class _Reader extends StatefulWidget {
   State<_Reader> createState() => _ReaderState();
 }
 
-/// The same pages where the app has no place for them, as in Big Picture.
+/// The same pages where the app has no place for them, as in couch mode.
 class _ReaderState extends State<_Reader> {
   static const _deepest = 30;
 

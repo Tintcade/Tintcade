@@ -14,7 +14,7 @@
 #include <string>
 
 #include "app_bus.h"
-#include "big_picture.h"
+#include "couch_mode.h"
 #include "flutter/generated_plugin_registrant.h"
 #include "open_files.h"
 
@@ -400,7 +400,7 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
       self->channel, platform_method_call, self, nullptr);
 
-  big_picture_register(window, messenger);
+  couch_mode_register(window, messenger);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 

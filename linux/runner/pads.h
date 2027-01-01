@@ -1,5 +1,5 @@
 // What a controller reports, turned into the few things Tintcade is steered
-// with. Reading the devices is in big_picture.cc.
+// with. Reading the devices is in couch_mode.cc.
 #ifndef TINTCADE_PADS_H_
 #define TINTCADE_PADS_H_
 

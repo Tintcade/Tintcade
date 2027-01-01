@@ -1,5 +1,5 @@
-#ifndef TINTCADE_BIG_PICTURE_H_
-#define TINTCADE_BIG_PICTURE_H_
+#ifndef TINTCADE_COUCH_MODE_H_
+#define TINTCADE_COUCH_MODE_H_
 
 #include <flutter_linux/flutter_linux.h>
 #include <gtk/gtk.h>
@@ -10,6 +10,6 @@ constexpr int kWindowHeight = 720;
 
 // Fills the screen on request, and tells what is pressed on controllers while
 // Tintcade asks for it. [window] and [messenger] live as long as the program.
-void big_picture_register(GtkWindow* window, FlBinaryMessenger* messenger);
+void couch_mode_register(GtkWindow* window, FlBinaryMessenger* messenger);
 
-#endif  // TINTCADE_BIG_PICTURE_H_
+#endif  // TINTCADE_COUCH_MODE_H_

@@ -19,8 +19,8 @@ import '../css.dart';
 import '../art_cache.dart';
 import '../autostart.dart';
 import '../background.dart';
-import '../big_picture/pad.dart' show setFullscreen;
-import '../big_picture/scale.dart' show bigPicture;
+import '../couch_mode/pad.dart' show setFullscreen;
+import '../couch_mode/scale.dart' show couchMode;
 import '../config.dart';
 import '../epic.dart';
 import '../game_library.dart';
@@ -158,7 +158,7 @@ class _AppScreenState extends State<AppScreen> {
     playtimeStore.addListener(_showPlaytimes);
     otherSound.addListener(_syncMusic);
     windowClosed.value = false;
-    bigPicture.value = false;
+    couchMode.value = false;
     HardwareKeyboard.instance.addHandler(_onKey);
     _stopPlaying = servePlayRequests(
       context: () => mounted && _phase == Phase.complete ? context : null,
@@ -173,14 +173,14 @@ class _AppScreenState extends State<AppScreen> {
         _phase != Phase.complete) {
       return false;
     }
-    _setBigPicture(!bigPicture.value);
+    _setCouchMode(!couchMode.value);
     return true;
   }
 
-  void _setBigPicture(bool on) {
-    if (on == bigPicture.value) return;
+  void _setCouchMode(bool on) {
+    if (on == couchMode.value) return;
     setState(() {
-      bigPicture.value = on;
+      couchMode.value = on;
       _previousPage = null;
       _profileOpen = false;
     });
@@ -331,7 +331,7 @@ class _AppScreenState extends State<AppScreen> {
     setState(() => _config = loaded);
     appUpdates.begin(enabled: loaded.checkUpdates);
     if (loaded.firstSetupCompleted) {
-      if (loaded.startInBigPicture) _setBigPicture(true);
+      if (loaded.startInCouchMode) _setCouchMode(true);
       // Tintcade may have moved since.
       if (loaded.startup.openAtLogin) unawaited(_setAutostart(true));
     }
@@ -830,7 +830,7 @@ class _AppScreenState extends State<AppScreen> {
     final detail = _detail;
     if (detail == null) return;
     final origin = _Where(detail.origin);
-    if (appHistory.last?.from == origin && !bigPicture.value) {
+    if (appHistory.last?.from == origin && !couchMode.value) {
       appHistory.back();
     } else {
       _goTo(origin);
@@ -851,7 +851,7 @@ class _AppScreenState extends State<AppScreen> {
   void _goTo(_Where next) {
     final from = _where;
     if (next == from) return;
-    if (!bigPicture.value) {
+    if (!couchMode.value) {
       appHistory.add(HistoryStep(
         owner: this,
         from: from,
@@ -866,9 +866,9 @@ class _AppScreenState extends State<AppScreen> {
   void _navigate(String page) =>
       _goTo(_Where(page, page == 'Library' ? null : _detail));
 
-  /// Big Picture has no place for pages of others.
+  /// Couch mode has no place for pages of others.
   bool _openInside(InsideEntry entry) {
-    if (!mounted || _phase != Phase.complete || bigPicture.value) return false;
+    if (!mounted || _phase != Phase.complete || couchMode.value) return false;
     _goTo(_Where(_page, _detail, entry));
     return true;
   }
@@ -1057,7 +1057,7 @@ class _AppScreenState extends State<AppScreen> {
                 if (_config!.startup.openAtLogin) {
                   unawaited(_setAutostart(true));
                 }
-                if (_config!.startInBigPicture) _setBigPicture(true);
+                if (_config!.startInCouchMode) _setCouchMode(true);
                 _setPhase(Phase.restoring);
               },
             ),
@@ -1112,11 +1112,11 @@ class _AppScreenState extends State<AppScreen> {
               loadError: _loadError,
               libraryVersion: _libraryVersion,
               onReloadLibrary: _reloadLibrary,
-              onBigPicture: () => _setBigPicture(true),
-              bigPicture: bigPicture.value
+              onCouchMode: () => _setCouchMode(true),
+              couchMode: couchMode.value
                   ? (
                       onSelect: (page) => _goTo(_Where(page)),
-                      onExit: () => _setBigPicture(false),
+                      onExit: () => _setCouchMode(false),
                       onQuit: () => unawaited(_quit()),
                     )
                   : null,
@@ -1136,7 +1136,7 @@ class _AppScreenState extends State<AppScreen> {
             _phase == Phase.restoring ||
             _phase == Phase.shrinking ||
             _phase == Phase.branding;
-        if (!hideSound && !_profileOpen && !(inShell && bigPicture.value)) {
+        if (!hideSound && !_profileOpen && !(inShell && couchMode.value)) {
           children.add(Positioned(
             key: const ValueKey('sound'),
             right: 24,

@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:tintcade/big_picture/pad.dart';
+import 'package:tintcade/couch_mode/pad.dart';
 import 'package:tintcade/controllers.dart';
 import 'package:tintcade/pages/controllers_page.dart';
 import 'package:tintcade/platform.dart';
@@ -182,7 +182,7 @@ void main() {
       );
       Future<void> send(Map<int, double> axes, [List<int> buttons = const []]) =>
           tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-            'tintcade/big_picture',
+            'tintcade/couch_mode',
             const StandardMethodCodec().encodeMethodCall(
               MethodCall('pad-state', {
                 'id': '/dev/input/event21',

@@ -56,7 +56,7 @@ Config normalizeConfig(dynamic raw) {
   final wallpaper = _record(appearance['wallpaper']);
   final home = _record(root['home']);
   final sound = _record(root['sound']);
-  final bigPicture = _record(root['bigPicture']);
+  final couchMode = _record(root['couchMode'] ?? root['bigPicture']);
   final startup = _record(root['startup']);
   final assistant = _record(root['assistant']);
   final hours = _record(root['downloadHours']);
@@ -185,12 +185,14 @@ Config normalizeConfig(dynamic raw) {
     soundUiSounds: _bool(sound['uiSounds'], d.soundUiSounds),
     soundNotifications:
         _bool(sound['notifications'], d.soundNotifications),
-    volume: _number(bigPicture['volume'], d.volume),
-    startInBigPicture:
-        _bool(bigPicture['startInBigPicture'], d.startInBigPicture),
-    bigArt: _bool(bigPicture['bigArt'], d.bigArt),
+    volume: _number(couchMode['volume'], d.volume),
+    startInCouchMode:
+        _bool(
+            couchMode['startInCouchMode'] ?? couchMode['startInBigPicture'],
+            d.startInCouchMode),
+    bigArt: _bool(couchMode['bigArt'], d.bigArt),
     screensaver:
-        _number(bigPicture['screensaver'], d.screensaver).clamp(0, 120),
+        _number(couchMode['screensaver'], d.screensaver).clamp(0, 120),
     assistant: AssistantConfig(
       service: _oneOf(assistant['service'], assistantServiceIds, 'off'),
       address: _text(assistant['address'], '', 300),

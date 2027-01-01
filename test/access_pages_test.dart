@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:tintcade/big_picture/scale.dart';
+import 'package:tintcade/couch_mode/scale.dart';
 import 'package:tintcade/config.dart';
 import 'package:tintcade/css.dart';
 import 'package:tintcade/pages/settings.dart';
@@ -43,12 +43,12 @@ void main() {
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     access.value = (scale: 1, bigScale: scale, still: true);
-    bigPicture.value = scale != 1;
+    couchMode.value = scale != 1;
     textScale = text;
     css.refresh();
     addTearDown(() {
       access.value = (scale: 1, bigScale: 1, still: false);
-      bigPicture.value = false;
+      couchMode.value = false;
       textScale = 1;
       css.refresh();
     });

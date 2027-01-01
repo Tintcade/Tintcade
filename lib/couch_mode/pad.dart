@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../background.dart';
 import '../game_action.dart';
 
-const _channel = MethodChannel('tintcade/big_picture');
+const _channel = MethodChannel('tintcade/couch_mode');
 
 Future<void> _tell(String what, bool on) async {
   try {

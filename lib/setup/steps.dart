@@ -20,8 +20,8 @@ const setupSteps = [
     hint: 'Choose what you see when you open Tintcade.',
   ),
   (
-    label: 'Big Picture',
-    title: 'Big Picture',
+    label: 'Couch mode',
+    title: 'Couch mode',
     hint: 'Test your controller and set up couch play.',
   ),
   (

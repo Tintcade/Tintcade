@@ -5,12 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tintcade/app/shell.dart';
 import 'package:tintcade/autostart.dart';
-import 'package:tintcade/big_picture/big_picture.dart';
-import 'package:tintcade/big_picture/game_page.dart';
-import 'package:tintcade/big_picture/scale.dart';
-import 'package:tintcade/big_picture/screensaver.dart';
-import 'package:tintcade/big_picture/search_page.dart';
-import 'package:tintcade/big_picture/tile.dart';
+import 'package:tintcade/couch_mode/couch_mode.dart';
+import 'package:tintcade/couch_mode/game_page.dart';
+import 'package:tintcade/couch_mode/scale.dart';
+import 'package:tintcade/couch_mode/screensaver.dart';
+import 'package:tintcade/couch_mode/search_page.dart';
+import 'package:tintcade/couch_mode/tile.dart';
 import 'package:tintcade/config.dart';
 import 'package:tintcade/game_library.dart';
 import 'package:tintcade/pages/downloads.dart';
@@ -79,8 +79,8 @@ class _AppState extends State<_App> {
         libraryVersion: 0,
         onReloadLibrary: () {},
         wallet: SteamWalletModel(signedIn: () async => false),
-        onBigPicture: () => setState(() => _big = true),
-        bigPicture: _big
+        onCouchMode: () => setState(() => _big = true),
+        couchMode: _big
             ? (
                 onSelect: (page) => setState(() {
                       _detail = null;
@@ -99,7 +99,7 @@ void main() {
   setUp(() {
     told.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(const MethodChannel('tintcade/big_picture'),
+        .setMockMethodCallHandler(const MethodChannel('tintcade/couch_mode'),
             (call) async {
       told.add('${call.method} ${call.arguments}');
       return null;
@@ -123,7 +123,7 @@ void main() {
   Future<void> press(WidgetTester tester, String key,
       {String kind = 'xbox'}) async {
     await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      'tintcade/big_picture',
+      'tintcade/couch_mode',
       const StandardMethodCodec().encodeMethodCall(
         MethodCall('pad', {'key': key, 'kind': kind, 'name': 'Pad'}),
       ),
@@ -345,9 +345,9 @@ void main() {
     expect(find.text('Switch to the desktop'), findsNothing);
     await press(tester, 'menu');
     await press(tester, 'accept');
-    expect(find.byType(BigPicture), findsNothing);
+    expect(find.byType(CouchMode), findsNothing);
     expect(told.last, 'pads false');
-    expect(find.bySemanticsLabel('Big Picture'), findsOneWidget);
+    expect(find.bySemanticsLabel('Couch mode'), findsOneWidget);
     await close(tester);
   });
 
@@ -370,7 +370,7 @@ void main() {
     tester.view.physicalSize = const Size(2560, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    addTearDown(() => bigPicture.value = false);
+    addTearDown(() => couchMode.value = false);
     late MediaQueryData media;
     await tester.pumpWidget(MaterialApp(
       home: ScreenScale(
@@ -381,7 +381,7 @@ void main() {
       ),
     ));
     expect(media.size, const Size(2560, 1600));
-    bigPicture.value = true;
+    couchMode.value = true;
     await tester.pump();
     expect(media.size, const Size(1280, 800));
     expect(media.devicePixelRatio, 2);

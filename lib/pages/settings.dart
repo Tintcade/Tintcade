@@ -730,7 +730,7 @@ class SettingsViewState extends State<SettingsView>
           (int size) => appearance.copyWith(scale: size),
         ),
         (
-          'Size of Big Picture',
+          'Size of couch mode',
           uiScales,
           appearance.bigScale,
           (int size) => appearance.copyWith(bigScale: size),
@@ -873,12 +873,12 @@ class SettingsViewState extends State<SettingsView>
       rows.add(gap());
       rows.add(ToggleRow(
         settingsStyle: true,
-        label: 'Start in Big Picture',
-        title: 'Start in Big Picture',
+        label: 'Start in couch mode',
+        title: 'Start in couch mode',
         detail: 'Open straight into couch mode.',
-        checked: config.startInBigPicture,
+        checked: config.startInCouchMode,
         onChanged: (value) {
-          change(config.copyWith(startInBigPicture: value));
+          change(config.copyWith(startInCouchMode: value));
         },
       ));
       rows.add(gap());
@@ -886,7 +886,7 @@ class SettingsViewState extends State<SettingsView>
         settingsStyle: true,
         label: 'Big Art Mode',
         title: 'Big Art Mode',
-        detail: 'The home page of Big Picture shows the art of the chosen '
+        detail: 'The home page of couch mode shows the art of the chosen '
             'game in full.',
         checked: config.bigArt,
         onChanged: (value) => change(config.copyWith(bigArt: value)),
@@ -895,7 +895,7 @@ class SettingsViewState extends State<SettingsView>
       String wait(int minutes) =>
           minutes == 0 ? 'Never' : 'After $minutes minutes';
       rows.add(Choice(
-        label: 'Big Picture screensaver',
+        label: 'Couch mode screensaver',
         options: [
           for (final minutes in {0, 5, 10, 20, 30, config.screensaver})
             wait(minutes),

@@ -27,8 +27,8 @@ import 'screensaver.dart';
 import 'search_page.dart';
 import 'tile.dart';
 
-/// What Big Picture asks of the app around it.
-typedef BigPictureHost = ({
+/// What couch mode asks of the app around it.
+typedef CouchModeHost = ({
   /// Shows a page, by its name on the desktop.
   ValueChanged<String> onSelect,
   VoidCallback onExit,
@@ -50,8 +50,8 @@ const _tabs = [
 /// Tintcade on a television: large, and steered with a controller or the
 /// arrows. It stands in the place of the desktop's pages, which are not kept
 /// meanwhile.
-class BigPicture extends StatefulWidget {
-  const BigPicture({
+class CouchMode extends StatefulWidget {
+  const CouchMode({
     super.key,
     required this.host,
     required this.page,
@@ -71,7 +71,7 @@ class BigPicture extends StatefulWidget {
     required this.onReloadLibrary,
   });
 
-  final BigPictureHost host;
+  final CouchModeHost host;
 
   /// The desktop's page, which decides what is shown here.
   final String page;
@@ -93,12 +93,12 @@ class BigPicture extends StatefulWidget {
   final VoidCallback onReloadLibrary;
 
   @override
-  State<BigPicture> createState() => _BigPictureState();
+  State<CouchMode> createState() => _CouchModeState();
 }
 
-class _BigPictureState extends State<BigPicture> {
-  final _tabScope = FocusScopeNode(debugLabel: 'Big Picture');
-  final _gameScope = FocusScopeNode(debugLabel: 'Big Picture game');
+class _CouchModeState extends State<CouchMode> {
+  final _tabScope = FocusScopeNode(debugLabel: 'Couch mode');
+  final _gameScope = FocusScopeNode(debugLabel: 'Couch mode game');
 
   /// The first thing on the page that is shown.
   final _first = FocusNode();
@@ -168,7 +168,7 @@ class _BigPictureState extends State<BigPicture> {
   }
 
   @override
-  void didUpdateWidget(covariant BigPicture oldWidget) {
+  void didUpdateWidget(covariant CouchMode oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.config.screensaver != widget.config.screensaver) _wait();
     final gameBefore =
@@ -286,7 +286,7 @@ class _BigPictureState extends State<BigPicture> {
       barrierColor: fade(C.scrim, .7),
       builder: (context) => PickerDialog(
         title: 'Menu',
-        description: 'Big Picture',
+        description: 'Couch mode',
         close: 'Close',
         children: [
           option(
@@ -514,7 +514,7 @@ class _BigPictureState extends State<BigPicture> {
       skipTraversal: true,
       onKeyEvent: _onKey,
       child: CssBox(
-        'big-picture',
+        'couch-mode',
         decoration: BoxDecoration(color: C.surface),
         child: Stack(
           fit: StackFit.expand,

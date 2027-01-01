@@ -1,38 +1,38 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../big_picture/pad.dart';
+import '../couch_mode/pad.dart';
 import '../css.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'toggle.dart';
 
-class BigPictureStep extends StatefulWidget {
-  const BigPictureStep({
+class CouchModeStep extends StatefulWidget {
+  const CouchModeStep({
     super.key,
     required this.active,
     required this.volume,
-    required this.startInBigPicture,
+    required this.startInCouchMode,
     required this.onVolumeChange,
-    required this.onStartInBigPictureChange,
+    required this.onStartInCouchModeChange,
   });
 
   final bool active;
   final int volume;
-  final bool startInBigPicture;
+  final bool startInCouchMode;
   final ValueChanged<int> onVolumeChange;
-  final ValueChanged<bool> onStartInBigPictureChange;
+  final ValueChanged<bool> onStartInCouchModeChange;
 
   @override
-  State<BigPictureStep> createState() => _BigPictureStepState();
+  State<CouchModeStep> createState() => _CouchModeStepState();
 }
 
-class _BigPictureStepState extends State<BigPictureStep> {
+class _CouchModeStepState extends State<CouchModeStep> {
   bool _testing = false;
   String _status = '';
 
   @override
-  void didUpdateWidget(covariant BigPictureStep oldWidget) {
+  void didUpdateWidget(covariant CouchModeStep oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!widget.active && _testing) {
       pads.ignore(_onPad);
@@ -106,9 +106,9 @@ class _BigPictureStepState extends State<BigPictureStep> {
         ),
         const SizedBox(height: 8),
         Toggle(
-          label: 'Start in Big Picture',
-          checked: widget.startInBigPicture,
-          onChange: widget.onStartInBigPictureChange,
+          label: 'Start in couch mode',
+          checked: widget.startInCouchMode,
+          onChange: widget.onStartInCouchModeChange,
         ),
       ],
     );

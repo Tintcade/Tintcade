@@ -301,13 +301,13 @@ class _SetupState extends State<Setup> with TickerProviderStateMixin {
           ],
         );
       case 4:
-        return BigPictureStep(
+        return CouchModeStep(
           active: _step == 4,
           volume: config.volume,
-          startInBigPicture: config.startInBigPicture,
+          startInCouchMode: config.startInCouchMode,
           onVolumeChange: (volume) => _update(config.copyWith(volume: volume)),
-          onStartInBigPictureChange: (value) =>
-              _update(config.copyWith(startInBigPicture: value)),
+          onStartInCouchModeChange: (value) =>
+              _update(config.copyWith(startInCouchMode: value)),
         );
       case 5:
         return Column(

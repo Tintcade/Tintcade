@@ -114,14 +114,14 @@ feature, tick its box on the roadmap when it really works.
 ## Before you open a pull request
 
 1. Make sure the app runs on your machine.
-2. Check that desktop mode and Big Picture mode still work.
+2. Check that desktop mode and couch mode still work.
 3. Run `flutter analyze` and the tests for your change.
 4. Fill in the pull request template:
    - what changed,
    - the related issue,
    - how you tested it,
    - screenshots for visual changes,
-   - that desktop mode and Big Picture mode still work,
+   - that desktop mode and couch mode still work,
    - that you updated the README or roadmap if needed.
 
 Do not commit build output, secrets, or personal config files.

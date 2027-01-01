@@ -9,7 +9,7 @@ import '../art_cache.dart';
 import '../css.dart';
 import '../achievements.dart';
 import '../background.dart';
-import '../big_picture/big_picture.dart';
+import '../couch_mode/couch_mode.dart';
 import '../config.dart';
 import '../cover_actions.dart';
 import '../download_queue.dart';
@@ -104,11 +104,11 @@ class PagesSection extends StatefulWidget {
     this.onDownloads,
     required this.friends,
     this.otherAccounts = false,
-    this.bigPicture,
+    this.couchMode,
   });
 
-  /// Set while Big Picture stands in the place of the pages.
-  final BigPictureHost? bigPicture;
+  /// Set while couch mode stands in the place of the pages.
+  final CouchModeHost? couchMode;
 
   /// Another Steam account on this computer has games of its own.
   final bool otherAccounts;
@@ -378,7 +378,7 @@ class _PagesSectionState extends State<PagesSection> {
     if (game == null ||
         before.detailId != null && widget.detailId != null ||
         pageLabels[widget.activeIndex] != 'Library' ||
-        widget.bigPicture != null ||
+        widget.couchMode != null ||
         before.activeIndex != widget.activeIndex ||
         MediaQuery.disableAnimationsOf(context) ||
         box is! RenderBox ||
@@ -835,8 +835,8 @@ class _PagesSectionState extends State<PagesSection> {
   @override
   Widget build(BuildContext context) {
     final detailSelected = _selected;
-    if (widget.bigPicture case final host?) {
-      return BigPicture(
+    if (widget.couchMode case final host?) {
+      return CouchMode(
         host: host,
         page: pageLabels[widget.activeIndex],
         games: _visibleGames,

@@ -80,7 +80,7 @@ class AppearanceConfig {
     this.reduceMotion = false,
   });
 
-  /// How large everything is in the window and in Big Picture, and the text
+  /// How large everything is in the window and in couch mode, and the text
   /// alone on top of that, in percent.
   final int scale;
   final int bigScale;
@@ -424,7 +424,7 @@ class Config {
     required this.soundUiSounds,
     required this.soundNotifications,
     required this.volume,
-    required this.startInBigPicture,
+    required this.startInCouchMode,
     this.bigArt = false,
     this.screensaver = 10,
     required this.startup,
@@ -456,12 +456,12 @@ class Config {
   final bool soundUiSounds;
   final bool soundNotifications;
   final int volume;
-  final bool startInBigPicture;
+  final bool startInCouchMode;
 
-  /// Whether the art of a game fills the home page of Big Picture.
+  /// Whether the art of a game fills the home page of couch mode.
   final bool bigArt;
 
-  /// Minutes until Big Picture shows one, 0 for never.
+  /// Minutes until couch mode shows one, 0 for never.
   final int screensaver;
   final StartupConfig startup;
   final AssistantConfig assistant;
@@ -508,7 +508,7 @@ class Config {
     soundUiSounds: false,
     soundNotifications: true,
     volume: 35,
-    startInBigPicture: false,
+    startInCouchMode: false,
     startup: StartupConfig(
       openAtLogin: false,
       minimizeToTray: false,
@@ -526,7 +526,7 @@ class Config {
     bool? soundUiSounds,
     bool? soundNotifications,
     int? volume,
-    bool? startInBigPicture,
+    bool? startInCouchMode,
     bool? bigArt,
     int? screensaver,
     StartupConfig? startup,
@@ -551,7 +551,7 @@ class Config {
       soundNotifications:
           soundNotifications ?? this.soundNotifications,
       volume: volume ?? this.volume,
-      startInBigPicture: startInBigPicture ?? this.startInBigPicture,
+      startInCouchMode: startInCouchMode ?? this.startInCouchMode,
       bigArt: bigArt ?? this.bigArt,
       screensaver: screensaver ?? this.screensaver,
       startup: startup ?? this.startup,
@@ -577,9 +577,9 @@ class Config {
           'uiSounds': soundUiSounds,
           'notifications': soundNotifications,
         },
-        'bigPicture': {
+        'couchMode': {
           'volume': volume,
-          'startInBigPicture': startInBigPicture,
+          'startInCouchMode': startInCouchMode,
           'bigArt': bigArt,
           'screensaver': screensaver,
         },

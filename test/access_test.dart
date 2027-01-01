@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tintcade/art_cache.dart';
-import 'package:tintcade/big_picture/scale.dart';
+import 'package:tintcade/couch_mode/scale.dart';
 import 'package:tintcade/config.dart';
 import 'package:tintcade/css.dart';
 import 'package:tintcade/notifications/center.dart';
@@ -87,7 +87,7 @@ void main() {
     addTearDown(tester.view.reset);
     final sizes = <double>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('tintcade/big_picture'),
+      const MethodChannel('tintcade/couch_mode'),
       (call) async {
         if (call.method == 'scale') sizes.add(call.arguments as double);
         return null;
@@ -106,7 +106,7 @@ void main() {
     addTearDown(() {
       access.value = (scale: 1, bigScale: 1, still: false);
       textScale = 1;
-      bigPicture.value = false;
+      couchMode.value = false;
       css.refresh();
     });
     followConfig(base.copyWith(
@@ -122,7 +122,7 @@ void main() {
     expect(media.size, const Size(1280, 720));
     expect(media.disableAnimations, isTrue);
     expect(fontScale, closeTo(1.3, .001));
-    bigPicture.value = true;
+    couchMode.value = true;
     await tester.pumpAndSettle();
     expect(media.size, const Size(1600, 900));
   });

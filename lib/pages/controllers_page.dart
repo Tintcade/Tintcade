@@ -3,7 +3,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../big_picture/pad.dart';
+import '../couch_mode/pad.dart';
 import '../controllers.dart';
 import '../css.dart';
 import '../platform.dart' show errorText;

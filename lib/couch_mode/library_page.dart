@@ -7,7 +7,7 @@ import '../game_library.dart';
 import '../shelves.dart';
 import '../tokens.dart';
 import '../widgets.dart';
-import 'big_picture.dart' show PadHandler;
+import 'couch_mode.dart' show PadHandler;
 import 'home_page.dart';
 import 'pad.dart';
 import 'tile.dart';

@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_history.dart';
 import '../art_cache.dart';
-import '../big_picture/big_picture.dart';
+import '../couch_mode/couch_mode.dart';
 import '../config.dart';
 import '../css.dart';
 import '../download_queue.dart';
@@ -63,17 +63,17 @@ class Shell extends StatefulWidget {
     this.wallet,
     this.friends,
     this.otherAccounts = false,
-    this.bigPicture,
-    this.onBigPicture,
+    this.couchMode,
+    this.onCouchMode,
     this.inside,
   });
 
   /// The page that is shown in the place of the app's own.
   final InsideEntry? inside;
 
-  /// Set while Big Picture is shown instead.
-  final BigPictureHost? bigPicture;
-  final VoidCallback? onBigPicture;
+  /// Set while couch mode is shown instead.
+  final CouchModeHost? couchMode;
+  final VoidCallback? onCouchMode;
 
   final bool otherAccounts;
 
@@ -119,7 +119,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   late final FriendsModel _friends = widget.friends ?? FriendsModel();
   bool _profileOpen = false;
 
-  /// Downloads go on when Big Picture takes the place of the pages.
+  /// Downloads go on when couch mode takes the place of the pages.
   final _pages = GlobalKey();
   DownloadQueue? _downloads;
 
@@ -135,7 +135,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   void _watchFriends() => _friends.watch(
         shown: pageLabels[widget.activeIndex] == 'Friends',
         glimpsed: pageLabels[widget.activeIndex] == 'Home' &&
-            widget.bigPicture == null &&
+            widget.couchMode == null &&
             !widget.config.home.hidden.contains('friends'),
         connected: widget.config.stores.contains('Steam') &&
             !css.hidden('page', id: 'friends'),
@@ -216,7 +216,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
   bool _onKey(KeyEvent event) {
     if (event is! KeyDownEvent ||
         _profileOpen ||
-        widget.bigPicture != null ||
+        widget.couchMode != null ||
         !(ModalRoute.of(context)?.isCurrent ?? true)) {
       return false;
     }
@@ -319,8 +319,8 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
         Command(name, () => settings(tab), detail: 'Settings', icon: 'settings'),
       Command('Paired devices', () => unawaited(openPairedDevices(context)),
           detail: 'Settings', icon: 'devices'),
-      if (widget.onBigPicture case final open?)
-        Command('Big Picture', open, detail: 'Action', icon: 'sports_esports'),
+      if (widget.onCouchMode case final open?)
+        Command('Couch mode', open, detail: 'Action', icon: 'sports_esports'),
       Command(
         'Screenshots',
         () => unawaited(showScreenshots(
@@ -361,7 +361,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
     if (appHistory.canBack) {
       appHistory.back();
     } else if (widget.detailId != null) {
-      // Opened in Big Picture, which keeps no history.
+      // Opened in couch mode, which keeps no history.
       widget.onBack();
     }
   }
@@ -460,9 +460,9 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
       onDownloads: _onDownloads,
       friends: _friends,
       otherAccounts: widget.otherAccounts,
-      bigPicture: widget.bigPicture,
+      couchMode: widget.couchMode,
     );
-    if (widget.bigPicture != null) return pages;
+    if (widget.couchMode != null) return pages;
 
     return Listener(
       onPointerDown: (event) {
@@ -503,7 +503,7 @@ class _ShellState extends State<Shell> with SingleTickerProviderStateMixin {
                         onProfile: _openProfile,
                         profileFocus: _profileButtonFocus,
                         searchFocus: _searchFocus,
-                        onBigPicture: widget.onBigPicture,
+                        onCouchMode: widget.onCouchMode,
                       ),
                     ),
                   ),
@@ -614,10 +614,10 @@ class _Header extends StatelessWidget {
     required this.onProfile,
     required this.profileFocus,
     required this.searchFocus,
-    this.onBigPicture,
+    this.onCouchMode,
   });
 
-  final VoidCallback? onBigPicture;
+  final VoidCallback? onCouchMode;
 
   final FocusNode searchFocus;
 
@@ -669,17 +669,17 @@ class _Header extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (onBigPicture case final open?) ...[
+                if (onCouchMode case final open?) ...[
                   CssPart(
-                    'big-picture-button',
+                    'couch-mode-button',
                     child: CssTip(
-                      message: 'Big Picture (F11)',
+                      message: 'Couch mode (F11)',
                       child: Pressable(
                         onTap: open,
                         focusRadius: S.full,
-                        semanticLabel: 'Big Picture',
+                        semanticLabel: 'Couch mode',
                         builder: (context, state) => CssBox(
-                          'big-picture-button',
+                          'couch-mode-button',
                           duration: const Duration(milliseconds: 160),
                           curve: M.emphasized,
                           width: 40,

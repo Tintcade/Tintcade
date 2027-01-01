@@ -20,7 +20,7 @@ body:
       label: Which part does it touch?
       options:
         - Desktop mode
-        - Big Picture mode
+        - Couch mode
         - Steam
         - Epic Games
         - Other launcher

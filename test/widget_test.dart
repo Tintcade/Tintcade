@@ -16,7 +16,7 @@ void main() {
         'appearance',
         'home',
         'sound',
-        'bigPicture',
+        'couchMode',
         'startup',
         'assistant',
         'downloadHours',
@@ -47,7 +47,7 @@ void main() {
         'library': {'hideUninstalled': 1},
         'home': {'tileSize': 'Huge', 'backgroundMusic': false},
         'sound': {'uiSounds': 'no'},
-        'bigPicture': {'volume': 999, 'startInBigPicture': true},
+        'couchMode': {'volume': 999, 'startInCouchMode': true},
         'startup': {'whenGameLaunches': 'Explode'},
         'version': 42,
       });
@@ -65,8 +65,26 @@ void main() {
       expect(config.home.backgroundMusic, isFalse);
       expect(config.soundUiSounds, isFalse);
       expect(config.volume, 100);
-      expect(config.startInBigPicture, isTrue);
+      expect(config.startInCouchMode, isTrue);
       expect(config.startup.whenGameLaunches, 'Minimize launcher');
+    });
+
+    test('legacy_big_picture', () {
+      final config = normalizeConfig({
+        'bigPicture': {
+          'volume': 33,
+          'startInBigPicture': true,
+          'bigArt': true,
+          'screensaver': 20,
+        },
+      });
+      expect(config.volume, 33);
+      expect(config.startInCouchMode, true);
+      expect(config.bigArt, true);
+      expect(config.screensaver, 20);
+      final saved = config.toJson();
+      expect(saved.containsKey('bigPicture'), false);
+      expect(normalizeConfig(saved).startInCouchMode, true);
     });
 
     test('legacy_background_flag', () {

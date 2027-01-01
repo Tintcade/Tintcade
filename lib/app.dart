@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app/app_screen.dart';
-import 'big_picture/scale.dart';
+import 'couch_mode/scale.dart';
 import 'css.dart';
 import 'theme/look.dart';
 import 'tokens.dart';

@@ -16,7 +16,7 @@ typedef Access = ({double scale, double bigScale, bool still});
 
 final access = ValueNotifier<Access>((scale: 1, bigScale: 1, still: false));
 
-const _window = MethodChannel('tintcade/big_picture');
+const _window = MethodChannel('tintcade/couch_mode');
 
 /// Puts the settings to use that count for the whole app. Called with them
 /// whenever they are read or may have changed.

@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../big_picture/scale.dart';
+import '../couch_mode/scale.dart';
 import '../css.dart';
 import '../tokens.dart';
 import 'icons.dart';
@@ -154,7 +154,7 @@ class _ChoiceState extends State<Choice> {
                 shortcuts: <ShortcutActivator, Intent>{
                   const SingleActivator(LogicalKeyboardKey.escape):
                       _DismissChoiceIntent(),
-                  if (!bigPicture.value) ...{
+                  if (!couchMode.value) ...{
                     const SingleActivator(LogicalKeyboardKey.arrowDown):
                         _OpenChoiceIntent(),
                     const SingleActivator(LogicalKeyboardKey.arrowUp):

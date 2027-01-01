@@ -20,7 +20,7 @@ body:
       label: Where is the problem?
       options:
         - Desktop mode
-        - Big Picture mode
+        - Couch mode
         - Steam
         - Epic Games
         - Other launcher

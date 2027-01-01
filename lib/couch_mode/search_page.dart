@@ -4,7 +4,7 @@ import '../css.dart';
 import '../game_library.dart';
 import '../tokens.dart';
 import '../widgets.dart';
-import 'big_picture.dart' show PadHandler;
+import 'couch_mode.dart' show PadHandler;
 import 'pad.dart';
 import 'tile.dart';
 
