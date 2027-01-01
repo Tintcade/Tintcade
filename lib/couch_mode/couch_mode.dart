@@ -25,6 +25,7 @@ import 'library_page.dart';
 import 'pad.dart';
 import 'screensaver.dart';
 import 'search_page.dart';
+import 'sounds.dart';
 import 'tile.dart';
 
 /// What couch mode asks of the app around it.
@@ -37,6 +38,16 @@ typedef CouchModeHost = ({
 
 /// What a page does with the keys of its own. True when it used one.
 typedef PadHandler = bool Function(PadKey key);
+
+typedef _Moment = ({
+  FocusNode? focus,
+  int? game,
+  int tab,
+  String query,
+  int sessions,
+  bool popup,
+  bool? toggle,
+});
 
 const _tabs = [
   'Home',
@@ -122,6 +133,9 @@ class _CouchModeState extends State<CouchMode> {
   Game? _on;
   PadHandler? _handler;
   final _settings = GlobalKey<SettingsViewState>();
+  final _sounds = CouchSounds();
+  int _sessionCount = 0;
+  bool _listening = false;
 
   Timer? _idle;
   bool _saving = false;
@@ -138,6 +152,9 @@ class _CouchModeState extends State<CouchMode> {
     super.initState();
     if (_game == null) _tab = _tabOf(widget.page);
     pads.listen(_onPad);
+    FocusManager.instance.addEarlyKeyEventHandler(_onEarlyKey);
+    _sessionCount = activeGameCount;
+    gameSessions.addListener(_onSessions);
     _focusSoon();
     _wait();
   }
@@ -192,6 +209,9 @@ class _CouchModeState extends State<CouchMode> {
   @override
   void dispose() {
     pads.ignore(_onPad);
+    FocusManager.instance.removeEarlyKeyEventHandler(_onEarlyKey);
+    gameSessions.removeListener(_onSessions);
+    _sounds.dispose();
     _rest?.cancel();
     _idle?.cancel();
     _tabScope.dispose();
@@ -304,7 +324,88 @@ class _CouchModeState extends State<CouchMode> {
   void _onPad(PadKey key) {
     if (!mounted || _wake()) return;
     if (_pointer) setState(() => _pointer = false);
+    _press(key);
+  }
+
+  void _press(PadKey key) {
+    _listenFor(key);
     _key(key);
+  }
+
+  void _sound(CouchSound sound) {
+    if (!widget.config.soundUiSounds) return;
+    unawaited(_sounds.play(sound, widget.config.volume / 100));
+  }
+
+  void _onSessions() {
+    final count = activeGameCount;
+    if (count > _sessionCount) _sound(CouchSound.launch);
+    _sessionCount = count;
+  }
+
+  KeyEventResult _onEarlyKey(KeyEvent event) {
+    if (event is! KeyUpEvent && !_saving) {
+      _listenFor(_keyboard[event.logicalKey] ?? _steering[event.logicalKey]);
+    }
+    return KeyEventResult.ignored;
+  }
+
+  _Moment _moment() {
+    final focus = FocusManager.instance.primaryFocus;
+    final around = focus?.context;
+    return (
+      focus: focus,
+      game: _game?.id,
+      tab: _tabs.indexOf(_tab),
+      query: _query,
+      sessions: activeGameCount,
+      popup: !(ModalRoute.of(context)?.isCurrent ?? true) ||
+          around?.findAncestorStateOfType<SelectMenuState>() != null,
+      toggle: around?.findAncestorWidgetOfExactType<MdSwitch>()?.selected,
+    );
+  }
+
+  void _listenFor(PadKey? key) {
+    if (_listening || !widget.config.soundUiSounds) return;
+    _listening = true;
+    final before = _moment();
+    unawaited(WidgetsBinding.instance.endOfFrame
+        .then((_) => Future<void>.delayed(Duration.zero))
+        .then((_) {
+      _listening = false;
+      if (!mounted) return;
+      if (_soundOf(key, before, _moment()) case final sound?) _sound(sound);
+    }));
+  }
+
+  CouchSound? _soundOf(PadKey? key, _Moment before, _Moment after) {
+    if (after.sessions != before.sessions) return null;
+    if (after.popup != before.popup) {
+      return after.popup ? CouchSound.popupOpen : CouchSound.popupClose;
+    }
+    if (after.game != before.game) {
+      return after.game != null ? CouchSound.open : CouchSound.popupClose;
+    }
+    if (after.tab != before.tab) return CouchSound.open;
+    if (after.query != before.query) return CouchSound.type;
+    final moved = after.focus != before.focus;
+    if (!moved && after.toggle != before.toggle) {
+      return after.toggle! ? CouchSound.toggleOn : CouchSound.toggleOff;
+    }
+    return switch (key) {
+      PadKey.up ||
+      PadKey.down ||
+      PadKey.left ||
+      PadKey.right =>
+        moved ? CouchSound.move : null,
+      PadKey.l2 || PadKey.r2 when !moved => null,
+      PadKey.l2 || PadKey.r2 when _tab == 'Settings' => CouchSound.open,
+      PadKey.l2 || PadKey.r2 => CouchSound.jump,
+      PadKey.north when after.game != null && !after.popup =>
+        CouchSound.favorite,
+      PadKey.accept => CouchSound.select,
+      _ => null,
+    };
   }
 
   bool _onSettings(PadKey key) {
@@ -348,6 +449,16 @@ class _CouchModeState extends State<CouchMode> {
         break;
     }
   }
+
+  static final _steering = {
+    LogicalKeyboardKey.arrowUp: PadKey.up,
+    LogicalKeyboardKey.arrowDown: PadKey.down,
+    LogicalKeyboardKey.arrowLeft: PadKey.left,
+    LogicalKeyboardKey.arrowRight: PadKey.right,
+    LogicalKeyboardKey.enter: PadKey.accept,
+    LogicalKeyboardKey.numpadEnter: PadKey.accept,
+    LogicalKeyboardKey.space: PadKey.accept,
+  };
 
   static final _keyboard = {
     LogicalKeyboardKey.escape: PadKey.back,
@@ -536,7 +647,7 @@ class _CouchModeState extends State<CouchMode> {
                             tab: _tab,
                             nodes: _tabNodes,
                             onSelect: _select,
-                            onKey: _key,
+                            onKey: _press,
                             downloads: widget.downloads,
                           ),
                           Expanded(
@@ -566,7 +677,7 @@ class _CouchModeState extends State<CouchMode> {
               ),
             Align(
               alignment: Alignment.bottomCenter,
-              child: HintBar(_hints, onKey: _key),
+              child: HintBar(_hints, onKey: _press),
             ),
             // Above everything, so that nothing below looks pointed at.
             Positioned.fill(

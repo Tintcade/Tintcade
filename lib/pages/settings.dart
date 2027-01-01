@@ -651,7 +651,7 @@ class SettingsViewState extends State<SettingsView>
         settingsStyle: true,
         label: 'UI sounds',
         title: 'UI sounds',
-        detail: 'Play quiet sounds for clicks and toggles.',
+        detail: 'Play quiet sounds as you move around in couch mode.',
         checked: config.soundUiSounds,
         onChanged: (value) {
           change(config.copyWith(soundUiSounds: value));

@@ -10,6 +10,7 @@ import 'package:tintcade/couch_mode/game_page.dart';
 import 'package:tintcade/couch_mode/scale.dart';
 import 'package:tintcade/couch_mode/screensaver.dart';
 import 'package:tintcade/couch_mode/search_page.dart';
+import 'package:tintcade/couch_mode/sounds.dart';
 import 'package:tintcade/couch_mode/tile.dart';
 import 'package:tintcade/config.dart';
 import 'package:tintcade/game_library.dart';
@@ -42,7 +43,9 @@ final _games = [
 
 /// What the app around it does with pages.
 class _App extends StatefulWidget {
-  const _App();
+  const _App({this.sounds = false});
+
+  final bool sounds;
 
   @override
   State<_App> createState() => _AppState();
@@ -52,7 +55,8 @@ class _AppState extends State<_App> {
   String _page = 'Home';
   int? _detail;
   bool _big = true;
-  Config _config = Config.defaultConfig.copyWith(soundNotifications: false);
+  late Config _config = Config.defaultConfig
+      .copyWith(soundNotifications: false, soundUiSounds: widget.sounds);
 
   @override
   Widget build(BuildContext context) => Shell(
@@ -106,11 +110,12 @@ void main() {
     });
   });
 
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {bool sounds = false}) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(const MaterialApp(home: Material(child: _App())));
+    await tester.pumpWidget(
+        MaterialApp(home: Material(child: _App(sounds: sounds))));
     await tester.pump(const Duration(seconds: 1));
   }
 
@@ -302,6 +307,81 @@ void main() {
     expect(find.byType(SelectMenu), findsNothing);
     expect(shown().value, isNot(before));
     expect(FocusManager.instance.primaryFocus, button);
+    await close(tester);
+  });
+
+  testWidgets('every move has its sound', (tester) async {
+    final heard = <CouchSound>[];
+    CouchSounds.heard = heard.add;
+    addTearDown(() => CouchSounds.heard = null);
+    List<CouchSound> since() {
+      final all = [...heard];
+      heard.clear();
+      return all;
+    }
+
+    await open(tester, sounds: true);
+    expect(since(), isEmpty);
+    await press(tester, 'right');
+    expect(since(), [CouchSound.move]);
+    await hit(tester, LogicalKeyboardKey.arrowLeft);
+    expect(since(), [CouchSound.move]);
+    await hit(tester, LogicalKeyboardKey.enter);
+    expect(find.byType(GamePage), findsOneWidget);
+    expect(since(), [CouchSound.open]);
+    await press(tester, 'north');
+    expect(since(), [CouchSound.favorite]);
+    await press(tester, 'back');
+    expect(since(), [CouchSound.popupClose]);
+    await press(tester, 'menu');
+    expect(since(), [CouchSound.popupOpen]);
+    await press(tester, 'down');
+    expect(since(), [CouchSound.move]);
+    await press(tester, 'back');
+    expect(since(), [CouchSound.popupClose]);
+    await press(tester, 'r1');
+    expect(since(), [CouchSound.open]);
+    await press(tester, 'r2');
+    expect(since(), [CouchSound.jump]);
+    await press(tester, 'r1');
+    since();
+    await press(tester, 'accept');
+    await hit(tester, LogicalKeyboardKey.keyB);
+    expect(since(), [CouchSound.type, CouchSound.type]);
+    for (var i = 0; i < 3; i++) {
+      await press(tester, 'r1');
+    }
+    since();
+    await press(tester, 'l2');
+    expect(since(), isEmpty);
+    for (var i = 0; i < 4; i++) {
+      await press(tester, 'r2');
+    }
+    expect(since(), List.filled(4, CouchSound.open));
+    MdSwitch? toggle() => FocusManager.instance.primaryFocus?.context
+        ?.findAncestorWidgetOfExactType<MdSwitch>();
+    for (var i = 0; i < 4 && toggle() == null; i++) {
+      await press(tester, 'down');
+    }
+    expect(toggle(), isNotNull);
+    final on = toggle()!.selected;
+    since();
+    await press(tester, 'accept');
+    expect(since(), [on ? CouchSound.toggleOff : CouchSound.toggleOn]);
+    await press(tester, 'accept');
+    expect(since(), [on ? CouchSound.toggleOn : CouchSound.toggleOff]);
+    await close(tester);
+  });
+
+  testWidgets('no sounds when they are turned off', (tester) async {
+    final heard = <CouchSound>[];
+    CouchSounds.heard = heard.add;
+    addTearDown(() => CouchSounds.heard = null);
+    await open(tester);
+    await press(tester, 'right');
+    await press(tester, 'accept');
+    await press(tester, 'back');
+    expect(heard, isEmpty);
     await close(tester);
   });
 

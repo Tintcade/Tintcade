@@ -44,6 +44,7 @@ int _sessionKey(Game game) =>
 /// Tells when any game is started or closed.
 Listenable get gameSessions => _sessions;
 bool get anyGameActive => _sessions.value.isNotEmpty;
+int get activeGameCount => _sessions.value.length;
 
 bool isGameActive(Game game) => _sessions.value.containsKey(_sessionKey(game));
 

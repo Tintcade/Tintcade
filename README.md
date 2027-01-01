@@ -235,7 +235,8 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [ ] Achievements, screenshots, recordings and news
 - [ ] Notices you can open with a controller
 - [ ] On-screen keyboard for every text field, not only search
-- [ ] Sounds and vibration as you move around
+- [x] Sounds as you move around
+- [ ] Vibration as you move around
 - [ ] Choose the screen and resolution for a TV
 
 On the Steam Deck and other handhelds:
