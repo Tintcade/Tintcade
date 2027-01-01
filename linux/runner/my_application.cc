@@ -74,7 +74,11 @@ static bool draws_with_card() {
   if (g_file_test(chosen, G_FILE_TEST_EXISTS)) return true;
   GdkDisplay* display = gdk_display_get_default();
   for (int i = 0; i < gdk_display_get_n_monitors(display); ++i) {
-    if (gdk_monitor_get_scale_factor(gdk_display_get_monitor(display, i)) > 1) {
+    GdkMonitor* monitor = gdk_display_get_monitor(display, i);
+    GdkRectangle area = {};
+    gdk_monitor_get_geometry(monitor, &area);
+    if (gdk_monitor_get_scale_factor(monitor) > 1 ||
+        area.width * area.height > 1920 * 1080) {
       return true;
     }
   }
