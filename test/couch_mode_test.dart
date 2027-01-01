@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tintcade/app/shell.dart';
 import 'package:tintcade/autostart.dart';
+import 'package:tintcade/couch_mode/screen.dart';
 import 'package:tintcade/couch_mode/couch_mode.dart';
 import 'package:tintcade/couch_mode/friends_page.dart';
 import 'package:tintcade/couch_mode/game_options.dart';
@@ -843,6 +844,45 @@ void main() {
     await press(tester, 'menu');
     expect(find.text('Switch to the desktop'), findsOneWidget);
     await press(tester, 'back');
+    await close(tester);
+  });
+
+  testWidgets('a controller vibrates as it moves', (tester) async {
+    await open(tester);
+    Iterable<String> felt() => told.where((one) => one.startsWith('rumble'));
+    await hit(tester, LogicalKeyboardKey.arrowRight);
+    expect(felt(), isEmpty);
+    await press(tester, 'left');
+    expect(felt(), ['rumble [0.0, 0.3, 25]']);
+    await press(tester, 'menu');
+    expect(felt().last, 'rumble [0.25, 0.45, 45]');
+    await close(tester);
+  });
+
+  testWidgets('the first time asks for the screen', (tester) async {
+    final real = couchScreen;
+    couchScreen = CouchScreen(env: const {});
+    addTearDown(() => couchScreen = real);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('tintcade/couch_mode'),
+            (call) async {
+      if (call.method != 'screens') return null;
+      return [
+        {'name': 'DP-1', 'model': 'G32QC A'},
+        {'name': 'HDMI-A-1', 'model': 'LG TV'},
+      ];
+    });
+    await open(tester);
+    await rest(tester);
+    expect(find.text('Choose your screen'), findsOneWidget);
+    await press(tester, 'down');
+    await press(tester, 'accept');
+    await rest(tester);
+    expect(find.text('Choose your screen'), findsNothing);
+    final config =
+        tester.widget<CouchMode>(find.byType(CouchMode)).config;
+    expect(config.tvScreen, 'HDMI-A-1');
+    expect(config.tvAsked, isTrue);
     await close(tester);
   });
 

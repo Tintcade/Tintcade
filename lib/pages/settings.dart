@@ -9,6 +9,7 @@ import '../assistant.dart';
 import '../config.dart';
 import '../game_detail.dart';
 import '../game_library.dart';
+import '../couch_mode/screen_dialog.dart';
 import '../notifications.dart';
 import '../paths.dart';
 import '../platform.dart' show errorText;
@@ -234,6 +235,29 @@ class SettingsViewState extends State<SettingsView>
         icon: 'error',
       );
     }
+  }
+
+  Future<void> _chooseScreen() async {
+    final chosen = await chooseCouchScreen(
+      context,
+      screen: widget.config.tvScreen,
+      resolution: widget.config.tvResolution,
+    );
+    if (!mounted) return;
+    if (chosen.choice == ScreenChoice.nothing) {
+      notifications.notify(
+        title: 'Couch mode screen',
+        body: 'There is one screen, and Tintcade cannot change its '
+            'resolution here.',
+        icon: 'info',
+      );
+      return;
+    }
+    widget.onChange(widget.config.copyWith(
+      tvScreen: chosen.screen,
+      tvResolution: chosen.resolution,
+      tvAsked: true,
+    ));
   }
 
   @override
@@ -900,6 +924,38 @@ class SettingsViewState extends State<SettingsView>
             'Menu for the options of a game.',
         checked: config.steamControls,
         onChanged: (value) => change(config.copyWith(steamControls: value)),
+      ));
+      rows.add(gap());
+      rows.add(ToggleRow(
+        settingsStyle: true,
+        label: 'Vibration',
+        title: 'Vibration',
+        detail: 'The controller vibrates a little as you move around in couch '
+            'mode.',
+        checked: config.vibration,
+        onChanged: (value) => change(config.copyWith(vibration: value)),
+      ));
+      rows.add(gap());
+      rows.add(SettingRow(
+        padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: SettingText(
+                title: 'Couch mode screen',
+                detail: config.tvScreen.isEmpty
+                    ? 'The screen and resolution of couch mode.'
+                    : '${config.tvScreen}, ${config.tvResolution.isEmpty ? 'same resolution as the desktop' : config.tvResolution.replaceAll('x', ' × ')}',
+              ),
+            ),
+            const SizedBox(width: 16),
+            CssButton(
+              label: 'Choose',
+              kind: CssButtonKind.tonal,
+              onTap: () => unawaited(_chooseScreen()),
+            ),
+          ],
+        ),
       ));
       rows.add(gap());
       String wait(int minutes) =>

@@ -19,8 +19,8 @@ import '../css.dart';
 import '../art_cache.dart';
 import '../autostart.dart';
 import '../background.dart';
-import '../couch_mode/pad.dart' show setFullscreen;
 import '../couch_mode/scale.dart' show couchMode;
+import '../couch_mode/screen.dart' show couchScreen;
 import '../config.dart';
 import '../epic.dart';
 import '../game_library.dart';
@@ -185,7 +185,9 @@ class _AppScreenState extends State<AppScreen> {
       _previousPage = null;
       _profileOpen = false;
     });
-    unawaited(setFullscreen(on));
+    unawaited(on
+        ? couchScreen.enter(_config!.tvScreen, _config!.tvResolution)
+        : couchScreen.leave());
     // Everything that was shown until now is gone.
     WidgetsBinding.instance.addPostFrameCallback((_) => _releaseMemory());
   }
@@ -223,6 +225,7 @@ class _AppScreenState extends State<AppScreen> {
   }
 
   Future<void> _quit() async {
+    await couchScreen.restore();
     await ServicesBinding.instance.exitApplication(AppExitType.cancelable);
   }
 

@@ -192,6 +192,14 @@ Config normalizeConfig(dynamic raw) {
             d.startInCouchMode),
     bigArt: _bool(couchMode['bigArt'], d.bigArt),
     steamControls: _bool(couchMode['steamControls'], d.steamControls),
+    vibration: _bool(couchMode['vibration'], d.vibration),
+    tvScreen: _text(couchMode['screen'], '', 100),
+    tvResolution: switch (couchMode['resolution']) {
+      final String size when RegExp(r'^\d{3,5}x\d{3,5}$').hasMatch(size) =>
+        size,
+      _ => '',
+    },
+    tvAsked: _bool(couchMode['screenAsked'], d.tvAsked),
     screensaver:
         _number(couchMode['screensaver'], d.screensaver).clamp(0, 120),
     assistant: AssistantConfig(

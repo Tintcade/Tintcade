@@ -427,6 +427,10 @@ class Config {
     required this.startInCouchMode,
     this.bigArt = false,
     this.steamControls = true,
+    this.vibration = true,
+    this.tvScreen = '',
+    this.tvResolution = '',
+    this.tvAsked = false,
     this.screensaver = 10,
     required this.startup,
     this.assistant = const AssistantConfig(),
@@ -462,6 +466,10 @@ class Config {
   /// Whether the art of a game fills the home page of couch mode.
   final bool bigArt;
   final bool steamControls;
+  final bool vibration;
+  final String tvScreen;
+  final String tvResolution;
+  final bool tvAsked;
 
   /// Minutes until couch mode shows one, 0 for never.
   final int screensaver;
@@ -531,6 +539,10 @@ class Config {
     bool? startInCouchMode,
     bool? bigArt,
     bool? steamControls,
+    bool? vibration,
+    String? tvScreen,
+    String? tvResolution,
+    bool? tvAsked,
     int? screensaver,
     StartupConfig? startup,
     AssistantConfig? assistant,
@@ -557,6 +569,10 @@ class Config {
       startInCouchMode: startInCouchMode ?? this.startInCouchMode,
       bigArt: bigArt ?? this.bigArt,
       steamControls: steamControls ?? this.steamControls,
+      vibration: vibration ?? this.vibration,
+      tvScreen: tvScreen ?? this.tvScreen,
+      tvResolution: tvResolution ?? this.tvResolution,
+      tvAsked: tvAsked ?? this.tvAsked,
       screensaver: screensaver ?? this.screensaver,
       startup: startup ?? this.startup,
       assistant: assistant ?? this.assistant,
@@ -586,6 +602,10 @@ class Config {
           'startInCouchMode': startInCouchMode,
           'bigArt': bigArt,
           'steamControls': steamControls,
+          'vibration': vibration,
+          'screen': tvScreen,
+          'resolution': tvResolution,
+          'screenAsked': tvAsked,
           'screensaver': screensaver,
         },
         'startup': startup.toJson(),

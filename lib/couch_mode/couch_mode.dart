@@ -38,6 +38,7 @@ import 'library_page.dart';
 import 'keyboard.dart';
 import 'notices.dart';
 import 'pad.dart';
+import 'screen_dialog.dart';
 import 'screensaver.dart';
 import 'search_page.dart';
 import 'sounds.dart';
@@ -210,6 +211,11 @@ class _CouchModeState extends State<CouchMode> {
     pads.listen(_onPad);
     FocusManager.instance.addEarlyKeyEventHandler(_onEarlyKey);
     FocusManager.instance.addListener(_onFocus);
+    if (!widget.config.tvAsked) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_askScreen());
+      });
+    }
     _sessionCount = activeGameCount;
     gameSessions.addListener(_onSessions);
     _focusSoon();
@@ -519,13 +525,36 @@ class _CouchModeState extends State<CouchMode> {
   }
 
   void _press(PadKey key) {
-    _listenFor(key);
+    _listenFor(key, pad: true);
     _key(key);
   }
 
   void _sound(CouchSound sound) {
     if (!widget.config.soundUiSounds) return;
     unawaited(_sounds.play(sound, widget.config.volume / 100));
+  }
+
+  void _vibrate(CouchSound sound) {
+    final light = sound == CouchSound.move || sound == CouchSound.type;
+    unawaited(rumble(
+      strong: light ? 0 : .25,
+      weak: light ? .3 : .45,
+      milliseconds: light ? 25 : 45,
+    ));
+  }
+
+  Future<void> _askScreen() async {
+    final chosen = await chooseCouchScreen(
+      context,
+      screen: widget.config.tvScreen,
+      resolution: widget.config.tvResolution,
+    );
+    if (!mounted || chosen.choice == ScreenChoice.nothing) return;
+    widget.onChange(widget.config.copyWith(
+      tvScreen: chosen.screen,
+      tvResolution: chosen.resolution,
+      tvAsked: true,
+    ));
   }
 
   void _onSessions() {
@@ -558,8 +587,9 @@ class _CouchModeState extends State<CouchMode> {
     );
   }
 
-  void _listenFor(PadKey? key) {
-    if (_listening || !widget.config.soundUiSounds) return;
+  void _listenFor(PadKey? key, {bool pad = false}) {
+    final vibrates = pad && widget.config.vibration;
+    if (_listening || !vibrates && !widget.config.soundUiSounds) return;
     _listening = true;
     final before = _moment();
     unawaited(WidgetsBinding.instance.endOfFrame
@@ -567,7 +597,10 @@ class _CouchModeState extends State<CouchMode> {
         .then((_) {
       _listening = false;
       if (!mounted) return;
-      if (_soundOf(key, before, _moment()) case final sound?) _sound(sound);
+      final sound = _soundOf(key, before, _moment());
+      if (sound == null) return;
+      _sound(sound);
+      if (vibrates) _vibrate(sound);
     }));
   }
 

@@ -76,6 +76,10 @@ void main() {
           'startInBigPicture': true,
           'bigArt': true,
           'steamControls': false,
+          'vibration': false,
+          'screen': 'HDMI-A-1',
+          'resolution': '1920x1080; reboot',
+          'screenAsked': true,
           'screensaver': 20,
         },
       });
@@ -83,6 +87,15 @@ void main() {
       expect(config.startInCouchMode, true);
       expect(config.bigArt, true);
       expect(config.steamControls, false);
+      expect(config.vibration, false);
+      expect(Config.defaultConfig.vibration, true);
+      expect(config.tvScreen, 'HDMI-A-1');
+      expect(config.tvResolution, '');
+      expect(config.tvAsked, true);
+      expect(
+          normalizeConfig(config.copyWith(tvResolution: '1920x1080').toJson())
+              .tvResolution,
+          '1920x1080');
       expect(Config.defaultConfig.steamControls, true);
       expect(config.screensaver, 20);
       final saved = config.toJson();

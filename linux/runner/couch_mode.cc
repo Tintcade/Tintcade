@@ -83,6 +83,29 @@ class Pads {
     look();
   }
 
+  void rumble(double strong, double weak, int milliseconds) {
+    for (const auto& pad : pads_) {
+      if (pad->fd != last_) continue;
+      const auto part = [](double value) {
+        return static_cast<__u16>(std::clamp(value, 0.0, 1.0) * 0xffff);
+      };
+      ff_effect effect{};
+      effect.type = FF_RUMBLE;
+      effect.id = static_cast<__s16>(pad->effect);
+      effect.u.rumble.strong_magnitude = part(strong);
+      effect.u.rumble.weak_magnitude = part(weak);
+      effect.replay.length =
+          static_cast<__u16>(std::clamp(milliseconds, 0, 1000));
+      if (ioctl(pad->fd, EVIOCSFF, &effect) < 0) return;
+      pad->effect = effect.id;
+      input_event play{};
+      play.type = EV_FF;
+      play.code = static_cast<__u16>(effect.id);
+      play.value = 1;
+      if (write(pad->fd, &play, sizeof(play)) < 0) return;
+    }
+  }
+
   void stop() {
     if (watch_ < 0) return;
     g_source_remove(watch_source_);
@@ -126,6 +149,7 @@ class Pads {
     std::map<int, int> axes;
     std::set<int> buttons;
     bool changed = true;
+    int effect = -1;
 
     ~Pad() {
       if (source != 0) g_source_remove(source);
@@ -190,7 +214,8 @@ class Pads {
 
   void open_pad(const std::string& device, const std::string& name, int vendor,
                 int product) {
-    const int fd = open(device.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int fd = open(device.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) fd = open(device.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return;
     auto pad = std::make_unique<Pad>();
     pad->owner = this;
@@ -274,6 +299,7 @@ class Pads {
   }
 
   void tell(const char* what, const Pad* pad) {
+    last_ = pad->fd;
     g_autoptr(FlValue) message = fl_value_new_map();
     fl_value_set_string_take(message, "key", fl_value_new_string(what));
     fl_value_set_string_take(
@@ -316,6 +342,7 @@ class Pads {
   FlMethodChannel* channel_;
   std::vector<std::unique_ptr<Pad>> pads_;
   const Pad* holding_ = nullptr;
+  int last_ = -1;
   int watch_ = -1;
   guint watch_source_ = 0;
   guint look_ = 0;
@@ -362,6 +389,42 @@ void set_fixed_size(bool fixed) {
 
 bool wanted_ = false;
 bool full_ = false;
+std::string screen_;
+
+std::string plug_name(int monitor) {
+  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+  g_autofree gchar* name = gdk_screen_get_monitor_plug_name(
+      gtk_window_get_screen(window_), monitor);
+  G_GNUC_END_IGNORE_DEPRECATIONS
+  return name == nullptr ? "" : name;
+}
+
+FlValue* screens() {
+  GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(window_));
+  FlValue* all = fl_value_new_list();
+  for (int i = 0; i < gdk_display_get_n_monitors(display); ++i) {
+    const gchar* model =
+        gdk_monitor_get_model(gdk_display_get_monitor(display, i));
+    FlValue* screen = fl_value_new_map();
+    fl_value_set_string_take(screen, "name",
+                             fl_value_new_string(plug_name(i).c_str()));
+    fl_value_set_string_take(
+        screen, "model", fl_value_new_string(model == nullptr ? "" : model));
+    fl_value_append_take(all, screen);
+  }
+  return all;
+}
+
+void fill_screen() {
+  GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(window_));
+  for (int i = 0; i < gdk_display_get_n_monitors(display); ++i) {
+    if (screen_.empty() || plug_name(i) != screen_) continue;
+    gtk_window_fullscreen_on_monitor(window_, gtk_window_get_screen(window_),
+                                     i);
+    return;
+  }
+  gtk_window_fullscreen(window_);
+}
 
 gboolean back_to_size(gpointer) {
   if (!wanted_ && !full_) {
@@ -389,7 +452,7 @@ void set_fullscreen(bool on) {
     set_fixed_size(false);
     // The window manager has to know that before it is asked.
     gtk_container_check_resize(GTK_CONTAINER(window_));
-    gtk_window_fullscreen(window_);
+    fill_screen();
     return;
   }
   gtk_window_unfullscreen(window_);
@@ -404,6 +467,32 @@ void on_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
                   fl_value_get_bool(arguments);
   if (g_strcmp0(name, "fullscreen") == 0) {
     set_fullscreen(on);
+  } else if (g_strcmp0(name, "screen") == 0) {
+    screen_ = arguments != nullptr &&
+                      fl_value_get_type(arguments) == FL_VALUE_TYPE_STRING
+                  ? fl_value_get_string(arguments)
+                  : "";
+  } else if (g_strcmp0(name, "screens") == 0) {
+    g_autoptr(FlValue) all = screens();
+    fl_method_call_respond_success(call, all, nullptr);
+    return;
+  } else if (g_strcmp0(name, "rumble") == 0) {
+    if (arguments != nullptr &&
+        fl_value_get_type(arguments) == FL_VALUE_TYPE_LIST &&
+        fl_value_get_length(arguments) == 3) {
+      const auto number = [&](size_t at) {
+        FlValue* value = fl_value_get_list_value(arguments, at);
+        switch (fl_value_get_type(value)) {
+          case FL_VALUE_TYPE_FLOAT:
+            return fl_value_get_float(value);
+          case FL_VALUE_TYPE_INT:
+            return static_cast<double>(fl_value_get_int(value));
+          default:
+            return 0.0;
+        }
+      };
+      pads_->rumble(number(0), number(1), static_cast<int>(number(2)));
+    }
   } else if (g_strcmp0(name, "scale") == 0) {
     const double scale = arguments != nullptr && fl_value_get_type(arguments) ==
                                                      FL_VALUE_TYPE_FLOAT

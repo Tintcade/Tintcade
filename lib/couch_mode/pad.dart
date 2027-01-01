@@ -8,7 +8,7 @@ import '../game_action.dart';
 
 const _channel = MethodChannel('tintcade/couch_mode');
 
-Future<void> _tell(String what, bool on) async {
+Future<void> _tell(String what, Object on) async {
   try {
     await _channel.invokeMethod<void>(what, on);
   } on MissingPluginException {
@@ -17,6 +17,28 @@ Future<void> _tell(String what, bool on) async {
 }
 
 Future<void> setFullscreen(bool on) => _tell('fullscreen', on);
+
+Future<void> setScreen(String name) => _tell('screen', name);
+
+Future<void> rumble({
+  required double strong,
+  required double weak,
+  required int milliseconds,
+}) =>
+    _tell('rumble', [strong, weak, milliseconds]);
+
+Future<List<({String name, String model})>> screenNames() async {
+  try {
+    final screens = await _channel.invokeListMethod<Map>('screens');
+    return [
+      for (final screen in screens ?? const <Map>[])
+        if (screen['name'] case final String name when name.isNotEmpty)
+          (name: name, model: screen['model'] as String? ?? ''),
+    ];
+  } on MissingPluginException {
+    return [];
+  }
+}
 
 enum PadKind { keyboard, xbox, playstation, nintendo }
 
