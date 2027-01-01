@@ -230,7 +230,7 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [x] Log in and set up Tintcade without a mouse or keyboard
 - [x] Options of a game: properties, Proton version, controller layout, DLC and uninstall
 - [x] Sort and filter the library, and edit collections
-- [ ] Browse the stores and your wishlist
+- [x] Browse the stores and your wishlist
 - [ ] Chat with friends, and accept requests and invites
 - [ ] Achievements, screenshots, recordings and news
 - [ ] Notices you can open with a controller

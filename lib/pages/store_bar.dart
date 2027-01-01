@@ -10,6 +10,15 @@ import '../widgets.dart';
 import '../widgets/drop_panel.dart';
 import 'store_offer_card.dart';
 
+class StoreTop extends StatelessWidget {
+  const StoreTop({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
+}
+
 /// What the page under the bar is.
 enum StorePlace { front, category, wishlist, other }
 

@@ -19,6 +19,7 @@ import '../pages/downloads.dart';
 import '../pages/settings.dart';
 import '../pages/stores.dart';
 import '../shelves.dart';
+import '../steam_wallet.dart';
 import '../store_install.dart';
 import '../tokens.dart';
 import '../widgets.dart';
@@ -34,6 +35,7 @@ import 'pad.dart';
 import 'screensaver.dart';
 import 'search_page.dart';
 import 'sounds.dart';
+import 'store_page.dart';
 import 'tile.dart';
 
 /// What couch mode asks of the app around it.
@@ -60,6 +62,7 @@ typedef _Moment = ({
 const _tabs = [
   'Home',
   'Library',
+  'Stores',
   'Search',
   'Friends',
   'Downloads',
@@ -88,6 +91,7 @@ class CouchMode extends StatefulWidget {
     required this.updates,
     required this.friends,
     required this.friendsIn,
+    required this.wallet,
     required this.config,
     required this.onChange,
     required this.onReloadLibrary,
@@ -114,6 +118,7 @@ class CouchMode extends StatefulWidget {
   final List<Game> updates;
   final FriendsModel friends;
   final int Function(Game game) friendsIn;
+  final SteamWalletModel wallet;
   final Config config;
   final ValueChanged<Config> onChange;
   final VoidCallback onReloadLibrary;
@@ -621,6 +626,7 @@ class _CouchModeState extends State<CouchMode> {
       (PadKey.menu, 'Menu'),
       if (on != null) (PadKey.west, on.installed ? 'Play' : 'Install'),
       (PadKey.north, _tab == 'Search' ? 'Type' : 'Search'),
+      if (_tab == 'Stores') (PadKey.r2, 'Scroll'),
       if (_tab == 'Library') (PadKey.view, 'Sort and filter'),
       if (_tab == 'Settings') (PadKey.r2, 'Next section'),
       (PadKey.accept, 'Select'),
@@ -649,6 +655,16 @@ class _CouchModeState extends State<CouchMode> {
           onOpen: _open,
           onFocus: _focused,
           first: _first,
+          onHandler: (handler) => _handler = handler,
+        ),
+      'Stores' => BigStorePage(
+          key: const ValueKey('Stores'),
+          config: widget.config,
+          onChange: widget.onChange,
+          games: widget.games,
+          wallet: widget.wallet,
+          onOpenGame: widget.onOpenGame,
+          onAdded: widget.onReloadLibrary,
           onHandler: (handler) => _handler = handler,
         ),
       'Search' => SearchPage(

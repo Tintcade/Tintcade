@@ -223,7 +223,7 @@ void main() {
     expect(find.text('Continue playing'), findsOneWidget);
     expect(on(tester), 'Anchor Bay');
     // A page without anything to choose leaves the focus on its tab.
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < 5; i++) {
       await press(tester, 'r1');
     }
     expect(find.byType(DownloadsView), findsOneWidget);
@@ -241,7 +241,7 @@ void main() {
   Future<void> openSettings(WidgetTester tester,
       {String? accentSource}) async {
     await open(tester, accentSource: accentSource);
-    for (var i = 0; i < 5; i++) {
+    for (var i = 0; i < 6; i++) {
       await press(tester, 'r1');
     }
     expect(find.byType(SettingsView), findsOneWidget);
@@ -690,6 +690,7 @@ void main() {
     expect(since(), [CouchSound.open]);
     await press(tester, 'r2');
     expect(since(), [CouchSound.jump]);
+    await press(tester, 'r1');
     await press(tester, 'r1');
     since();
     await hit(tester, LogicalKeyboardKey.keyB);

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../css.dart';
 import '../tokens.dart';
 import '../widgets.dart';
+import '../widgets/drop_panel.dart';
 import 'hints.dart';
 import 'pad.dart';
 
@@ -100,6 +101,11 @@ bool steerPopup(BuildContext page, PadKey key) {
   if (key == PadKey.accept && typeInto(focused)) return true;
   if (focused?.findAncestorStateOfType<SelectMenuState>() case final menu?) {
     key == PadKey.back ? menu.dismiss() : steer(key);
+    return true;
+  }
+  if (focused?.findAncestorStateOfType<DropPanelState>() case final panel?
+      when panel.hasFocus && key == PadKey.back) {
+    panel.dismiss();
     return true;
   }
   if (ModalRoute.of(page)?.isCurrent ?? true) return false;

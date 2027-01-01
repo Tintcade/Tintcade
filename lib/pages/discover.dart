@@ -79,6 +79,7 @@ class DiscoverView extends StatefulWidget {
     required this.wallet,
     required this.onOpenGame,
     this.onAdded,
+    this.onMove,
     this.shop = 'Steam',
     this.store,
   });
@@ -96,13 +97,14 @@ class DiscoverView extends StatefulWidget {
 
   /// The account got a new game.
   final VoidCallback? onAdded;
+  final ValueChanged<bool>? onMove;
   final Storefront? store;
 
   @override
-  State<DiscoverView> createState() => _DiscoverViewState();
+  State<DiscoverView> createState() => DiscoverViewState();
 }
 
-class _DiscoverViewState extends State<DiscoverView> {
+class DiscoverViewState extends State<DiscoverView> {
   final _search = TextEditingController();
   bool _started = false;
 
@@ -205,8 +207,15 @@ class _DiscoverViewState extends State<DiscoverView> {
     appHistory.leave(this);
   }
 
+  bool back() {
+    if (_trail.length < 2) return false;
+    _back();
+    return true;
+  }
+
   void _show(List<_Place> trail) {
     if (!mounted) return;
+    widget.onMove?.call(trail.length < _trail.length);
     _place.offset = Scrollable.maybeOf(context)?.position.pixels ?? 0;
     setState(() => _trail = trail);
     if (_place.front) _search.clear();
@@ -214,6 +223,7 @@ class _DiscoverViewState extends State<DiscoverView> {
   }
 
   void _go(_Place place) {
+    widget.onMove?.call(false);
     _place.offset = Scrollable.maybeOf(context)?.position.pixels ?? 0;
     if (appHistory.hosted) {
       final from = _trail;
@@ -253,6 +263,7 @@ class _DiscoverViewState extends State<DiscoverView> {
       ));
       return _show(to);
     }
+    widget.onMove?.call(true);
     final left = _trail.last;
     setState(() => _trail.removeLast());
     // Not while its page is still shown.
@@ -500,7 +511,7 @@ class _DiscoverViewState extends State<DiscoverView> {
           children: [
             ListenableBuilder(
               listenable: storeCart,
-              builder: (context, _) => _bar(front, wishes),
+              builder: (context, _) => StoreTop(child: _bar(front, wishes)),
             ),
             const SizedBox(height: 20),
             if (errors.isNotEmpty) ...[

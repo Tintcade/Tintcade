@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../couch_mode/scale.dart';
 import '../css.dart';
 import '../easings.dart';
 import '../tokens.dart';
@@ -32,15 +33,19 @@ class DropPanel extends StatefulWidget {
   final bool? open;
 
   @override
-  State<DropPanel> createState() => _DropPanelState();
+  State<DropPanel> createState() => DropPanelState();
 }
 
-class _DropPanelState extends State<DropPanel> {
+class DropPanelState extends State<DropPanel> {
   final _portal = OverlayPortalController();
   final _link = LayerLink();
   final _group = Object();
   Timer? _wait;
   double _shift = 0;
+  final _inside = FocusScopeNode(debugLabel: 'Drop panel');
+  FocusNode? _button;
+
+  bool get hasFocus => _inside.hasFocus;
 
   @override
   void didUpdateWidget(covariant DropPanel oldWidget) {
@@ -56,6 +61,7 @@ class _DropPanelState extends State<DropPanel> {
   @override
   void dispose() {
     _wait?.cancel();
+    _inside.dispose();
     super.dispose();
   }
 
@@ -69,12 +75,24 @@ class _DropPanelState extends State<DropPanel> {
       _shift = math.max(math.min(0, room), 12 - left);
       _portal.show();
     });
+    if (!couchMode.value || widget.open != null) return;
+    _button = FocusManager.instance.primaryFocus;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_portal.isShowing) return;
+      _inside.requestFocus();
+      _inside.nextFocus();
+    });
   }
 
   void _close() {
     _wait?.cancel();
-    if (_portal.isShowing) setState(_portal.hide);
+    if (!_portal.isShowing) return;
+    if (_inside.hasFocus) _button?.requestFocus();
+    _button = null;
+    setState(_portal.hide);
   }
+
+  void dismiss() => _close();
 
   void _enter(PointerEvent _) {
     if (!widget.onHover || widget.open != null) return;
@@ -134,7 +152,12 @@ class _DropPanelState extends State<DropPanel> {
                       ),
                     ],
                   ),
-                  child: widget.panel(context, _close),
+                  child: widget.open == null
+                      ? FocusScope(
+                          node: _inside,
+                          child: widget.panel(context, _close),
+                        )
+                      : widget.panel(context, _close),
                 ),
               ),
             ),

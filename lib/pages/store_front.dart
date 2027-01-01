@@ -576,12 +576,19 @@ mixin _Rotating<T extends StatefulWidget> on State<T> {
     super.dispose();
   }
 
+  bool get _focused => identical(
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorStateOfType<_Rotating>(),
+        this,
+      );
+
   void _restart() {
     _timer?.cancel();
     _timer = Timer.periodic(pause, (_) {
       final state = WidgetsBinding.instance.lifecycleState;
       if (!active ||
           held ||
+          _focused ||
           count < 2 ||
           state != null && state != AppLifecycleState.resumed ||
           MediaQuery.disableAnimationsOf(context)) {
