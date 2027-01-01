@@ -226,6 +226,34 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [x] Switch modes with one button
 - [x] Start in Big Picture
 - [x] Big Art Mode and a screensaver
+- [ ] Settings in Big Picture, all of them within reach of a controller
+- [ ] Log in and set up Tintcade without a mouse or keyboard
+- [ ] Options of a game: properties, Proton version, controller layout, DLC and uninstall
+- [ ] Sort and filter the library, and edit collections
+- [ ] Browse the stores and your wishlist
+- [ ] Chat with friends, and accept requests and invites
+- [ ] Achievements, screenshots, recordings and news
+- [ ] Notices you can open with a controller
+- [ ] On-screen keyboard for every text field, not only search
+- [ ] Sounds and vibration as you move around
+- [ ] Choose the screen and resolution for a TV
+
+On the Steam Deck and other handhelds:
+
+- [ ] Start from Steam's Game Mode, with the overlay working there
+- [ ] A session of its own, to boot straight into Tintcade
+- [ ] Touchscreen, trackpads, gyro and back buttons
+- [ ] Button pictures that match the Steam Deck
+- [ ] Time, battery and Wi-Fi at the top
+- [ ] Quick menu over a game: brightness, volume, Wi-Fi, Bluetooth and sound output
+- [ ] Performance in the quick menu: frame limit, refresh rate, power limit and upscaling, kept for each game
+- [ ] Steam Deck Verified badges on covers, and a shelf of games that run well
+- [ ] Install to the SD card, and notice when it is put in or taken out
+- [ ] Sleep and wake without losing the game or a download
+- [ ] Keep downloading with the screen off
+- [ ] Save battery: fewer animations, and nothing in the background while a game runs
+- [ ] Switch layout when docked to a TV
+- [ ] Sleep, restart and shut down from the menu
  
 </details>
  
