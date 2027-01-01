@@ -22,6 +22,7 @@ import 'game_page.dart';
 import 'hints.dart';
 import 'home_page.dart';
 import 'library_page.dart';
+import 'keyboard.dart';
 import 'pad.dart';
 import 'screensaver.dart';
 import 'search_page.dart';
@@ -357,7 +358,8 @@ class _CouchModeState extends State<CouchMode> {
       focus: focus,
       game: _game?.id,
       tab: _tabs.indexOf(_tab),
-      query: _query,
+      query: around?.findAncestorStateOfType<TouchKeyboardState>()?.typed ??
+          _query,
       sessions: activeGameCount,
       popup: !(ModalRoute.of(context)?.isCurrent ?? true) ||
           around?.findAncestorStateOfType<SelectMenuState>() != null,
@@ -415,8 +417,14 @@ class _CouchModeState extends State<CouchMode> {
   }
 
   void _key(PadKey key) {
-    final menu = FocusManager.instance.primaryFocus?.context
-        ?.findAncestorStateOfType<SelectMenuState>();
+    final focused = FocusManager.instance.primaryFocus?.context;
+    if (focused?.findAncestorStateOfType<TouchKeyboardState>()
+        case final keyboard?) {
+      keyboard.onPad(key);
+      return;
+    }
+    if (key == PadKey.accept && typeInto(focused)) return;
+    final menu = focused?.findAncestorStateOfType<SelectMenuState>();
     if (menu != null) {
       key == PadKey.back ? menu.dismiss() : steer(key);
       return;
@@ -505,6 +513,19 @@ class _CouchModeState extends State<CouchMode> {
     return KeyEventResult.ignored;
   }
 
+  Future<bool> _openKeyboard() => showTouchKeyboard(
+        context,
+        TypedText(
+          read: () => TextEditingValue(
+            text: _query,
+            selection: TextSelection.collapsed(offset: _query.length),
+          ),
+          write: (value) => setState(() => _query = value.text),
+          hint: tr('Search your games'),
+        ),
+        dim: false,
+      );
+
   /// Takes the last letter away with null.
   void _type(String? letter) => setState(() {
         _query = letter != null
@@ -529,13 +550,8 @@ class _CouchModeState extends State<CouchMode> {
     final on = _on;
     return [
       (PadKey.menu, 'Menu'),
-      if (_tab == 'Search') ...[
-        (PadKey.west, 'Delete'),
-        (PadKey.north, 'Space'),
-      ] else ...[
-        if (on != null) (PadKey.west, on.installed ? 'Play' : 'Install'),
-        (PadKey.north, 'Search'),
-      ],
+      if (on != null) (PadKey.west, on.installed ? 'Play' : 'Install'),
+      (PadKey.north, _tab == 'Search' ? 'Type' : 'Search'),
       if (_tab == 'Settings') (PadKey.r2, 'Next section'),
       (PadKey.accept, 'Select'),
       if (_tab != 'Home') (PadKey.back, 'Back'),
@@ -565,7 +581,7 @@ class _CouchModeState extends State<CouchMode> {
           key: const ValueKey('Search'),
           games: widget.games,
           query: _query,
-          onType: _type,
+          onType: _openKeyboard,
           onClear: () => setState(() => _query = ''),
           onOpen: _open,
           onFocus: _focused,

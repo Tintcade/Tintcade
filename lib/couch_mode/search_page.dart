@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../css.dart';
@@ -5,11 +7,12 @@ import '../game_library.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'couch_mode.dart' show PadHandler;
+import 'keyboard.dart';
 import 'pad.dart';
 import 'tile.dart';
 
-/// Letters to choose from beside what they find. A real keyboard works too.
-class SearchPage extends StatelessWidget {
+/// A bar that opens the letters, above the games it finds.
+class SearchPage extends StatefulWidget {
   const SearchPage({
     super.key,
     required this.games,
@@ -24,17 +27,21 @@ class SearchPage extends StatelessWidget {
 
   final List<Game> games;
   final String query;
-
-  /// Null takes the last letter away.
-  final ValueChanged<String?> onType;
+  final Future<bool> Function() onType;
   final VoidCallback onClear;
   final ValueChanged<Game> onOpen;
   final ValueChanged<Game> onFocus;
   final FocusNode first;
   final ValueChanged<PadHandler> onHandler;
 
-  static const _letters = 'abcdefghijklmnopqrstuvwxyz0123456789';
   static const _most = 40;
+  static const _offered = 24;
+
+  static List<Game> offer(List<Game> games) => {
+        ...recentGames(games, _offered),
+        ...games.where((game) => game.installed),
+        ...games,
+      }.take(_offered).toList();
 
   /// Those that begin with it come first.
   static List<Game> find(List<Game> games, String query) {
@@ -48,149 +55,138 @@ class SearchPage extends StatelessWidget {
     return [...begin, ...inside].take(_most).toList();
   }
 
-  bool _onPad(PadKey key) {
-    if (key == PadKey.west) {
-      onType(null);
-    } else if (key == PadKey.north) {
-      onType(' ');
+  @override
+  State<SearchPage> createState() => _SearchPageState();
+}
+
+class _SearchPageState extends State<SearchPage> {
+  final _top = FocusNode();
+
+  @override
+  void dispose() {
+    _top.dispose();
+    super.dispose();
+  }
+
+  Future<void> _type() async {
+    if (!await widget.onType()) return;
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted && _top.context != null) _top.requestFocus();
+  }
+
+  void _leaveBar(TraversalDirection direction) {
+    if (direction == TraversalDirection.down && _top.context != null) {
+      _top.requestFocus();
     } else {
-      return false;
+      widget.first.focusInDirection(direction);
     }
+  }
+
+  bool _onPad(PadKey key) {
+    if (key != PadKey.north) return false;
+    unawaited(_type());
     return true;
   }
 
-  Widget _key(String label, VoidCallback onTap,
-          {FocusNode? node, String? icon, String? says}) =>
-      Pressable(
-        onTap: onTap,
-        focusNode: node,
-        focusRadius: S.s,
-        semanticLabel: says ?? label,
-        builder: (context, state) => CssBox(
-          'big-key',
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: state.pressed || state.focused
-                ? C.secondaryContainer
-                : C.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(S.s),
-          ),
-          child: icon != null
-              ? SymbolIcon(icon, size: 22, color: C.onSurface)
-              : CssText(
-                  label,
-                  style: gs(20,
-                      weight: 600, lineHeight: 1.2, color: C.onSurface),
+  Widget _bar() => Row(
+        children: [
+          Expanded(
+            child: Pressable(
+              onTap: () => unawaited(_type()),
+              focusNode: widget.first,
+              extraActions: {
+                DirectionalFocusIntent: CallbackAction<DirectionalFocusIntent>(
+                  onInvoke: (intent) => _leaveBar(intent.direction),
                 ),
-        ),
+              },
+              focusRadius: S.full,
+              semanticLabel: 'Search your games',
+              builder: (context, state) => CssBox(
+                'big-search',
+                height: 64,
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                decoration: BoxDecoration(
+                  color: state.hovered || state.focused
+                      ? C.surfaceContainerHighest
+                      : C.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(S.full),
+                ),
+                child: Row(
+                  children: [
+                    SymbolIcon('search', size: 26, color: C.onSurfaceVariant),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: CssText.raw(
+                        widget.query.isEmpty ? tr('Search your games') : widget.query,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: gs(22,
+                            lineHeight: 1.2,
+                            color: widget.query.isEmpty
+                                ? C.onSurfaceVariant
+                                : C.onSurface),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (widget.query.isNotEmpty) ...[
+            const SizedBox(width: 14),
+            SizedBox.square(
+              dimension: 64,
+              child: BigKey('', widget.onClear, icon: 'close', says: 'Clear'),
+            ),
+          ],
+        ],
       );
 
   @override
   Widget build(BuildContext context) {
-    onHandler(_onPad);
-    final found = find(games, query);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(56, 12, 0, 0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 384,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                CssBox(
-                  'big-search',
-                  height: 60,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  alignment: Alignment.centerLeft,
-                  decoration: BoxDecoration(
-                    color: C.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(S.m),
-                  ),
-                  child: CssText.raw(
-                    query.isEmpty ? tr('Search your games') : query,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: gs(22,
-                        weight: 500,
-                        lineHeight: 1.3,
-                        color:
-                            query.isEmpty ? C.onSurfaceVariant : C.onSurface),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                GridView.count(
-                  crossAxisCount: 6,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 1.12,
-                  children: [
-                    for (var i = 0; i < _letters.length; i++)
-                      _key(
-                        _letters[i].toUpperCase(),
-                        () => onType(_letters[i]),
-                        node: i == 0 ? first : null,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 48,
-                  child: Row(
-                    spacing: 8,
-                    children: [
-                      Expanded(
-                        flex: 2,
-                        child: _key('Space', () => onType(' ')),
-                      ),
-                      Expanded(
-                        child: _key('', () => onType(null),
-                            icon: 'arrow_back', says: 'Delete'),
-                      ),
-                      Expanded(
-                        child: _key('', onClear, icon: 'close', says: 'Clear'),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+    widget.onHandler(_onPad);
+    final searching = widget.query.trim().isNotEmpty;
+    final found = searching ? SearchPage.find(widget.games, widget.query) : SearchPage.offer(widget.games);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(56, 12, 56, 0),
+          child: _bar(),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(56, 18, 56, 4),
+          child: CssText(
+            found.isEmpty
+                ? searching
+                    ? 'No game is called that.'
+                    : 'Your library is empty.'
+                : searching
+                    ? 'Found in your library'
+                    : 'Pick up where you left off',
+            style: gs(18, weight: 600, color: C.onSurfaceVariant),
+          ),
+        ),
+        Expanded(
+          child: GridView.builder(
+            padding: const EdgeInsets.fromLTRB(56, 8, 56, 24),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 180,
+              mainAxisSpacing: 20,
+              crossAxisSpacing: 20,
+              childAspectRatio: 2 / 3,
+            ),
+            itemCount: found.length,
+            itemBuilder: (context, index) => BigTile(
+              key: ValueKey(found[index].id),
+              game: found[index],
+              focusNode: index == 0 ? _top : null,
+              onOpen: () => widget.onOpen(found[index]),
+              onFocus: () => widget.onFocus(found[index]),
             ),
           ),
-          const SizedBox(width: 40),
-          Expanded(
-            child: found.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.only(top: 14),
-                    child: CssText(
-                      query.trim().isEmpty
-                          ? 'What you look for shows up here.'
-                          : 'No game is called that.',
-                      style: gs(18, color: C.onSurfaceVariant),
-                    ),
-                  )
-                : GridView.builder(
-                    padding: const EdgeInsets.fromLTRB(8, 8, 56, 24),
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 180,
-                      mainAxisSpacing: 20,
-                      crossAxisSpacing: 20,
-                      childAspectRatio: 2 / 3,
-                    ),
-                    itemCount: found.length,
-                    itemBuilder: (context, index) => BigTile(
-                      key: ValueKey(found[index].id),
-                      game: found[index],
-                      onOpen: () => onOpen(found[index]),
-                      onFocus: () => onFocus(found[index]),
-                    ),
-                  ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

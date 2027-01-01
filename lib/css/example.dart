@@ -54,7 +54,7 @@ ${sizeTokens.map((token) => '  /* --${token.$1}: ${token.$2.round()}px; */').joi
   home-friends, home-download, home-week, home-achievement, game-banner, game-menu-item, stat-card, page-tab, pinned-game,
   pad-battery, pad-test, paired-device,
   friend-panel, chat-tab, command-palette, command, skeleton,
-  couch-mode, couch-mode-button, big-top, big-tab, big-row, big-more, big-shelf, big-search, big-key,
+  couch-mode, couch-mode-button, big-top, big-tab, big-row, big-more, big-shelf, big-search, big-key, big-keyboard,
   big-friend, big-hints, pad-key,
   store-showcase, showcase-thumb, picture-viewer, trailer-controls, trailer-track, trailer-fill { }
   account, category, category-marker, collection-card, library-tool, cover-edit, news-toggle, library-top, category-game, tile-play { }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'package:tintcade/app/shell.dart';
 import 'package:tintcade/autostart.dart';
 import 'package:tintcade/couch_mode/couch_mode.dart';
 import 'package:tintcade/couch_mode/game_page.dart';
+import 'package:tintcade/couch_mode/keyboard.dart';
 import 'package:tintcade/couch_mode/scale.dart';
 import 'package:tintcade/couch_mode/screensaver.dart';
 import 'package:tintcade/couch_mode/search_page.dart';
@@ -310,6 +312,117 @@ void main() {
     await close(tester);
   });
 
+  Future<TextEditingController> openField(
+    WidgetTester tester, {
+    int? maxLines = 1,
+    List<TextInputFormatter>? formatters,
+    ValueChanged<String>? onSubmitted,
+  }) async {
+    final text = TextEditingController(text: 'ab');
+    addTearDown(text.dispose);
+    unawaited(showDialog<void>(
+      context: tester.element(find.byType(CouchMode)),
+      builder: (_) => Dialog(
+        child: TextField(
+          controller: text,
+          autofocus: true,
+          maxLines: maxLines,
+          inputFormatters: formatters,
+          onSubmitted: onSubmitted,
+        ),
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(TouchKeyboard), findsOneWidget);
+    return text;
+  }
+
+  testWidgets('a controller types into a text field', (tester) async {
+    await open(tester);
+    final sent = <String>[];
+    final text = await openField(tester, onSubmitted: sent.add);
+    await press(tester, 'accept');
+    expect(text.text, 'abg');
+    await press(tester, 'l2');
+    await press(tester, 'accept');
+    await press(tester, 'accept');
+    expect(text.text, 'abgGg');
+    await press(tester, 'west');
+    await press(tester, 'north');
+    expect(text.text, 'abgG ');
+    await press(tester, 'l1');
+    await press(tester, 'l1');
+    await press(tester, 'west');
+    expect(text.text, 'abG ');
+    await press(tester, 'r1');
+    await press(tester, 'right');
+    await press(tester, 'accept');
+    expect(text.text, 'abGh ');
+    await hit(tester, LogicalKeyboardKey.keyX);
+    expect(text.text, 'abGhx ');
+    await press(tester, 'back');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(TouchKeyboard), findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(sent, isEmpty);
+    await press(tester, 'accept');
+    await tester.pump(const Duration(seconds: 1));
+    await press(tester, 'menu');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(TouchKeyboard), findsNothing);
+    expect(sent, ['abGhx ']);
+    await press(tester, 'back');
+    await close(tester);
+  });
+
+  testWidgets('a field keeps its rules and its lines', (tester) async {
+    await open(tester);
+    final text = await openField(tester,
+        maxLines: null, formatters: [LengthLimitingTextInputFormatter(4)]);
+    await tester.tap(find.text('Enter').last);
+    await tester.pump();
+    await press(tester, 'north');
+    await press(tester, 'north');
+    expect(text.text, 'ab\n ');
+    await press(tester, 'west');
+    expect(text.text, 'ab\n');
+    await press(tester, 'back');
+    await press(tester, 'back');
+    await close(tester);
+  });
+
+  testWidgets('a controller reaches every letter', (tester) async {
+    await open(tester);
+    await openField(tester);
+    for (final page in ['letters', 'symbols']) {
+      final all = find
+          .descendant(
+              of: find.byType(TouchKeyboard), matching: find.byType(BigKey))
+          .evaluate()
+          .length;
+      final reached = <FocusNode>{};
+      final queue = [FocusManager.instance.primaryFocus!];
+      while (queue.isNotEmpty) {
+        final from = queue.removeLast();
+        if (!reached.add(from)) continue;
+        for (final way in ['down', 'up', 'left', 'right']) {
+          from.requestFocus();
+          await tester.pump();
+          await press(tester, way);
+          queue.add(FocusManager.instance.primaryFocus!);
+        }
+      }
+      expect(reached.length, all, reason: page);
+      await press(tester, 'r2');
+    }
+    await press(tester, 'back');
+    await press(tester, 'back');
+    await close(tester);
+  });
+
   testWidgets('every move has its sound', (tester) async {
     final heard = <CouchSound>[];
     CouchSounds.heard = heard.add;
@@ -345,9 +458,14 @@ void main() {
     expect(since(), [CouchSound.jump]);
     await press(tester, 'r1');
     since();
-    await press(tester, 'accept');
     await hit(tester, LogicalKeyboardKey.keyB);
-    expect(since(), [CouchSound.type, CouchSound.type]);
+    expect(since(), [CouchSound.type]);
+    await press(tester, 'accept');
+    expect(since(), [CouchSound.popupOpen]);
+    await press(tester, 'accept');
+    expect(since(), [CouchSound.type]);
+    await press(tester, 'back');
+    expect(since(), [CouchSound.popupClose]);
     for (var i = 0; i < 3; i++) {
       await press(tester, 'r1');
     }
@@ -390,24 +508,48 @@ void main() {
     await open(tester);
     await press(tester, 'north');
     expect(find.byType(SearchPage), findsOneWidget);
-    await press(tester, 'right'); // B
+    final offered = find.byType(BigTile).evaluate().length;
+    expect(offered, greaterThan(3));
+    await press(tester, 'down');
+    expect(
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<BigTile>(),
+        isNotNull);
+    await press(tester, 'up');
     await press(tester, 'accept');
-    expect(find.byType(BigTile), findsNWidgets(3));
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyO);
-    await rest(tester);
-    expect(find.byType(BigTile), findsOneWidget);
-    await press(tester, 'west');
-    expect(find.byType(BigTile), findsNWidgets(3));
-    // From the letters into what they found, and back to the search.
-    for (var i = 0; i < 5; i++) {
-      await press(tester, 'right');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(TouchKeyboard), findsOneWidget);
+    for (final way in ['down', 'accept']) {
+      await press(tester, way);
     }
+    expect(find.byType(BigTile).evaluate().length, lessThan(offered));
+    await press(tester, 'west');
+    expect(find.byType(BigTile), findsNWidgets(offered));
+    await press(tester, 'menu');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(TouchKeyboard), findsNothing);
+    expect(
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<BigTile>(),
+        isNotNull);
+    await press(tester, 'up');
+
+    await hit(tester, LogicalKeyboardKey.keyB);
+    expect(find.byType(BigTile), findsNWidgets(3));
+    await hit(tester, LogicalKeyboardKey.keyO);
+    expect(find.byType(BigTile), findsOneWidget);
+    await hit(tester, LogicalKeyboardKey.backspace);
+    await press(tester, 'down');
     expect(on(tester), 'Beacon');
     await press(tester, 'accept');
     expect(find.byType(GamePage), findsOneWidget);
     await press(tester, 'back');
     expect(find.byType(SearchPage), findsOneWidget);
     expect(on(tester), 'Beacon');
+    await press(tester, 'north');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(TouchKeyboard), findsOneWidget);
+    await press(tester, 'back');
     await close(tester);
   });
 
