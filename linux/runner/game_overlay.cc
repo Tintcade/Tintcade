@@ -1,4 +1,5 @@
 #include <gdk/gdkx.h>
+#include <gio/gunixsocketaddress.h>
 #include <glib-unix.h>
 #include <gtk/gtk.h>
 #include <json-glib/json-glib.h>
@@ -136,6 +137,17 @@ struct Overlay {
   GDataInputStream* events_output = nullptr;
   bool events_ready = false;
 
+  bool workspace_moved = false;
+  GDataInputStream* workspace_input = nullptr;
+  GSocketConnection* workspace_connection = nullptr;
+  int compositor = 0;  // 1 niri, 2 Hyprland
+  gint64 niri_workspace = -1;
+  gint64 layer_focus_at = 0;
+  gint64 opened_at = 0;
+  bool popup_shortcut_down = false;
+  guint layer_release_timer = 0;
+  guint layer_hide_timer = 0;
+
   GString* input = nullptr;
   gboolean quit = FALSE;
 };
@@ -206,6 +218,131 @@ static bool on_current_workspace(Overlay* o, Window window) {
       cardinal(o->display, o->root, o->net_current_desktop, kUnknown);
   return (wanted & kEvery) == kEvery || wanted == kUnknown ||
          current == kUnknown || wanted == current;
+}
+
+static void clear_layer_held(Overlay* o) {
+  o->held = false;
+  if (o->layer_release_timer != 0) {
+    g_source_remove(o->layer_release_timer);
+    o->layer_release_timer = 0;
+  }
+}
+
+static void focus_window(Overlay* o, Window window);
+
+static bool run_quiet(const char* command, gchar** output) {
+  gchar* out = nullptr;
+  gint status = 0;
+  GError* error = nullptr;
+  const bool started = g_spawn_command_line_sync(
+      command, output != nullptr ? output : &out, nullptr, &status, &error);
+  if (error != nullptr) g_clear_error(&error);
+  if (!started) {
+    if (output == nullptr) g_free(out);
+    return false;
+  }
+  if (!g_spawn_check_wait_status(status, &error)) {
+    if (error != nullptr) g_clear_error(&error);
+    if (output == nullptr) g_free(out);
+    return false;
+  }
+  if (output == nullptr) g_free(out);
+  return true;
+}
+
+static bool focus_game_niri(Overlay* o) {
+  if (o->game == None) return false;
+  const pid_t pid =
+      static_cast<pid_t>(cardinal(o->display, o->game, o->net_pid, 0));
+  if (pid <= 0) return false;
+  gchar* output = nullptr;
+  if (!run_quiet("niri msg --json windows", &output)) return false;
+  bool focused = false;
+  JsonParser* parser = json_parser_new();
+  if (json_parser_load_from_data(parser, output, -1, nullptr)) {
+    JsonNode* root = json_parser_get_root(parser);
+    if (root != nullptr && JSON_NODE_HOLDS_ARRAY(root)) {
+      JsonArray* array = json_node_get_array(root);
+      for (guint i = 0; i < json_array_get_length(array); ++i) {
+        JsonNode* item = json_array_get_element(array, i);
+        if (item == nullptr || !JSON_NODE_HOLDS_OBJECT(item)) continue;
+        JsonObject* object = json_node_get_object(item);
+        if (json_object_get_int_member_with_default(object, "pid", 0) != pid) {
+          continue;
+        }
+        if (!json_object_has_member(object, "id")) break;
+        const gint64 id = json_object_get_int_member(object, "id");
+        gchar* command = g_strdup_printf(
+            "niri msg action focus-window --id %" G_GINT64_FORMAT, id);
+        GError* error = nullptr;
+        if (g_spawn_command_line_async(command, &error)) {
+          focused = true;
+        } else if (error != nullptr) {
+          g_clear_error(&error);
+        }
+        g_free(command);
+        break;
+      }
+    }
+  }
+  g_object_unref(parser);
+  g_free(output);
+  return focused;
+}
+
+static bool focus_game_hyprland(Overlay* o) {
+  if (o->game == None) return false;
+  const pid_t pid =
+      static_cast<pid_t>(cardinal(o->display, o->game, o->net_pid, 0));
+  if (pid <= 0) return false;
+  gchar* output = nullptr;
+  if (!run_quiet("hyprctl -j clients", &output)) return false;
+  bool focused = false;
+  JsonParser* parser = json_parser_new();
+  if (json_parser_load_from_data(parser, output, -1, nullptr)) {
+    JsonNode* root = json_parser_get_root(parser);
+    if (root != nullptr && JSON_NODE_HOLDS_ARRAY(root)) {
+      JsonArray* array = json_node_get_array(root);
+      for (guint i = 0; i < json_array_get_length(array); ++i) {
+        JsonNode* item = json_array_get_element(array, i);
+        if (item == nullptr || !JSON_NODE_HOLDS_OBJECT(item)) continue;
+        JsonObject* object = json_node_get_object(item);
+        if (json_object_get_int_member_with_default(object, "pid", 0) != pid) {
+          continue;
+        }
+        if (!json_object_has_member(object, "address")) break;
+        const gchar* address = json_object_get_string_member(object, "address");
+        if (address == nullptr || *address == '\0') break;
+        gchar* command = g_strdup_printf(
+            "hyprctl dispatch focuswindow address:%s", address);
+        GError* error = nullptr;
+        if (g_spawn_command_line_async(command, &error)) {
+          focused = true;
+        } else if (error != nullptr) {
+          g_clear_error(&error);
+        }
+        g_free(command);
+        break;
+      }
+    }
+  }
+  g_object_unref(parser);
+  g_free(output);
+  return focused;
+}
+
+static void restore_layer_focus(Overlay* o) {
+  if (!o->layer || o->game == None || o->workspace_moved) return;
+  Window focus = None;
+  int revert = 0;
+  XGetInputFocus(o->display, &focus, &revert);
+  if (focus == o->game) return;
+  if (o->compositor == 1) {
+    if (focus_game_niri(o)) return;
+  } else if (o->compositor == 2) {
+    if (focus_game_hyprland(o)) return;
+  }
+  focus_window(o, o->game);
 }
 
 static bool steam_window(Display* display, Window w) {
@@ -857,6 +994,42 @@ static void update_crosshair(Overlay* o) {
   cairo_region_destroy(nothing);
 }
 
+static void cancel_layer_hide(Overlay* o) {
+  if (o->layer_hide_timer != 0) g_source_remove(o->layer_hide_timer);
+  o->layer_hide_timer = 0;
+}
+
+static void finish_layer_hide(Overlay* o) {
+  if (o->layer_hide_timer == 0) return;
+  cancel_layer_hide(o);
+  gtk_widget_hide(GTK_WIDGET(o->popup));
+}
+
+static void hide_layer(Overlay* o) {
+  LayerShell::get().set_keyboard_mode(o->popup, LayerShell::kNoKeyboard);
+  GtkWidget* popup = GTK_WIDGET(o->popup);
+  if (o->game == None || !gtk_widget_get_visible(popup) ||
+      !gtk_window_is_active(o->popup)) {
+    cancel_layer_hide(o);
+    gtk_widget_hide(popup);
+    return;
+  }
+  cairo_region_t* nothing = cairo_region_create();
+  gtk_widget_input_shape_combine_region(popup, nothing);
+  cairo_region_destroy(nothing);
+  gtk_widget_queue_draw(popup);
+  if (o->layer_hide_timer != 0) return;
+  o->layer_hide_timer = g_timeout_add(
+      250,
+      [](gpointer data) -> gboolean {
+        auto* o = static_cast<Overlay*>(data);
+        o->layer_hide_timer = 0;
+        gtk_widget_hide(GTK_WIDGET(o->popup));
+        return G_SOURCE_REMOVE;
+      },
+      o);
+}
+
 // Shows the window when there is something to see. While the overlay is closed
 // the game keeps the keyboard and every click outside pinned panels.
 static void update_popup(Overlay* o) {
@@ -865,10 +1038,15 @@ static void update_popup(Overlay* o) {
   if (o->crosshair != nullptr) gtk_widget_queue_draw(o->crosshair);
   if (o->game == None || (!o->open && !overlay_ui_has_pinned(o->ui))) {
     stop_typing(o, o->game != None);
-    gtk_widget_hide(popup);
+    if (o->layer) {
+      hide_layer(o);
+    } else {
+      gtk_widget_hide(popup);
+    }
     return;
   }
   if (o->layer) {
+    cancel_layer_hide(o);
     LayerShell::get().set_keyboard_mode(
         o->popup, o->open ? LayerShell::kExclusiveKeyboard
                           : LayerShell::kNoKeyboard);
@@ -902,6 +1080,8 @@ static void show_overlay(Overlay* o, bool returning = false) {
   hurry(o);
   if (o->game == None || o->open) return;
   o->open = true;
+  o->opened_at = g_get_monotonic_time();
+  o->popup_shortcut_down = false;
   o->minimized = false;
   position_popup(o);
   overlay_ui_set_open(o->ui, true, returning);
@@ -914,12 +1094,16 @@ static void show_overlay(Overlay* o, bool returning = false) {
   send_visibility(o, true);
 }
 
-static void hide_overlay(Overlay* o, bool refocus, bool leaving = false) {
+static void hide_overlay(Overlay* o, bool refocus, bool leaving = false,
+                         const char* from = "?") {
   hurry(o);
   if (!o->open) return;
   o->open = false;
   if (leaving) {
     // Before anything else: it is over the window the user went to.
+    if (o->layer) {
+      LayerShell::get().set_keyboard_mode(o->popup, LayerShell::kNoKeyboard);
+    }
     gtk_widget_hide(GTK_WIDGET(o->popup));
     XFlush(o->display);
   }
@@ -928,19 +1112,41 @@ static void hide_overlay(Overlay* o, bool refocus, bool leaving = false) {
   stop_input(o);
   update_popup(o);
   if (o->layer) {
-    o->held = false;
     o->raw_modifiers = 0;
+    if (o->layer_release_timer != 0) {
+      g_source_remove(o->layer_release_timer);
+      o->layer_release_timer = 0;
+    }
+    if (g_strcmp0(from, "shortcut") == 0) {
+      o->held = true;
+      o->layer_release_timer = g_timeout_add(
+          400,
+          [](gpointer data) -> gboolean {
+            auto* o = static_cast<Overlay*>(data);
+            bool keys = false, buttons = false;
+            pressed_input(o, &keys, &buttons);
+            if (keys) return G_SOURCE_CONTINUE;
+            o->layer_release_timer = 0;
+            o->held = false;
+            return G_SOURCE_REMOVE;
+          },
+          o);
+    } else {
+      o->held = false;
+    }
+    restore_layer_focus(o);
   } else if (refocus && o->focus_taken) {
     focus_window(o, o->game);
   }
+  if (o->layer) o->layer_focus_at = g_get_monotonic_time() + 300 * G_USEC_PER_SEC / 1000;
   o->focus_grace_until = g_get_monotonic_time() + 900 * G_USEC_PER_SEC / 1000;
-  overlay_log("closed");
+  overlay_log("closed (%s)", from);
   send_visibility(o, false);
 }
 
 static void toggle_overlay(Overlay* o) {
   if (o->open) {
-    hide_overlay(o, true);
+    hide_overlay(o, true, false, "toggle");
   } else {
     show_overlay(o);
   }
@@ -1112,7 +1318,8 @@ static void check_way_back(Overlay* o) {
     hide_way_back(o);
     return;
   }
-  const bool here = on_current_workspace(o, o->way_back_to);
+  const bool here =
+      !o->workspace_moved && on_current_workspace(o, o->way_back_to);
   gtk_widget_set_visible(o->way_back, here);
   if (o->backdrop != nullptr) gtk_widget_set_visible(o->backdrop, here);
 }
@@ -1125,9 +1332,9 @@ static void detach_game(Overlay* o, const char* reason, bool to_wayland = false)
     if (to_wayland && overlay_ui_left_game(o->ui)) {
       show_way_back(o, o->game);
       lift_backdrop(o, o->game);
-      hide_overlay(o, false, true);
+      hide_overlay(o, false, true, "detach");
     } else {
-      hide_overlay(o, false, true);
+      hide_overlay(o, false, true, "detach");
       o->left_open = o->game;
       o->left_at = g_get_monotonic_time();
     }
@@ -1299,7 +1506,9 @@ static void refresh(Overlay* o) {
     watch_profile(o);
   }
 
-  const bool elsewhere = o->game != None && !on_current_workspace(o, o->game);
+  const bool elsewhere =
+      o->game != None &&
+      (o->workspace_moved || !on_current_workspace(o, o->game));
   if (elsewhere) {
     kind = FocusKind::none;
     o->focus_grace_until = 0;
@@ -1311,6 +1520,10 @@ static void refresh(Overlay* o) {
   } else if (o->unfocused_since == 0) {
     o->unfocused_since = now;
   }
+
+  const bool layer_focus_lost =
+      o->layer && o->game != None && kind == FocusKind::none &&
+      other_class == nullptr && (active == None || active == o->game);
 
   switch (kind) {
     case FocusKind::game:
@@ -1324,6 +1537,7 @@ static void refresh(Overlay* o) {
           detach_game(o, "it has another window");
         }
         o->game = focused_game;
+        o->workspace_moved = false;
         o->window_retry_at = 0;
         load_modifier_keys(o);
         overlay_ui_set_game(o->ui, o->game);
@@ -1362,6 +1576,11 @@ static void refresh(Overlay* o) {
     case FocusKind::none:
       if (elsewhere) {
         detach_game(o, "it is on another workspace");
+      } else if (layer_focus_lost) {
+        if (now >= o->layer_focus_at) {
+          restore_layer_focus(o);
+          o->layer_focus_at = now + 300 * G_USEC_PER_SEC / 1000;
+        }
       } else if ((o->open && switched) ||
                  (now >= o->focus_grace_until &&
                   (other_class != nullptr || (visible && switched) ||
@@ -1459,7 +1678,11 @@ static gboolean on_shortcut_event(Overlay* o, XEvent* e, bool* handled) {
     }
     if (raw->detail != o->keycode) return false;
     if (e->xcookie.evtype == XI_RawKeyRelease) {
-      o->held = false;
+      if (o->layer) {
+        clear_layer_held(o);
+      } else {
+        o->held = false;
+      }
     } else if (e->xcookie.evtype == XI_RawKeyPress && !o->held) {
       Window root, child;
       int rx, ry, wx, wy;
@@ -1544,21 +1767,46 @@ static GdkFilterReturn event_filter(GdkXEvent* raw, GdkEvent*, gpointer data) {
 static gboolean on_popup_key(GtkWidget*, GdkEventKey* event, gpointer data) {
   auto* o = static_cast<Overlay*>(data);
   if (overlay_ui_key(o->ui, event)) return TRUE;
-  if (event->hardware_keycode == o->keycode &&
-      modifiers_match(event->state, o->modifiers)) {
-    // Otherwise the raw events do it.
-    if (o->layer || o->xi_opcode == 0) hide_overlay(o, true);
-    return TRUE;  // The shortcut itself must not move keyboard focus.
+  if (event->hardware_keycode == o->keycode) {
+    if (modifiers_match(event->state, o->modifiers)) {
+      if (o->layer) {
+        const bool repeated = o->popup_shortcut_down;
+        o->popup_shortcut_down = true;
+        if (repeated ||
+            g_get_monotonic_time() - o->opened_at < 150 * 1000) {
+          return TRUE;
+        }
+      }
+      // Otherwise the raw events do it.
+      if (o->layer || o->xi_opcode == 0) {
+        hide_overlay(o, true, false, "shortcut");
+      }
+      return TRUE;  // The shortcut itself must not move keyboard focus.
+    }
   }
   if (event->keyval != GDK_KEY_Escape) return FALSE;
   o->last_event_time = event->time;
   if (o->typing) stop_typing(o);
-  hide_overlay(o, true);
+  hide_overlay(o, true, false, "escape");
   return TRUE;
 }
 
+static gboolean on_popup_key_release(GtkWidget*, GdkEventKey* event,
+                                     gpointer data) {
+  auto* o = static_cast<Overlay*>(data);
+  if (!o->layer || event->hardware_keycode != o->keycode) return FALSE;
+  o->popup_shortcut_down = false;
+  clear_layer_held(o);
+  return FALSE;
+}
+
+static gboolean on_popup_focus_out(GtkWidget*, GdkEvent*, gpointer data) {
+  finish_layer_hide(static_cast<Overlay*>(data));
+  return FALSE;
+}
+
 static gboolean on_popup_delete(GtkWidget*, GdkEvent*, gpointer data) {
-  hide_overlay(static_cast<Overlay*>(data), true);
+  hide_overlay(static_cast<Overlay*>(data), true, false, "delete");
   return TRUE;
 }
 
@@ -1626,7 +1874,7 @@ static void process_message(Overlay* o, const char* line) {
       return;
     }
     if (g_strcmp0(command, "close") == 0) {
-      hide_overlay(o, true);
+      hide_overlay(o, true, false, "host");
       g_object_unref(parser);
       return;
     }
@@ -1855,7 +2103,7 @@ static void ui_send_cb(const char* json, gpointer) { send_raw(json); }
 static void ui_open_cb(gpointer data) { show_overlay(static_cast<Overlay*>(data)); }
 
 static void ui_close_cb(bool refocus, gpointer data) {
-  hide_overlay(static_cast<Overlay*>(data), refocus);
+  hide_overlay(static_cast<Overlay*>(data), refocus, false, "ui");
 }
 
 static void ui_need_steam_cb(gpointer data) {
@@ -1971,8 +2219,255 @@ static bool setup_ui(Overlay* o) {
   if (widget == nullptr) return false;
   gtk_container_add(GTK_CONTAINER(o->popup), widget);
   g_signal_connect(o->popup, "key-press-event", G_CALLBACK(on_popup_key), o);
+  g_signal_connect(o->popup, "key-release-event",
+                   G_CALLBACK(on_popup_key_release), o);
+  g_signal_connect(o->popup, "focus-out-event", G_CALLBACK(on_popup_focus_out), o);
   g_signal_connect(o->popup, "delete-event", G_CALLBACK(on_popup_delete), o);
   return true;
+}
+
+static void workspace_changed(Overlay* o) {
+  o->workspace_moved = true;
+  if (o->game == None && o->way_back == nullptr) return;
+  refresh(o);
+  o->left_open = None;
+}
+
+static GDataInputStream* connect_workspace_socket(const char* path,
+                                                  GSocketConnection** keep) {
+  GSocketClient* client = g_socket_client_new();
+  g_socket_client_set_timeout(client, 1000);
+  GSocketAddress* address = g_unix_socket_address_new(path);
+  GSocketConnection* connection = g_socket_client_connect(
+      client, G_SOCKET_CONNECTABLE(address), nullptr, nullptr);
+  g_object_unref(address);
+  g_object_unref(client);
+  if (connection == nullptr) return nullptr;
+  *keep = connection;
+  return g_data_input_stream_new(
+      g_io_stream_get_input_stream(G_IO_STREAM(connection)));
+}
+
+static void on_hyprland_workspace_line(GObject* source, GAsyncResult* result,
+                                       gpointer data) {
+  auto* o = static_cast<Overlay*>(data);
+  GError* error = nullptr;
+  gchar* line = g_data_input_stream_read_line_finish(
+      G_DATA_INPUT_STREAM(source), result, nullptr, &error);
+  if (line == nullptr) {
+    g_clear_error(&error);
+    return;
+  }
+  const bool switched =
+      g_str_has_prefix(line, "workspace>>") ||
+      g_str_has_prefix(line, "workspacev2>>") ||
+      g_str_has_prefix(line, "focusedmon>>") ||
+      g_str_has_prefix(line, "focusedmonv2>>");
+  g_free(line);
+  if (switched) workspace_changed(o);
+  g_data_input_stream_read_line_async(
+      o->workspace_input, G_PRIORITY_DEFAULT, nullptr,
+      on_hyprland_workspace_line, o);
+}
+
+static bool niri_workspace_changed(Overlay* o, const char* line) {
+  JsonParser* parser = json_parser_new();
+  bool switched = false;
+  if (json_parser_load_from_data(parser, line, -1, nullptr)) {
+    JsonNode* root = json_parser_get_root(parser);
+    if (root != nullptr && JSON_NODE_HOLDS_OBJECT(root)) {
+      JsonObject* object = json_node_get_object(root);
+      gint64 focused_id = -1;
+      bool is_focus = false;
+      if (json_object_has_member(object, "WorkspaceActivated")) {
+        JsonNode* node = json_object_get_member(object, "WorkspaceActivated");
+        if (node != nullptr && JSON_NODE_HOLDS_OBJECT(node)) {
+          JsonObject* event = json_node_get_object(node);
+          is_focus = json_object_get_boolean_member_with_default(
+              event, "focused", false);
+          if (is_focus) {
+            focused_id = json_object_get_int_member_with_default(event, "id", -1);
+          }
+        }
+      } else if (json_object_has_member(object, "WorkspacesChanged")) {
+        JsonNode* node = json_object_get_member(object, "WorkspacesChanged");
+        if (node != nullptr && JSON_NODE_HOLDS_OBJECT(node)) {
+          JsonObject* event = json_node_get_object(node);
+          if (json_object_has_member(event, "workspaces")) {
+            JsonNode* list = json_object_get_member(event, "workspaces");
+            if (list != nullptr && JSON_NODE_HOLDS_ARRAY(list)) {
+              JsonArray* array = json_node_get_array(list);
+              gint64 any_active = -1;
+              for (guint i = 0; i < json_array_get_length(array); ++i) {
+                JsonNode* item = json_array_get_element(array, i);
+                if (item == nullptr || !JSON_NODE_HOLDS_OBJECT(item)) continue;
+                JsonObject* workspace = json_node_get_object(item);
+                const gint64 id = json_object_get_int_member_with_default(
+                    workspace, "id", -1);
+                if (json_object_get_boolean_member_with_default(
+                        workspace, "is_focused", false)) {
+                  is_focus = true;
+                  focused_id = id;
+                  break;
+                }
+                if (any_active < 0 &&
+                    json_object_get_boolean_member_with_default(
+                        workspace, "is_active", false)) {
+                  any_active = id;
+                }
+              }
+              if (!is_focus && any_active >= 0) {
+                is_focus = true;
+                focused_id = any_active;
+              }
+            }
+          }
+        }
+      }
+      if (is_focus) {
+        if (focused_id >= 0) {
+          if (o->niri_workspace != -1 && o->niri_workspace != focused_id) {
+            switched = true;
+          }
+          o->niri_workspace = focused_id;
+        } else {
+          switched = true;
+        }
+      }
+    }
+  }
+  g_object_unref(parser);
+  return switched;
+}
+
+static void on_niri_workspace_line(GObject* source, GAsyncResult* result,
+                                   gpointer data) {
+  auto* o = static_cast<Overlay*>(data);
+  GError* error = nullptr;
+  gchar* line = g_data_input_stream_read_line_finish(
+      G_DATA_INPUT_STREAM(source), result, nullptr, &error);
+  if (line == nullptr) {
+    g_clear_error(&error);
+    return;
+  }
+  const bool switched = niri_workspace_changed(o, line);
+  g_free(line);
+  if (switched) workspace_changed(o);
+  g_data_input_stream_read_line_async(
+      o->workspace_input, G_PRIORITY_DEFAULT, nullptr,
+      on_niri_workspace_line, o);
+}
+
+static gchar* discover_niri_socket() {
+  const char* runtime = g_getenv("XDG_RUNTIME_DIR");
+  if (runtime == nullptr || *runtime == '\0') return nullptr;
+  GDir* dir = g_dir_open(runtime, 0, nullptr);
+  if (dir == nullptr) return nullptr;
+  gchar* found = nullptr;
+  const char* name = nullptr;
+  while ((name = g_dir_read_name(dir)) != nullptr) {
+    if (g_str_has_prefix(name, "niri.wayland-") &&
+        g_str_has_suffix(name, ".sock")) {
+      found = g_build_filename(runtime, name, nullptr);
+      break;
+    }
+  }
+  g_dir_close(dir);
+  return found;
+}
+
+static gchar* discover_hyprland_socket() {
+  const char* runtime = g_getenv("XDG_RUNTIME_DIR");
+  const char* bases[2] = {
+      runtime != nullptr && *runtime != '\0' ? runtime : nullptr, "/tmp"};
+  for (const char* base : bases) {
+    if (base == nullptr) continue;
+    gchar* root = g_build_filename(base, "hypr", nullptr);
+    GDir* dir = g_dir_open(root, 0, nullptr);
+    if (dir != nullptr) {
+      gchar* found = nullptr;
+      const char* name = nullptr;
+      while ((name = g_dir_read_name(dir)) != nullptr) {
+        gchar* candidate =
+            g_build_filename(root, name, ".socket2.sock", nullptr);
+        if (g_file_test(candidate, G_FILE_TEST_EXISTS)) {
+          found = candidate;
+          break;
+        }
+        g_free(candidate);
+      }
+      g_dir_close(dir);
+      g_free(root);
+      if (found != nullptr) return found;
+    } else {
+      g_free(root);
+    }
+  }
+  return nullptr;
+}
+
+// Hyprland and niri do not tell X11 which workspace is current.
+static void start_workspace_watch(Overlay* o) {
+  const char* niri = g_getenv("NIRI_SOCKET");
+  gchar* niri_path = (niri != nullptr && *niri != '\0')
+                         ? g_strdup(niri)
+                         : discover_niri_socket();
+  if (niri_path != nullptr) {
+    GSocketConnection* connection = nullptr;
+    GDataInputStream* input = connect_workspace_socket(niri_path, &connection);
+    if (input == nullptr) {
+      overlay_log("could not follow niri workspaces at %s", niri_path);
+      g_free(niri_path);
+      return;
+    }
+    o->compositor = 1;
+    o->workspace_connection = connection;
+    o->workspace_input = input;
+    GOutputStream* out = g_io_stream_get_output_stream(G_IO_STREAM(connection));
+    const char request[] = "\"EventStream\"\n";
+    g_output_stream_write_all(out, request, sizeof(request) - 1, nullptr,
+                              nullptr, nullptr);
+    g_output_stream_flush(out, nullptr, nullptr);
+    overlay_log("following niri workspaces at %s", niri_path);
+    g_free(niri_path);
+    g_data_input_stream_read_line_async(
+        input, G_PRIORITY_DEFAULT, nullptr, on_niri_workspace_line, o);
+    return;
+  }
+  const char* hyprland = g_getenv("HYPRLAND_INSTANCE_SIGNATURE");
+  gchar* hypr_path = nullptr;
+  if (hyprland != nullptr && *hyprland != '\0') {
+    const char* runtime = g_getenv("XDG_RUNTIME_DIR");
+    hypr_path = g_build_filename(runtime != nullptr && *runtime != '\0'
+                                     ? runtime
+                                     : "/tmp",
+                                 "hypr", hyprland, ".socket2.sock", nullptr);
+    if (!g_file_test(hypr_path, G_FILE_TEST_EXISTS)) {
+      g_free(hypr_path);
+      hypr_path = g_build_filename("/tmp", "hypr", hyprland,
+                                   ".socket2.sock", nullptr);
+    }
+  }
+  if (hypr_path == nullptr ||
+      !g_file_test(hypr_path, G_FILE_TEST_EXISTS)) {
+    g_free(hypr_path);
+    hypr_path = discover_hyprland_socket();
+  }
+  if (hypr_path == nullptr) return;
+  GSocketConnection* connection = nullptr;
+  GDataInputStream* input = connect_workspace_socket(hypr_path, &connection);
+  if (input == nullptr) {
+    overlay_log("could not follow Hyprland workspaces at %s", hypr_path);
+    g_free(hypr_path);
+    return;
+  }
+  o->compositor = 2;
+  o->workspace_connection = connection;
+  o->workspace_input = input;
+  overlay_log("following Hyprland workspaces at %s", hypr_path);
+  g_free(hypr_path);
+  g_data_input_stream_read_line_async(
+      input, G_PRIORITY_DEFAULT, nullptr, on_hyprland_workspace_line, o);
 }
 
 static bool setup_xinput(Overlay* o) {
@@ -2133,6 +2628,7 @@ int main(int argc, char** argv) {
   XkbSetDetectableAutoRepeat(o.display, True, &supported);
   if (setup_xinput(&o)) enable_raw_events(&o);
   gdk_window_add_filter(nullptr, event_filter, &o);
+  start_workspace_watch(&o);
 
   GIOChannel* input = g_io_channel_unix_new(STDIN_FILENO);
   g_io_channel_set_encoding(input, nullptr, nullptr);
