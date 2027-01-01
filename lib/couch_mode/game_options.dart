@@ -7,8 +7,10 @@ import '../game_detail/controller_dialog.dart';
 import '../game_detail/manage_dialog.dart';
 import '../game_detail/settings_dialog.dart';
 import '../game_library.dart';
+import '../game_menu.dart' show toggleHidden;
 import '../notifications.dart';
 import '../pages/dialogs/picker_dialog.dart';
+import '../shelves.dart';
 import '../store_install.dart';
 import '../tokens.dart';
 import '../uninstall_games.dart';
@@ -21,6 +23,9 @@ Future<void> showGameOptions(
   required SaveGame save,
   required ValueChanged<InstallJob> onJob,
   required VoidCallback onRemoved,
+  VoidCallback? onPlay,
+  VoidCallback? onFavorite,
+  VoidCallback? onDetails,
 }) async {
   final steam = game.store == 'Steam' && game.steamId != null;
   final method = uninstallMethod(game);
@@ -32,6 +37,19 @@ Future<void> showGameOptions(
       );
 
   final options = <(String, String, VoidCallback)>[
+    if (onPlay != null)
+      (
+        game.installed ? 'Play' : 'Install',
+        game.installed ? 'play_arrow' : 'download',
+        onPlay,
+      ),
+    if (onFavorite != null)
+      (
+        shelves.isFavorite(game) ? 'Remove from favorites' : 'Add to favorites',
+        'favorite',
+        onFavorite,
+      ),
+    if (onDetails != null) ('Show game details', 'info', onDetails),
     (
       steam ? 'Settings and Proton version' : 'Settings',
       'settings',
@@ -55,6 +73,11 @@ Future<void> showGameOptions(
       'Collections',
       'folder_open',
       () => unawaited(showGameCollections(context, game)),
+    ),
+    (
+      shelves.isHidden(game) ? 'Unhide' : 'Hide this game',
+      shelves.isHidden(game) ? 'visibility' : 'visibility_off',
+      () => unawaited(toggleHidden(game)),
     ),
     if (method != null)
       (

@@ -444,6 +444,7 @@ class FriendsModel extends ChangeNotifier {
         title: 'Friends online',
         body: '${list(came)} came online.',
         icon: 'group',
+        target: (page: 'Friends', id: ''),
       );
     }
     if (began.isEmpty) return;
@@ -456,6 +457,7 @@ class FriendsModel extends ChangeNotifier {
         title: list(players),
         body: 'Playing ${games[app] ?? 'a game'}.',
         icon: 'sports_esports',
+        target: (page: 'Friends', id: ''),
       );
     }
   }
@@ -800,6 +802,9 @@ class FriendsModel extends ChangeNotifier {
         title: notice.title,
         body: notice.body,
         icon: notice.icon,
+        target: notice.type == 6 || notice.type == 8
+            ? (page: 'Stores', id: '')
+            : null,
       );
     }
   }
@@ -852,6 +857,7 @@ class FriendsModel extends ChangeNotifier {
                 : person.nickname,
         body: steamChatPreview(line.text),
         icon: 'chat',
+        target: (page: 'Friends', id: friend),
       );
     } catch (_) {
       // It still counts as unread.

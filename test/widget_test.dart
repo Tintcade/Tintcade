@@ -75,12 +75,15 @@ void main() {
           'volume': 33,
           'startInBigPicture': true,
           'bigArt': true,
+          'steamControls': false,
           'screensaver': 20,
         },
       });
       expect(config.volume, 33);
       expect(config.startInCouchMode, true);
       expect(config.bigArt, true);
+      expect(config.steamControls, false);
+      expect(Config.defaultConfig.steamControls, true);
       expect(config.screensaver, 20);
       final saved = config.toJson();
       expect(saved.containsKey('bigPicture'), false);

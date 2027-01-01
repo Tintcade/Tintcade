@@ -71,8 +71,13 @@ class WishSales {
     });
   }
 
-  void _tell(String title, String body) => _notify == null
-      ? notifications.notify(title: title, body: body, icon: 'sell')
+  void _tell(String title, String body, [String url = '']) => _notify == null
+      ? notifications.notify(
+          title: title,
+          body: body,
+          icon: 'sell',
+          target: (page: 'Stores', id: url),
+        )
       : _notify(title, body);
 
   Future<void> check() async {
@@ -132,7 +137,8 @@ class WishSales {
     String line(StoreOffer offer) =>
         '${offer.title}: ${offer.price!.label} (-${offer.price!.percentOff}%)';
     if (fresh.length == 1) {
-      _tell('On sale from your wishlist', line(fresh.single));
+      _tell('On sale from your wishlist', line(fresh.single),
+          fresh.single.url);
       return;
     }
     fresh.sort((a, b) => b.price!.percentOff.compareTo(a.price!.percentOff));

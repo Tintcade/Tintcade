@@ -233,7 +233,8 @@ Tintcade replaces the launchers. You don't need Steam or Epic Games Launcher ins
 - [x] Browse the stores and your wishlist
 - [x] Chat with friends, and accept requests and invites
 - [x] Achievements, screenshots, recordings and news
-- [ ] Notices you can open with a controller
+- [x] Notices you can open with a controller
+- [x] Controls like on SteamOS
 - [x] On-screen keyboard for every text field, not only search
 - [x] Sounds as you move around
 - [ ] Vibration as you move around

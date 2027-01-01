@@ -15,6 +15,13 @@ const installedShelf = 'Installed';
 const favoriteShelf = 'Favorites';
 const collectionShelf = 'collection:';
 
+List<String> get libraryShelves => [
+      '',
+      installedShelf,
+      favoriteShelf,
+      for (final name in shelves.names) '$collectionShelf$name',
+    ];
+
 String shelfTitle(String shelf) => shelf.isEmpty
     ? 'All games'
     : shelf.startsWith(collectionShelf)

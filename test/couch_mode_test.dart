@@ -7,9 +7,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tintcade/app/shell.dart';
 import 'package:tintcade/autostart.dart';
 import 'package:tintcade/couch_mode/couch_mode.dart';
+import 'package:tintcade/couch_mode/friends_page.dart';
 import 'package:tintcade/couch_mode/game_options.dart';
 import 'package:tintcade/couch_mode/game_page.dart';
 import 'package:tintcade/couch_mode/keyboard.dart';
+import 'package:tintcade/couch_mode/notices.dart';
 import 'package:tintcade/couch_mode/scale.dart';
 import 'package:tintcade/couch_mode/screensaver.dart';
 import 'package:tintcade/couch_mode/search_page.dart';
@@ -18,6 +20,7 @@ import 'package:tintcade/couch_mode/tile.dart';
 import 'package:tintcade/config.dart';
 import 'package:tintcade/game_detail/settings_dialog.dart';
 import 'package:tintcade/game_library.dart';
+import 'package:tintcade/notifications.dart';
 import 'package:tintcade/pages/downloads.dart';
 import 'package:tintcade/pages/settings.dart';
 import 'package:tintcade/pages/stores.dart';
@@ -51,9 +54,11 @@ final _games = [
 
 /// What the app around it does with pages.
 class _App extends StatefulWidget {
-  const _App({this.sounds = false, this.accentSource});
+  const _App({this.sounds = false, this.notices = false, this.steam = false, this.accentSource});
 
   final bool sounds;
+  final bool notices;
+  final bool steam;
   final String? accentSource;
 
   @override
@@ -66,7 +71,8 @@ class _AppState extends State<_App> {
   bool _big = true;
   late Config _config = Config.defaultConfig
       .copyWith(
-        soundNotifications: false,
+        soundNotifications: widget.notices,
+        steamControls: widget.steam,
         soundUiSounds: widget.sounds,
         appearance: Config.defaultConfig.appearance
             .copyWith(accentSource: widget.accentSource),
@@ -131,12 +137,35 @@ void main() {
   });
 
   Future<void> open(WidgetTester tester,
-      {bool sounds = false, String? accentSource}) async {
+      {bool sounds = false,
+      bool notices = false,
+      bool steam = false,
+      String? accentSource}) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-        MaterialApp(home: Material(child: _App(sounds: sounds, accentSource: accentSource))));
+        MaterialApp(
+      home: Material(
+        child: Stack(
+          children: [
+            _App(
+                sounds: sounds,
+                notices: notices,
+                steam: steam,
+                accentSource: accentSource),
+            if (notices)
+              const Positioned(
+                top: 100,
+                right: 24,
+                width: 340,
+                child: NotificationToasts(
+                    enabled: true, soundEnabled: false, volume: 0),
+              ),
+          ],
+        ),
+      ),
+    ));
     await tester.pump(const Duration(seconds: 1));
   }
 
@@ -654,6 +683,166 @@ void main() {
     await settle();
     expect(shelves.names, isEmpty);
     expect(covers(tester), hasLength(5));
+    await close(tester);
+  });
+
+  testWidgets('a notice opens with one key while it shows', (tester) async {
+    notifications
+      ..enabled = true
+      ..clear();
+    addTearDown(notifications.clear);
+    couchMode.value = true;
+    addTearDown(() => couchMode.value = false);
+    await open(tester, notices: true);
+    notifications.notify(
+      title: 'Borealis',
+      body: 'Installed.',
+      icon: 'download',
+      target: (page: 'Library', id: '3'),
+    );
+    await rest(tester);
+    expect(find.text('Open'), findsOneWidget);
+    await press(tester, 'menu');
+    expect(find.text('Open'), findsNothing);
+    await press(tester, 'back');
+    await press(tester, 'view');
+    await rest(tester);
+    expect(tester.widget<GamePage>(find.byType(GamePage)).game.name, 'Borealis');
+    expect(notifications.items, isEmpty);
+
+    notifications.notify(
+      title: 'Friends online',
+      body: 'Mira came online.',
+      icon: 'group',
+      target: (page: 'Friends', id: ''),
+    );
+    await rest(tester);
+    await press(tester, 'view');
+    await rest(tester);
+    expect(find.byType(GamePage), findsNothing);
+    expect(find.byType(FriendsPage), findsOneWidget);
+
+    notifications.notify(
+      title: 'Mira',
+      body: 'hello',
+      icon: 'chat',
+      target: (page: 'Friends', id: '76561190000000001'),
+    );
+    await rest(tester);
+    await press(tester, 'view');
+    await rest(tester);
+    expect(find.byType(ChatDialog), findsOneWidget);
+    await press(tester, 'back');
+    expect(find.byType(ChatDialog), findsNothing);
+
+    notifications.notify(
+      title: 'Late',
+      icon: 'download',
+      target: (page: 'Downloads', id: ''),
+    );
+    await rest(tester);
+    await tester.pump(const Duration(seconds: 11));
+    await rest(tester);
+    expect(notifications.showing, isNull);
+    await press(tester, 'view');
+    expect(find.byType(DownloadsView), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('old notices are read, opened and cleared', (tester) async {
+    notifications
+      ..enabled = true
+      ..clear();
+    addTearDown(notifications.clear);
+    await open(tester);
+    notifications
+      ..notify(
+        title: 'Downloaded',
+        icon: 'download',
+        target: (page: 'Downloads', id: ''),
+      )
+      ..notify(title: 'Broken', body: 'It did not work.', icon: 'error');
+    await rest(tester);
+    final bell = find.descendant(
+        of: find.byType(NoticeBell), matching: find.text('2'));
+    expect(bell, findsOneWidget);
+    await press(tester, 'menu');
+    await goTo(tester, 'Notifications');
+    await press(tester, 'accept');
+    await rest(tester);
+    expect(find.byType(NoticesDialog), findsOneWidget);
+    expect(notifications.unread, 0);
+    expect(focused(tester, 'Broken'), isTrue);
+    await press(tester, 'accept');
+    expect(find.byType(NoticesDialog), findsOneWidget);
+    await press(tester, 'down');
+    expect(focused(tester, 'Downloaded'), isTrue);
+    await press(tester, 'accept');
+    await rest(tester);
+    expect(find.byType(NoticesDialog), findsNothing);
+    expect(find.byType(DownloadsView), findsOneWidget);
+    expect(notifications.items.single.title, 'Broken');
+
+    Focus.of(tester.element(find.descendant(
+            of: find.byType(NoticeBell), matching: find.byType(SymbolIcon))))
+        .requestFocus();
+    await tester.pump();
+    await press(tester, 'accept');
+    await rest(tester);
+    await goTo(tester, 'Clear all');
+    await press(tester, 'accept');
+    expect(find.text('No notifications yet.'), findsOneWidget);
+    await press(tester, 'accept');
+    await press(tester, 'back');
+    expect(find.byType(NoticesDialog), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('the buttons do what they do on SteamOS', (tester) async {
+    await open(tester, steam: true);
+    await press(tester, 'menu');
+    expect(find.text('Anchor Bay'), findsWidgets);
+    expect(focused(tester, 'Play'), isTrue);
+    await goTo(tester, 'Hide this game');
+    await press(tester, 'back');
+    await press(tester, 'menu');
+    await goTo(tester, 'Show game details');
+    await press(tester, 'accept');
+    await rest(tester);
+    expect(find.byType(GamePage), findsOneWidget);
+    await press(tester, 'menu');
+    expect(find.text('Show game details'), findsNothing);
+    await press(tester, 'back');
+    await press(tester, 'view');
+    await goTo(tester, 'Library');
+    await press(tester, 'accept');
+    await rest(tester);
+    expect(find.byType(GamePage), findsNothing);
+    expect(covers(tester), hasLength(5));
+
+    await press(tester, 'r1');
+    await rest(tester);
+    expect(covers(tester), isNot(contains('Cinder')));
+    await press(tester, 'l1');
+    await press(tester, 'l1');
+    await press(tester, 'r1');
+    await rest(tester);
+    expect(covers(tester), hasLength(5));
+
+    await press(tester, 'north');
+    expect(find.text('Sort'), findsOneWidget);
+    expect(focused(tester, 'Name (A–Z)'), isTrue);
+    await press(tester, 'back');
+    await press(tester, 'west');
+    expect(find.byType(FilterEditor), findsOneWidget);
+    await press(tester, 'back');
+    await press(tester, 'menu');
+    expect(focused(tester, 'Play'), isTrue);
+    await press(tester, 'back');
+    await press(tester, 'up');
+    await press(tester, 'menu');
+    expect(find.text('Switch to the desktop'), findsOneWidget);
+    await press(tester, 'back');
     await close(tester);
   });
 

@@ -426,6 +426,7 @@ class Config {
     required this.volume,
     required this.startInCouchMode,
     this.bigArt = false,
+    this.steamControls = true,
     this.screensaver = 10,
     required this.startup,
     this.assistant = const AssistantConfig(),
@@ -460,6 +461,7 @@ class Config {
 
   /// Whether the art of a game fills the home page of couch mode.
   final bool bigArt;
+  final bool steamControls;
 
   /// Minutes until couch mode shows one, 0 for never.
   final int screensaver;
@@ -528,6 +530,7 @@ class Config {
     int? volume,
     bool? startInCouchMode,
     bool? bigArt,
+    bool? steamControls,
     int? screensaver,
     StartupConfig? startup,
     AssistantConfig? assistant,
@@ -553,6 +556,7 @@ class Config {
       volume: volume ?? this.volume,
       startInCouchMode: startInCouchMode ?? this.startInCouchMode,
       bigArt: bigArt ?? this.bigArt,
+      steamControls: steamControls ?? this.steamControls,
       screensaver: screensaver ?? this.screensaver,
       startup: startup ?? this.startup,
       assistant: assistant ?? this.assistant,
@@ -581,6 +585,7 @@ class Config {
           'volume': volume,
           'startInCouchMode': startInCouchMode,
           'bigArt': bigArt,
+          'steamControls': steamControls,
           'screensaver': screensaver,
         },
         'startup': startup.toJson(),

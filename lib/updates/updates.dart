@@ -176,6 +176,7 @@ class AppUpdates extends ChangeNotifier {
       title: 'Tintcade $version is out',
       body: 'See what is new in Settings, under Startup.',
       icon: 'system_update',
+      target: (page: 'Settings', id: ''),
     );
   }
 

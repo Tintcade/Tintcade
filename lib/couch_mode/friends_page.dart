@@ -15,6 +15,20 @@ import '../tokens.dart';
 import '../widgets.dart';
 import 'tile.dart';
 
+Future<void> showChat(
+  BuildContext context,
+  FriendsModel model,
+  String id,
+) async {
+  model.open(id);
+  await showDialog<void>(
+    context: context,
+    barrierColor: fade(C.scrim, .7),
+    builder: (_) => ChatDialog(model: model, id: id),
+  );
+  if (model.chatWith == id) model.open('');
+}
+
 /// Which friends are there. One who plays a game of the user leads to it.
 class FriendsPage extends StatefulWidget {
   const FriendsPage({
@@ -74,11 +88,7 @@ class _FriendsPageState extends State<FriendsPage> {
         builder: (_) => dialog,
       );
 
-  Future<void> _chat(String id) async {
-    _model.open(id);
-    await _dialog(ChatDialog(model: _model, id: id));
-    if (_model.chatWith == id) _model.open('');
-  }
+  Future<void> _chat(String id) => showChat(context, _model, id);
 
   void _menu(SteamPerson person, {bool request = false}) {
     final game = _gameOf(person);

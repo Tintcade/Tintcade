@@ -13,9 +13,11 @@ import '../game_library.dart';
 import '../library_filter.dart';
 import '../library_sort.dart';
 import '../logo.dart';
+import '../notifications.dart';
 import '../pages/controllers_page.dart' show PadBatterySign;
 import '../pages/dialogs/picker_dialog.dart';
 import '../pages/downloads.dart';
+import '../pages/reader.dart' show openInside;
 import '../pages/recordings.dart' show showRecordings;
 import '../pages/screenshots.dart';
 import '../pages/settings.dart';
@@ -34,6 +36,7 @@ import 'home_page.dart';
 import 'library_menu.dart';
 import 'library_page.dart';
 import 'keyboard.dart';
+import 'notices.dart';
 import 'pad.dart';
 import 'screensaver.dart';
 import 'search_page.dart';
@@ -54,6 +57,7 @@ typedef PadHandler = bool Function(PadKey key);
 
 typedef _Moment = ({
   FocusNode? focus,
+  String shelf,
   int? game,
   int tab,
   String query,
@@ -71,6 +75,16 @@ const _tabs = [
   'Downloads',
   'Settings',
 ];
+
+const _tabIcons = {
+  'Home': 'home',
+  'Library': 'grid_view',
+  'Stores': 'storefront',
+  'Search': 'search',
+  'Friends': 'group',
+  'Downloads': 'download',
+  'Settings': 'settings',
+};
 
 /// Tintcade on a television: large, and steered with a controller or the
 /// arrows. It stands in the place of the desktop's pages, which are not kept
@@ -169,6 +183,22 @@ class _CouchModeState extends State<CouchMode> {
   /// The pointer is hidden until it is moved.
   bool _pointer = false;
 
+  bool get _steam => widget.config.steamControls;
+
+  bool _onCover = false;
+
+  Game? get _cover {
+    final context = FocusManager.instance.primaryFocus?.context;
+    return context == null || !context.mounted || _game != null
+        ? null
+        : context.findAncestorWidgetOfExactType<BigTile>()?.game;
+  }
+
+  void _onFocus() {
+    if (!mounted || _onCover == (_cover != null)) return;
+    setState(() => _onCover = !_onCover);
+  }
+
   Game? get _game => widget.page == 'Library' ? widget.selected : null;
 
   static String _tabOf(String page) => _tabs.contains(page) ? page : 'Home';
@@ -179,6 +209,7 @@ class _CouchModeState extends State<CouchMode> {
     if (_game == null) _tab = _tabOf(widget.page);
     pads.listen(_onPad);
     FocusManager.instance.addEarlyKeyEventHandler(_onEarlyKey);
+    FocusManager.instance.addListener(_onFocus);
     _sessionCount = activeGameCount;
     gameSessions.addListener(_onSessions);
     _focusSoon();
@@ -239,6 +270,7 @@ class _CouchModeState extends State<CouchMode> {
   void dispose() {
     pads.ignore(_onPad);
     FocusManager.instance.removeEarlyKeyEventHandler(_onEarlyKey);
+    FocusManager.instance.removeListener(_onFocus);
     gameSessions.removeListener(_onSessions);
     _sounds.dispose();
     _latest.dispose();
@@ -276,7 +308,7 @@ class _CouchModeState extends State<CouchMode> {
   }
 
   void _select(String tab) {
-    if (tab == _tab) return _focusSoon();
+    if (tab == _tab && _game == null) return _focusSoon();
     setState(() {
       _tab = tab;
       _on = null;
@@ -322,6 +354,23 @@ class _CouchModeState extends State<CouchMode> {
       ? widget.config.library.sort
       : librarySorts.first;
 
+  void _setSort(String sort) => widget.onChange(
+        widget.config.copyWith(
+          library: widget.config.library.copyWith(sort: sort),
+        ),
+      );
+
+  void _setWanted(LibraryFilter wanted) {
+    if (mounted) setState(() => _wanted = wanted);
+  }
+
+  void _stepShelf(int by) {
+    final all = libraryShelves;
+    final at = all.indexOf(_shelf) + by;
+    setState(() => _shelf = all[at % all.length]);
+    _focusSoon();
+  }
+
   Future<void> _libraryMenu() => showLibraryMenu(
         context,
         games: widget.games,
@@ -331,14 +380,8 @@ class _CouchModeState extends State<CouchMode> {
         onShelf: (shelf) {
           if (mounted) setState(() => _shelf = shelf);
         },
-        onSort: (sort) => widget.onChange(
-          widget.config.copyWith(
-            library: widget.config.library.copyWith(sort: sort),
-          ),
-        ),
-        onWanted: (wanted) {
-          if (mounted) setState(() => _wanted = wanted);
-        },
+        onSort: _setSort,
+        onWanted: _setWanted,
       );
 
   Future<void> _accounts() => showDialog<void>(
@@ -370,10 +413,40 @@ class _CouchModeState extends State<CouchMode> {
         onJob: (job) => widget.onJob(game, job),
         onRemoved: () {
           if (!mounted) return;
-          widget.onBack();
+          if (_game != null) widget.onBack();
           widget.onReloadLibrary();
         },
+        onPlay:
+            _game != null || isGameActive(game) ? null : () => _play(game),
+        onFavorite: _game != null ? null : () => widget.onFavorite(game),
+        onDetails: _game != null ? null : () => _open(game),
       );
+
+  Future<void> _openNotice(AppNotification item) async {
+    final target = item.target;
+    if (target == null) return;
+    notifications.remove(item.id);
+    if (target.page == 'Library') {
+      final game = widget.games
+          .where((game) => '${game.id}' == target.id)
+          .firstOrNull;
+      return game == null ? _select('Library') : _open(game);
+    }
+    _select(target.page);
+    if (target.id.isEmpty) return;
+    WidgetsBinding.instance.ensureVisualUpdate();
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    await switch (target.page) {
+      'Friends' => showChat(context, widget.friends, target.id),
+      _ => openInside(context, target.id),
+    };
+  }
+
+  Future<void> _notices() async {
+    final item = await showNotices(context);
+    if (item != null && mounted) await _openNotice(item);
+  }
 
   Future<void> _news() => showNews(
         context,
@@ -410,13 +483,18 @@ class _CouchModeState extends State<CouchMode> {
         description: 'Couch mode',
         close: 'Close',
         children: [
+          if (_steam)
+            for (final MapEntry(key: tab, value: icon) in _tabIcons.entries)
+              option(tab, icon, () => _select(tab), first: tab == _tab),
           option(
             'Switch to the desktop',
             'fullscreen_exit',
             widget.host.onExit,
-            first: true,
+            first: !_steam,
           ),
           option('Accounts', 'person', () => unawaited(_accounts())),
+          option('Notifications', 'notifications',
+              () => unawaited(_notices())),
           option('News', 'newspaper', () => unawaited(_news())),
           option(
             'Screenshots',
@@ -468,6 +546,7 @@ class _CouchModeState extends State<CouchMode> {
     final around = focus?.context;
     return (
       focus: focus,
+      shelf: _shelf,
       game: _game?.id,
       tab: _tabs.indexOf(_tab),
       query: around?.findAncestorStateOfType<TouchKeyboardState>()?.typed ??
@@ -501,6 +580,9 @@ class _CouchModeState extends State<CouchMode> {
       return after.game != null ? CouchSound.open : CouchSound.popupClose;
     }
     if (after.tab != before.tab) return CouchSound.open;
+    if (after.shelf != before.shelf && (key == PadKey.l1 || key == PadKey.r1)) {
+      return CouchSound.open;
+    }
     if (after.query != before.query) return CouchSound.type;
     final moved = after.focus != before.focus;
     if (!moved && after.toggle != before.toggle) {
@@ -528,6 +610,9 @@ class _CouchModeState extends State<CouchMode> {
     return true;
   }
 
+  bool get _steamLibrary =>
+      _steam && _game == null && _tab == 'Library' && widget.loaded;
+
   void _key(PadKey key) {
     if (steerPopup(context, key)) return;
     if (_game == null && (_handler?.call(key) ?? false)) return;
@@ -536,8 +621,24 @@ class _CouchModeState extends State<CouchMode> {
       case PadKey.back:
         _back();
       case PadKey.menu:
-        final game = _game;
+        final game = _game ?? (_steam ? _cover : null);
         unawaited(game == null ? _menu() : _options(game));
+      case PadKey.view when notifications.showing != null:
+        unawaited(_openNotice(notifications.showing!));
+      case PadKey.view when _steam:
+        unawaited(_menu());
+      case PadKey.north when _steamLibrary:
+        unawaited(showSort(context, _sort, _setSort));
+      case PadKey.west when _steamLibrary:
+        unawaited(showFilter(
+          context,
+          games: widget.games,
+          shelf: _shelf,
+          wanted: _wanted,
+          onWanted: _setWanted,
+        ));
+      case PadKey.l1 || PadKey.r1 when _steamLibrary:
+        _stepShelf(key == PadKey.l1 ? -1 : 1);
       case PadKey.view
           when _game == null && _tab == 'Library' && widget.loaded:
         unawaited(_libraryMenu());
@@ -637,6 +738,7 @@ class _CouchModeState extends State<CouchMode> {
     final game = _game;
     if (game != null) {
       return [
+        if (_steam) (PadKey.view, 'Menu'),
         (PadKey.menu, 'Options'),
         (
           PadKey.north,
@@ -647,8 +749,23 @@ class _CouchModeState extends State<CouchMode> {
       ];
     }
     final on = _on;
+    if (_steamLibrary) {
+      return [
+        (PadKey.view, 'Menu'),
+        if (_onCover) (PadKey.menu, 'Options'),
+        (PadKey.north, 'Sort by'),
+        (
+          PadKey.west,
+          _wanted.isEmpty ? 'Filter' : 'Filter (${_wanted.count})',
+        ),
+        (PadKey.accept, 'Select'),
+        (PadKey.back, 'Back'),
+      ];
+    }
     return [
-      (PadKey.menu, 'Menu'),
+      if (_steam) (PadKey.view, 'Menu'),
+      if (_steam && _onCover) (PadKey.menu, 'Options'),
+      if (!_steam) (PadKey.menu, 'Menu'),
       if (on != null) (PadKey.west, on.installed ? 'Play' : 'Install'),
       (PadKey.north, _tab == 'Search' ? 'Type' : 'Search'),
       if (_tab == 'Stores') (PadKey.r2, 'Scroll'),
@@ -677,6 +794,7 @@ class _CouchModeState extends State<CouchMode> {
           wanted: _wanted,
           friendsIn: widget.friendsIn,
           onMenu: () => unawaited(_libraryMenu()),
+          bumpers: _steam,
           onOpen: _open,
           onFocus: _focused,
           first: _first,
@@ -776,10 +894,12 @@ class _CouchModeState extends State<CouchMode> {
                         children: [
                           _TopBar(
                             tab: _tab,
+                            bumpers: !_steamLibrary,
                             nodes: _tabNodes,
                             onSelect: _select,
                             onKey: _press,
                             downloads: widget.downloads,
+                            onNotices: () => unawaited(_notices()),
                           ),
                           Expanded(
                             child: FocusTraversalGroup(
@@ -850,17 +970,21 @@ class _CouchModeState extends State<CouchMode> {
 class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.tab,
+    required this.bumpers,
     required this.nodes,
     required this.onSelect,
     required this.onKey,
     required this.downloads,
+    required this.onNotices,
   });
 
   final String tab;
+  final bool bumpers;
   final Map<String, FocusNode> nodes;
   final ValueChanged<String> onSelect;
   final ValueChanged<PadKey> onKey;
   final DownloadQueue downloads;
+  final VoidCallback onNotices;
 
   @override
   Widget build(BuildContext context) => CssBox(
@@ -874,7 +998,7 @@ class _TopBar extends StatelessWidget {
             Expanded(
               child: Row(
                 children: [
-                  const KeyGlyph(PadKey.l1),
+                  if (bumpers) const KeyGlyph(PadKey.l1),
                   const SizedBox(width: 4),
                   Flexible(
                     child: SingleChildScrollView(
@@ -942,10 +1066,12 @@ class _TopBar extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 4),
-                  const KeyGlyph(PadKey.r1),
+                  if (bumpers) const KeyGlyph(PadKey.r1),
                 ],
               ),
             ),
+            NoticeBell(onTap: onNotices),
+            const SizedBox(width: 20),
             const PadBatterySign(),
             const BigClock(),
           ],

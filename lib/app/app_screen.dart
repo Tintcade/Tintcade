@@ -531,6 +531,7 @@ class _AppScreenState extends State<AppScreen> {
             ? '${fresh.single.name} wants to be your friend on Steam.'
             : 'Open Friends to see who wants to be your friend on Steam.',
         icon: 'person_add',
+        target: (page: 'Friends', id: ''),
       );
     } catch (_) {
       // Looked at again later.

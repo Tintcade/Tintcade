@@ -23,6 +23,31 @@ Future<T?> _show<T>(BuildContext context, Widget dialog) => showDialog<T>(
 Widget _icon(String name) =>
     SymbolIcon(name, size: 24, color: C.onSurfaceVariant);
 
+Future<void> showSort(
+  BuildContext context,
+  String sort,
+  ValueChanged<String> onSort,
+) async {
+  final chosen = await _show<String>(context, _SortDialog(sort));
+  if (chosen != null) onSort(chosen);
+}
+
+Future<void> showFilter(
+  BuildContext context, {
+  required List<Game> games,
+  required String shelf,
+  required LibraryFilter wanted,
+  required ValueChanged<LibraryFilter> onWanted,
+}) =>
+    _show<void>(
+      context,
+      _FilterDialog(
+        games: gamesOn(shelf, games),
+        wanted: wanted,
+        onWanted: onWanted,
+      ),
+    );
+
 Future<void> showLibraryMenu(
   BuildContext context, {
   required List<Game> games,
@@ -50,22 +75,18 @@ Future<void> showLibraryMenu(
       'Sort',
       'sort',
       sort,
-      () async {
-        final chosen = await _show<String>(context, _SortDialog(sort));
-        if (chosen != null) onSort(chosen);
-      },
+      () => showSort(context, sort, onSort),
     ),
     (
       'Filter',
       'tune',
       wanted.isEmpty ? '' : '${wanted.count}',
-      () => _show<void>(
+      () => showFilter(
             context,
-            _FilterDialog(
-              games: gamesOn(shelf, games),
-              wanted: wanted,
-              onWanted: onWanted,
-            ),
+            games: games,
+            shelf: shelf,
+            wanted: wanted,
+            onWanted: onWanted,
           ),
     ),
     if (!wanted.isEmpty) ...[

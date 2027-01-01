@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../updates/app_log.dart';
 
+typedef NoticeTarget = ({String page, String id});
+
 class AppNotification {
   const AppNotification({
     required this.id,
@@ -9,6 +11,7 @@ class AppNotification {
     required this.body,
     required this.icon,
     required this.at,
+    this.target,
   });
 
   final int id;
@@ -16,6 +19,7 @@ class AppNotification {
   final String body;
   final String icon;
   final DateTime at;
+  final NoticeTarget? target;
 }
 
 /// The kind of a notification, by its picture. The others always show.
@@ -47,6 +51,7 @@ class NotificationCenter extends ChangeNotifier {
   int _nextId = 1;
   int _unread = 0;
   ({String message, double? progress})? _pinned;
+  AppNotification? showing;
 
   ({String message, double? progress})? get pinned => _pinned;
 
@@ -66,6 +71,7 @@ class NotificationCenter extends ChangeNotifier {
     String body = '',
     String icon = 'notifications',
     String? kind,
+    NoticeTarget? target,
   }) {
     if (icon == 'error') appLog.add('$title: $body');
     if (!enabled || muted.contains(kind ?? _kinds[icon])) return;
@@ -75,6 +81,7 @@ class NotificationCenter extends ChangeNotifier {
       body: body,
       icon: icon,
       at: DateTime.now(),
+      target: target,
     );
     _items.insert(0, item);
     if (_items.length > maxItems) {
@@ -87,6 +94,14 @@ class NotificationCenter extends ChangeNotifier {
   void markAllRead() {
     if (_unread == 0) return;
     _unread = 0;
+    notifyListeners();
+  }
+
+  void remove(int id) {
+    final at = _items.indexWhere((item) => item.id == id);
+    if (at < 0) return;
+    _items.removeAt(at);
+    if (at < _unread) _unread--;
     notifyListeners();
   }
 

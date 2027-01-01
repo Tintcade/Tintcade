@@ -191,6 +191,7 @@ Config normalizeConfig(dynamic raw) {
             couchMode['startInCouchMode'] ?? couchMode['startInBigPicture'],
             d.startInCouchMode),
     bigArt: _bool(couchMode['bigArt'], d.bigArt),
+    steamControls: _bool(couchMode['steamControls'], d.steamControls),
     screensaver:
         _number(couchMode['screensaver'], d.screensaver).clamp(0, 120),
     assistant: AssistantConfig(

@@ -166,6 +166,7 @@ class _PagesSectionState extends State<PagesSection> {
       title: installed.name,
       body: item.job.kind.message,
       icon: 'download',
+      target: (page: 'Library', id: '${installed.id}'),
     );
   }
 

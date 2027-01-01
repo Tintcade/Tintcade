@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../couch_mode/hints.dart';
+import '../couch_mode/pad.dart';
+import '../couch_mode/scale.dart';
 import '../css.dart';
 import '../easings.dart';
 import '../tokens.dart';
@@ -47,12 +50,17 @@ class _NotificationToastsState extends State<NotificationToasts> {
     super.didUpdateWidget(oldWidget);
     if (!widget.enabled && _toasts.isNotEmpty) {
       setState(_toasts.clear);
+      _tellShowing();
     }
   }
+
+  void _tellShowing() => notifications.showing =
+      _toasts.where((item) => item.target != null).lastOrNull;
 
   @override
   void dispose() {
     notifications.removeListener(_onChange);
+    notifications.showing = null;
     for (final player in _sounds) {
       player.dispose();
     }
@@ -68,8 +76,10 @@ class _NotificationToastsState extends State<NotificationToasts> {
     ];
     _lastId = notifications.latestId;
     if (fresh.isEmpty) {
-      if (notifications.items.isEmpty && _toasts.isNotEmpty) {
-        setState(_toasts.clear);
+      final kept = {for (final item in notifications.items) item.id};
+      if (_toasts.any((item) => !kept.contains(item.id))) {
+        setState(() => _toasts.removeWhere((item) => !kept.contains(item.id)));
+        _tellShowing();
       }
       return;
     }
@@ -80,6 +90,7 @@ class _NotificationToastsState extends State<NotificationToasts> {
         _toasts.removeRange(0, _toasts.length - widget.maxVisible);
       }
     });
+    _tellShowing();
     if (widget.soundEnabled) _playSound();
   }
 
@@ -104,6 +115,7 @@ class _NotificationToastsState extends State<NotificationToasts> {
   void _remove(int id) {
     if (!mounted) return;
     setState(() => _toasts.removeWhere((item) => item.id == id));
+    _tellShowing();
   }
 
   @override
@@ -128,7 +140,13 @@ class _NotificationToastsState extends State<NotificationToasts> {
           _ToastTile(
             key: ValueKey(item.id),
             item: item,
-            duration: widget.duration,
+            duration: couchMode.value && item.target != null
+                ? widget.duration * 2
+                : widget.duration,
+            hint: couchMode.value &&
+                item.target != null &&
+                item.id == notifications.showing?.id &&
+                (ModalRoute.of(context)?.isCurrent ?? true),
             reducedMotion: reduced,
             onGone: () => _remove(item.id),
           ),
@@ -142,12 +160,14 @@ class _ToastTile extends StatefulWidget {
     super.key,
     required this.item,
     required this.duration,
+    required this.hint,
     required this.reducedMotion,
     required this.onGone,
   });
 
   final AppNotification item;
   final Duration duration;
+  final bool hint;
   final bool reducedMotion;
   final VoidCallback onGone;
 
@@ -256,6 +276,21 @@ class _ToastTileState extends State<_ToastTile> {
                               style: gs(13,
                                   lineHeight: 18 / 13,
                                   color: C.onSurfaceVariant),
+                            ),
+                          ),
+                        if (widget.hint)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Row(
+                              children: [
+                                const KeyGlyph(PadKey.view, size: 22),
+                                const SizedBox(width: 8),
+                                CssText(
+                                  'Open',
+                                  style: gs(13,
+                                      weight: 600, color: C.onSurface),
+                                ),
+                              ],
                             ),
                           ),
                       ],

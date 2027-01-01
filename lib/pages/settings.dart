@@ -892,6 +892,16 @@ class SettingsViewState extends State<SettingsView>
         onChanged: (value) => change(config.copyWith(bigArt: value)),
       ));
       rows.add(gap());
+      rows.add(ToggleRow(
+        settingsStyle: true,
+        label: 'SteamOS controls',
+        title: 'SteamOS controls',
+        detail: 'The buttons of couch mode do what they do on SteamOS, like '
+            'Menu for the options of a game.',
+        checked: config.steamControls,
+        onChanged: (value) => change(config.copyWith(steamControls: value)),
+      ));
+      rows.add(gap());
       String wait(int minutes) =>
           minutes == 0 ? 'Never' : 'After $minutes minutes';
       rows.add(Choice(
