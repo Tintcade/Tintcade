@@ -11,8 +11,12 @@
 #include "gamescope.h"
 #include "quick_system.h"
 
+const char* quick_key_name(guint keyval);
+
 class QuickMenu {
  public:
+  static constexpr char kTintcade[] = "tintcade";
+
   QuickMenu(Gamescope* gamescope, std::string game);
   ~QuickMenu();
 
@@ -20,6 +24,7 @@ class QuickMenu {
   std::function<void()> on_close;
   std::function<void()> on_overlay;
   std::function<void()> on_tintcade;
+  std::function<void()> on_close_game;
 
   void open();
   void close();
@@ -65,6 +70,7 @@ class QuickMenu {
   bool open_ = false;
   std::string selected_;
   bool moved_ = false;
+  bool sure_ = false;
   std::string sliding_;
   double scroll_ = 0;
   std::map<std::string, Place> places_;

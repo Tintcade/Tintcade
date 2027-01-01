@@ -1,5 +1,6 @@
 #include "own_session.h"
 
+#include "deck.h"
 #include "gamescope.h"
 #include "pad_reader.h"
 
@@ -9,24 +10,40 @@
 #include <gdk/gdkx.h>
 #include <linux/input.h>
 
-#include <cstdio>
+#include <algorithm>
+#include <cerrno>
+#include <fstream>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
 
 constexpr unsigned long kSteam = 769;
-constexpr unsigned long kOther = 0x80000001UL;
+constexpr unsigned long kSteamWindow = 0x80000002UL;
 constexpr int kSmallest = 16;
 constexpr gint64 kLongPress = 1000 * 1000;
 constexpr gint64 kJustAwake = 2 * G_USEC_PER_SEC;
+constexpr gint64 kLongHold = G_USEC_PER_SEC;
 
 Display* display_ = nullptr;
 GdkDisplay* gdk_ = nullptr;
 Window root_ = None;
 Window own_ = None;
+Atom focusable_ = None;
 gint64 pressed_ = 0;
 gint64 woke_ = 0;
+bool front_ = true;
+std::vector<unsigned long> games_, order_;
+std::set<Window> small_;
+std::function<void(bool)> on_front_;
+std::function<void(bool)> on_button_;
+int deck_ = -1;
+guint deck_source_ = 0;
+gint64 held_since_ = 0;
+bool chord_ = false;
+bool more_ = false;
 
 void set_cardinals(Window window, const char* name,
                    const std::vector<unsigned long>& values) {
@@ -36,16 +53,28 @@ void set_cardinals(Window window, const char* name,
                   static_cast<int>(values.size()));
 }
 
-bool has_property(Window window, const char* name) {
+std::vector<unsigned long> cardinals(Window window, const char* name) {
   Atom type = None;
   int format = 0;
   unsigned long count = 0, left = 0;
   unsigned char* data = nullptr;
-  XGetWindowProperty(display_, window, XInternAtom(display_, name, False), 0, 0,
-                     False, AnyPropertyType, &type, &format, &count, &left,
-                     &data);
+  std::vector<unsigned long> values;
+  if (XGetWindowProperty(display_, window, XInternAtom(display_, name, False),
+                         0, 4096, False, XA_CARDINAL, &type, &format, &count,
+                         &left, &data) == Success &&
+      data != nullptr && format == 32) {
+    const auto* all = reinterpret_cast<const unsigned long*>(data);
+    for (unsigned long i = 0; i < count; ++i) {
+      values.push_back(all[i] & 0xFFFFFFFFUL);
+    }
+  }
   if (data != nullptr) XFree(data);
-  return type != None;
+  return values;
+}
+
+unsigned long cardinal(Window window, const char* name) {
+  const std::vector<unsigned long> values = cardinals(window, name);
+  return values.empty() ? 0 : values.front();
 }
 
 bool is_own(Window window) {
@@ -53,23 +82,125 @@ bool is_own(Window window) {
   return (window & kOfOneProgram) == (own_ & kOfOneProgram);
 }
 
+bool is_steams(Window window) {
+  XClassHint hint{};
+  if (!XGetClassHint(display_, window, &hint)) return false;
+  const bool steams =
+      hint.res_name != nullptr &&
+      (g_ascii_strcasecmp(hint.res_name, "steam") == 0 ||
+       g_ascii_strcasecmp(hint.res_name, "steamwebhelper") == 0);
+  if (hint.res_name != nullptr) XFree(hint.res_name);
+  if (hint.res_class != nullptr) XFree(hint.res_class);
+  return steams;
+}
+
+unsigned long app_of(Window window) {
+  const unsigned long pid = cardinal(window, "_NET_WM_PID");
+  if (pid == 0) return Gamescope::kUnknownApp;
+  std::ifstream file("/proc/" + std::to_string(pid) + "/environ",
+                     std::ios::binary);
+  std::string entry;
+  while (std::getline(file, entry, '\0')) {
+    for (const std::string key : {"SteamAppId=", "SteamGameId="}) {
+      if (entry.compare(0, key.size(), key) != 0) continue;
+      guint64 id = g_ascii_strtoull(entry.c_str() + key.size(), nullptr, 10);
+      if (id > 0xFFFFFFFFULL) id >>= 32;
+      if (id != 0 && id != kSteam) return static_cast<unsigned long>(id);
+    }
+  }
+  return Gamescope::kUnknownApp;
+}
+
+bool is_tiny(const XWindowAttributes& look) {
+  return look.width <= kSmallest || look.height <= kSmallest;
+}
+
 void mark(Window window) {
   gdk_x11_display_error_trap_push(gdk_);
   XWindowAttributes look{};
   if (XGetWindowAttributes(display_, window, &look) &&
-      look.c_class == InputOutput && !has_property(window, "STEAM_OVERLAY")) {
+      look.c_class == InputOutput && cardinal(window, "STEAM_OVERLAY") == 0) {
+    const unsigned long now = cardinal(window, "STEAM_GAME");
+    unsigned long app = now;
     if (is_own(window)) {
-      set_cardinals(window, "STEAM_GAME", {kSteam});
-    } else {
-      set_cardinals(window, "STEAM_GAME", {kOther});
-      if (!look.override_redirect && look.map_state == IsViewable &&
-          look.width > kSmallest && look.height > kSmallest) {
-        own_session_front(false);
-      }
+      if (!is_tiny(look)) app = kSteam;
+    } else if (is_steams(window)) {
+      app = kSteamWindow;
+    } else if (now == 0 || now == kSteam) {
+      app = app_of(window);
     }
+    if (app != now) set_cardinals(window, "STEAM_GAME", {app});
   }
   XSync(display_, False);
   gdk_x11_display_error_trap_pop_ignored(gdk_);
+}
+
+bool is_small(Window window, unsigned long app) {
+  gdk_x11_display_error_trap_push(gdk_);
+  XWindowAttributes look{};
+  const bool small = XGetWindowAttributes(display_, window, &look) &&
+                     cardinal(window, "STEAM_GAME") == app && is_tiny(look);
+  gdk_x11_display_error_trap_pop_ignored(gdk_);
+  return small;
+}
+
+bool lists(const std::vector<unsigned long>& all, unsigned long one) {
+  return std::find(all.begin(), all.end(), one) != all.end();
+}
+
+bool plays() {
+  return std::any_of(games_.begin(), games_.end(),
+                     [](unsigned long app) { return app != kSteamWindow; });
+}
+
+void arrange(bool front) {
+  std::vector<unsigned long> order = games_;
+  order.insert(front ? order.begin() : order.end(), kSteam);
+  if (order != order_) {
+    order_ = order;
+    set_cardinals(root_, "GAMESCOPECTRL_BASELAYER_APPID", order);
+    XFlush(display_);
+  }
+  if (front == front_) return;
+  front_ = front;
+  if (on_front_) on_front_(front);
+}
+
+void follow() {
+  const std::vector<unsigned long> all =
+      cardinals(root_, "GAMESCOPE_FOCUSABLE_WINDOWS");
+  std::vector<unsigned long> there;
+  small_.clear();
+  for (size_t i = 0; i + 2 < all.size(); i += 3) {
+    const Window window = all[i];
+    const unsigned long app = all[i + 1];
+    if (app == 0 || all[i + 2] == static_cast<unsigned long>(getpid())) continue;
+    if (app == kSteam) {
+      mark(window);
+    } else if (is_small(window, app)) {
+      small_.insert(window);
+    } else if (!lists(there, app)) {
+      there.push_back(app);
+    }
+  }
+  const bool played = plays();
+  bool came = false;
+  std::vector<unsigned long> games;
+  for (const unsigned long app : there) {
+    if (app == kSteamWindow || lists(games_, app)) continue;
+    games.push_back(app);
+    came = true;
+  }
+  for (const unsigned long app : games_) {
+    if (app != kSteamWindow && lists(there, app)) games.push_back(app);
+  }
+  const bool over = played && games.empty();
+  if (lists(there, kSteamWindow)) {
+    came = came || (games.empty() && !lists(games_, kSteamWindow));
+    games.push_back(kSteamWindow);
+  }
+  games_ = games;
+  arrange(!came && (front_ || over || games_.empty()));
 }
 
 void mark_all() {
@@ -106,6 +237,15 @@ GdkFilterReturn on_event(GdkXEvent* raw, GdkEvent*, gpointer) {
   auto* event = static_cast<XEvent*>(raw);
   if (event->type == MapNotify && event->xmap.event == root_) {
     mark(event->xmap.window);
+  } else if (event->type == PropertyNotify && event->xproperty.window == root_ &&
+             event->xproperty.atom == focusable_) {
+    follow();
+  } else if (event->type == ConfigureNotify &&
+             event->xconfigure.event == root_ &&
+             small_.count(event->xconfigure.window) != 0 &&
+             event->xconfigure.width > kSmallest &&
+             event->xconfigure.height > kSmallest) {
+    follow();
   } else if (event->type == KeyPress && event->xkey.window == root_) {
     const KeySym key = XLookupKeysym(&event->xkey, 0);
     if (key == XF86XK_AudioRaiseVolume || key == XF86XK_AudioLowerVolume ||
@@ -185,6 +325,55 @@ void watch_power_button() {
   }
 }
 
+void let_go_of_deck() {
+  if (deck_ >= 0) close(deck_);
+  deck_ = -1;
+  if (deck_source_ != 0) g_source_remove(deck_source_);
+  deck_source_ = 0;
+  held_since_ = 0;
+}
+
+void on_report(const unsigned char* data) {
+  const bool steam = deck::steam_button(data), more = deck::more_button(data);
+  if (steam || more) {
+    if (held_since_ == 0) {
+      held_since_ = g_get_monotonic_time();
+      chord_ = false;
+    }
+    more_ = more;
+    chord_ = chord_ || (steam && more) || data[8] != 0 || (data[9] & ~0x20) != 0;
+    return;
+  }
+  if (held_since_ != 0 && !chord_ &&
+      g_get_monotonic_time() - held_since_ < kLongHold && on_button_) {
+    on_button_(more_);
+  }
+  held_since_ = 0;
+}
+
+gboolean read_deck(gpointer) {
+  unsigned char data[deck::kReport];
+  ssize_t size = 0;
+  while ((size = read(deck_, data, sizeof(data))) > 0) {
+    if (deck::is_report(data, size)) on_report(data);
+  }
+  if (size < 0 && (errno == EAGAIN || errno == EINTR)) return G_SOURCE_CONTINUE;
+  deck_source_ = 0;
+  let_go_of_deck();
+  return G_SOURCE_REMOVE;
+}
+
+gboolean look_for_deck(gpointer) {
+  const std::string device = deck::device();
+  if (device.empty()) {
+    let_go_of_deck();
+  } else if (deck_ < 0) {
+    deck_ = open(device.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (deck_ >= 0) deck_source_ = g_timeout_add(40, read_deck, nullptr);
+  }
+  return G_SOURCE_CONTINUE;
+}
+
 gboolean on_shown(GtkWidget*, GdkEvent*, gpointer) {
   g_autofree gchar* path =
       g_build_filename(g_get_user_runtime_dir(), "tintcade-shown", nullptr);
@@ -194,13 +383,18 @@ gboolean on_shown(GtkWidget*, GdkEvent*, gpointer) {
 
 }  // namespace
 
-void own_session_front(bool tintcade) {
-  if (display_ == nullptr) return;
-  set_cardinals(root_, "GAMESCOPECTRL_BASELAYER_APPID",
-                tintcade ? std::vector<unsigned long>{kSteam, kOther}
-                         : std::vector<unsigned long>{kOther, kSteam});
-  XFlush(display_);
+void own_session_listen(std::function<void(bool)> on_front,
+                        std::function<void(bool)> on_button) {
+  on_front_ = std::move(on_front);
+  on_button_ = std::move(on_button);
 }
+
+void own_session_front(bool tintcade) {
+  if (display_ == nullptr || (!tintcade && games_.empty())) return;
+  arrange(tintcade);
+}
+
+bool own_session_plays() { return plays(); }
 
 void own_session_start(GtkWindow* window) {
   if (!Gamescope::is_own_session()) return;
@@ -214,10 +408,15 @@ void own_session_start(GtkWindow* window) {
   GdkWindow* root = gdk_get_default_root_window();
   gdk_window_set_events(
       root, static_cast<GdkEventMask>(gdk_window_get_events(root) |
-                                      GDK_SUBSTRUCTURE_MASK));
+                                      GDK_SUBSTRUCTURE_MASK |
+                                      GDK_PROPERTY_CHANGE_MASK));
   gdk_window_add_filter(nullptr, on_event, nullptr);
-  own_session_front(true);
+  focusable_ = XInternAtom(display_, "GAMESCOPE_FOCUSABLE_WINDOWS", False);
+  arrange(true);
   mark_all();
+  follow();
   grab_volume_keys();
   watch_power_button();
+  look_for_deck(nullptr);
+  g_timeout_add_seconds(2, look_for_deck, nullptr);
 }

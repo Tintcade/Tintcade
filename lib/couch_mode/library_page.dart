@@ -11,7 +11,6 @@ import '../shelves.dart';
 import '../tokens.dart';
 import '../widgets.dart';
 import 'couch_mode.dart' show PadHandler;
-import 'hints.dart';
 import 'home_page.dart';
 import 'pad.dart';
 import 'tile.dart';
@@ -28,7 +27,6 @@ class LibraryPage extends StatefulWidget {
     required this.wanted,
     required this.friendsIn,
     required this.onMenu,
-    this.bumpers = false,
     required this.onOpen,
     required this.onFocus,
     required this.first,
@@ -42,7 +40,6 @@ class LibraryPage extends StatefulWidget {
   final LibraryFilter wanted;
   final int Function(Game game) friendsIn;
   final VoidCallback onMenu;
-  final bool bumpers;
   final ValueChanged<Game> onOpen;
   final ValueChanged<Game> onFocus;
   final FocusNode first;
@@ -206,17 +203,11 @@ class _LibraryPageState extends State<LibraryPage> {
           height: 60,
           child: Row(
             children: [
-              if (widget.bumpers)
-                const Padding(
-                  padding: EdgeInsets.only(left: _side),
-                  child: KeyGlyph(PadKey.l1),
-                ),
               Expanded(
                 child: ListView.separated(
             scrollDirection: Axis.horizontal,
             scrollCacheExtent: const ScrollCacheExtent.pixels(10000),
-            padding:
-                EdgeInsets.fromLTRB(widget.bumpers ? 12 : _side, 9, 20, 9),
+            padding: const EdgeInsets.fromLTRB(_side, 9, 20, 9),
             itemCount: names.length,
             separatorBuilder: (_, _) => const SizedBox(width: 10),
             itemBuilder: (context, index) {
@@ -251,11 +242,6 @@ class _LibraryPageState extends State<LibraryPage> {
             },
                 ),
               ),
-              if (widget.bumpers)
-                const Padding(
-                  padding: EdgeInsets.only(right: 20),
-                  child: KeyGlyph(PadKey.r1),
-                ),
               Padding(
                 padding: const EdgeInsets.only(right: _side),
                 child: CssButton(

@@ -474,7 +474,8 @@ static FocusKind classify_focus(Overlay* o, Window* game, Window* steam,
       *steam = w;
       return FocusKind::steam;
     }
-    const auto id = cardinal(o->display, w, o->steam_id);
+    auto id = cardinal(o->display, w, o->steam_id);
+    if (id == Gamescope::kUnknownApp) id = 0;
     // Proton gives games that are not on Steam an id of its own.
     const bool other = id != 0 && id != o->appid && !o->not_on_steam;
     const auto pid = id == o->appid || other ? 0 : cardinal(o->display, w, o->net_pid);
@@ -1503,6 +1504,7 @@ static void plan_tick(Overlay* o, FocusKind kind, bool active_known, gint64 now)
 }
 
 static void close_quick(Overlay* o);
+static void toggle_quick(Overlay* o);
 
 static void refresh(Overlay* o) {
   GdkDisplay* gdk = o->x11;
@@ -1514,7 +1516,10 @@ static void refresh(Overlay* o) {
   g_autofree gchar* other_class = nullptr;
   FocusKind kind =
       classify_focus(o, &focused_game, &focused_steam, &other_class);
-  if (o->open && o->layer) kind = FocusKind::overlay;
+  if (o->layer &&
+      (o->open || (o->quick != nullptr && o->quick->is_open()))) {
+    kind = FocusKind::overlay;
+  }
   if (o->scope != nullptr) {
     GtkWindow* const ours[] = {o->popup, o->quick_window};
     const bool steam = o->scope->steam_wants_input(ours, 2);
@@ -1921,6 +1926,11 @@ static void process_message(Overlay* o, const char* line) {
       g_object_unref(parser);
       return;
     }
+  }
+  if (g_strcmp0(type, "quick") == 0) {
+    toggle_quick(o);
+    g_object_unref(parser);
+    return;
   }
   if (g_strcmp0(type, "steam_chat") == 0) {
     send_steam_chat(o, object);
@@ -2549,7 +2559,11 @@ static void close_quick(Overlay* o) {
 }
 
 static void open_quick(Overlay* o) {
-  if (o->quick == nullptr || o->quick->is_open() || o->game == None) return;
+  if (o->quick == nullptr || o->quick->is_open()) return;
+  if (o->game == None &&
+      (!Gamescope::is_own_session() || o->scope->steam_in_front())) {
+    return;
+  }
   hide_overlay(o, false, false, "quick menu");
   o->pads->quiet(false);
   o->pads->take(true);
@@ -2559,19 +2573,30 @@ static void open_quick(Overlay* o) {
   overlay_log("quick menu opened");
 }
 
+static void toggle_quick(Overlay* o) {
+  if (o->quick == nullptr) return;
+  if (o->quick->is_open()) {
+    close_quick(o);
+  } else if (o->open) {
+    hide_overlay(o, true, false, "controller");
+  } else {
+    open_quick(o);
+  }
+}
+
 static void on_pad(Overlay* o, const std::string& what,
                    const PadReader::Pad& pad) {
+  if (what == "guide" || what == "quick") {
+    if (Gamescope::is_own_session() && is_system_button(what, pad)) {
+      toggle_quick(o);
+    }
+    return;
+  }
   const bool both = (what == "view" || what == "menu") &&
                     pad.buttons.count(BTN_SELECT) != 0 &&
                     pad.buttons.count(BTN_START) != 0;
   if (both) {
-    if (o->quick->is_open()) {
-      close_quick(o);
-    } else if (o->open) {
-      hide_overlay(o, true, false, "controller");
-    } else {
-      open_quick(o);
-    }
+    toggle_quick(o);
   } else if (o->quick->is_open()) {
     o->quick->key(what);
   }
@@ -2597,6 +2622,10 @@ static void setup_quick(Overlay* o) {
                            nullptr, G_DBUS_CALL_FLAGS_NO_AUTO_START, 2000,
                            nullptr, nullptr, nullptr);
   };
+  o->quick->on_close_game = [o] {
+    close_quick(o);
+    send_action("close_game");
+  };
   o->quick->on_overlay = [o] {
     close_quick(o);
     show_overlay(o);
@@ -2605,36 +2634,14 @@ static void setup_quick(Overlay* o) {
   g_signal_connect(
       window, "key-press-event",
       G_CALLBACK(+[](GtkWidget*, GdkEventKey* event, gpointer data) {
-        auto* quick = static_cast<Overlay*>(data)->quick;
-        switch (event->keyval) {
-          case GDK_KEY_Up:
-            quick->key("up");
-            break;
-          case GDK_KEY_Down:
-            quick->key("down");
-            break;
-          case GDK_KEY_Left:
-            quick->key("left");
-            break;
-          case GDK_KEY_Right:
-            quick->key("right");
-            break;
-          case GDK_KEY_Return:
-          case GDK_KEY_space:
-            quick->key("accept");
-            break;
-          case GDK_KEY_Escape:
-            quick->key("back");
-            break;
-          default:
-            break;
-        }
+        static_cast<Overlay*>(data)->quick->key(quick_key_name(event->keyval));
         return static_cast<gboolean>(TRUE);
       }),
       o);
   g_signal_connect(window, "delete-event", G_CALLBACK(gtk_true), nullptr);
   o->pads = new PadReader();
   o->pads->copies_first = Gamescope::is_steams_session();
+  o->pads->reads_deck = Gamescope::is_own_session();
   o->pads->on_key = [o](const char* what, const PadReader::Pad& pad) {
     on_pad(o, what, pad);
   };

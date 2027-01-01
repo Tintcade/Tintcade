@@ -1,6 +1,5 @@
 #include "overlay_ui.h"
 
-#include <fontconfig/fontconfig.h>
 #include <malloc.h>
 #include <glib/gstdio.h>
 
@@ -2483,21 +2482,6 @@ void ui_stop_recording(OverlayUi* ui) {
 
 // ---------------------------------------------------------------------------
 // Public API.
-
-// The font the rest of Tintcade uses ships with the app.
-static void add_app_font() {
-  gchar* executable = g_file_read_link("/proc/self/exe", nullptr);
-  if (executable == nullptr) return;
-  gchar* folder = g_path_get_dirname(executable);
-  gchar* font = g_build_filename(folder, "..", "data", "flutter_assets", "assets",
-                                 "fonts", "GoogleSans.ttf", nullptr);
-  if (g_file_test(font, G_FILE_TEST_IS_REGULAR)) {
-    FcConfigAppFontAddFile(nullptr, reinterpret_cast<const FcChar8*>(font));
-  }
-  g_free(font);
-  g_free(folder);
-  g_free(executable);
-}
 
 OverlayUi* overlay_ui_new(const OverlayUiCallbacks* callbacks,
                           gpointer user_data) {

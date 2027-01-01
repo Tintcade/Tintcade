@@ -35,7 +35,7 @@ import '../platform.dart'
     show errorText, listenToWindow, setTray, trimMemory;
 import '../setup.dart';
 import '../speed_limit.dart';
-import '../game_action.dart' show anyGameActive;
+import '../game_action.dart' show anyGameActive, gameSessions;
 import '../steam.dart';
 import '../steam_deck.dart' show ownSession, saveBattery, steamSession;
 import '../theme/access.dart';
@@ -161,6 +161,7 @@ class _AppScreenState extends State<AppScreen> {
     pluginGamesChanged.addListener(_reloadLibrary);
     playtimeStore.addListener(_showPlaytimes);
     otherSound.addListener(_syncMusic);
+    gameSessions.addListener(_syncMusic);
     windowClosed.value = false;
     couchMode.value = false;
     HardwareKeyboard.instance.addHandler(_onKey);
@@ -297,11 +298,13 @@ class _AppScreenState extends State<AppScreen> {
     }
   }
 
+  bool get _silent => otherSound.busy || anyGameActive;
+
   Future<void> _syncMusic() async {
     final config = _config;
     if (config == null || _musicSyncing) return;
     _musicSyncing = true;
-    final other = otherSound.busy;
+    final silent = _silent;
     try {
       try {
         await _player?.setVolume(_volume);
@@ -315,7 +318,7 @@ class _AppScreenState extends State<AppScreen> {
         } catch (_) {}
         return;
       }
-      if (otherSound.busy) {
+      if (_silent) {
         try {
           await _player?.pause();
         } catch (_) {}
@@ -328,7 +331,7 @@ class _AppScreenState extends State<AppScreen> {
     } finally {
       _musicSyncing = false;
       // It may have begun or ended meanwhile.
-      if (other != otherSound.busy) unawaited(_syncMusic());
+      if (silent != _silent) unawaited(_syncMusic());
     }
   }
 
@@ -424,8 +427,9 @@ class _AppScreenState extends State<AppScreen> {
     if (!mounted ||
         !Platform.isLinux ||
         config == null ||
-        !config.startup.steamAutoStart ||
-        !config.stores.contains('Steam') ||
+        !ownSession &&
+            (!config.startup.steamAutoStart ||
+                !config.stores.contains('Steam')) ||
         steamClient.value.error != null) {
       return;
     }
@@ -984,6 +988,7 @@ class _AppScreenState extends State<AppScreen> {
     pluginGamesChanged.removeListener(_reloadLibrary);
     playtimeStore.removeListener(_showPlaytimes);
     otherSound.removeListener(_syncMusic);
+    gameSessions.removeListener(_syncMusic);
     HardwareKeyboard.instance.removeHandler(_onKey);
     _fadeTimer?.cancel();
     _pageTimer?.cancel();

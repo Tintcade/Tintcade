@@ -1,7 +1,9 @@
 #include "couch_mode.h"
 
+#include "gamescope.h"
 #include "own_session.h"
 #include "pad_reader.h"
+#include "quick_settings.h"
 #include "power.h"
 
 #include <algorithm>
@@ -208,8 +210,11 @@ void on_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
     }
   } else if (g_strcmp0(name, "front") == 0) {
     own_session_front(on);
+  } else if (g_strcmp0(name, "quick-settings") == 0) {
+    quick_settings_toggle(arguments);
   } else if (g_strcmp0(name, "pads") == 0) {
     on ? pads_->start() : pads_->stop();
+    if (on && own_session_plays()) pads_->take(true);
   } else if (g_strcmp0(name, "watch-pads") == 0) {
     pads_->watch(on);
   } else {
@@ -229,7 +234,31 @@ void couch_mode_register(GtkWindow* window, FlBinaryMessenger* messenger) {
       messenger, "tintcade/couch_mode", FL_METHOD_CODEC(codec));
   pads_ = new PadReader();
   pads_->copies_first = g_getenv("SteamGamepadUI") != nullptr;
-  pads_->on_key = [channel](const char* what, const PadReader::Pad& pad) {
+  pads_->reads_deck = Gamescope::is_own_session();
+  const auto on_button = [channel](bool quick) {
+    if (quick_settings_close()) return;
+    fl_method_channel_invoke_method(channel,
+                                    quick ? "quick-button" : "steam-button",
+                                    nullptr, nullptr, nullptr, nullptr);
+  };
+  own_session_listen(
+      [channel](bool tintcade) {
+        if (!tintcade) quick_settings_close();
+        g_autoptr(FlValue) front = fl_value_new_bool(tintcade);
+        fl_method_channel_invoke_method(channel, "front", front, nullptr,
+                                        nullptr, nullptr);
+      },
+      on_button);
+  pads_->on_key = [channel, on_button](const char* what,
+                                       const PadReader::Pad& pad) {
+    const bool quick = g_strcmp0(what, "quick") == 0;
+    if (quick || g_strcmp0(what, "guide") == 0) {
+      if (Gamescope::is_own_session() && is_system_button(what, pad)) {
+        on_button(quick);
+      }
+      return;
+    }
+    if (g_strcmp0(what, "connected") != 0 && quick_settings_key(what)) return;
     tell_key(channel, what, pad);
   };
   pads_->on_state = [channel](const PadReader::Pad& pad) {

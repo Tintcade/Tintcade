@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <fstream>
 
-#include "overlay_widgets.h"
+#include "overlay_draw.h"
 #include "overlay_words.h"
 
 namespace {
@@ -75,6 +75,26 @@ JsonNode* read_file() {
 
 }  // namespace
 
+const char* quick_key_name(guint keyval) {
+  switch (keyval) {
+    case GDK_KEY_Up:
+      return "up";
+    case GDK_KEY_Down:
+      return "down";
+    case GDK_KEY_Left:
+      return "left";
+    case GDK_KEY_Right:
+      return "right";
+    case GDK_KEY_Return:
+    case GDK_KEY_space:
+      return "accept";
+    case GDK_KEY_Escape:
+      return "back";
+    default:
+      return "";
+  }
+}
+
 QuickMenu::QuickMenu(Gamescope* gamescope, std::string game)
     : gamescope_(gamescope),
       game_(std::move(game)),
@@ -137,6 +157,7 @@ void QuickMenu::open() {
   if (open_) return;
   open_ = true;
   scroll_ = 0;
+  sure_ = false;
   selected_.clear();
   moved_ = false;
   system_.update();
@@ -181,6 +202,27 @@ std::vector<QuickMenu::Row> QuickMenu::rows() const {
                           const std::string& value, double part) {
     all.push_back({id, Kind::slider, tr(label), value, part, false});
   };
+  const bool own = Gamescope::is_own_session();
+  const auto tintcade = [&] {
+    title("Tintcade");
+    if (own) {
+      all.push_back(
+          {"close", Kind::action, tr("Back to the game"), "", 0, false});
+      all.push_back(
+          {"tintcade", Kind::action, tr("Open Tintcade"), "", 0, false});
+      all.push_back({"close_game", Kind::action,
+                     sure_ ? tr("Press again. Unsaved progress is lost.")
+                           : tr("Close the game"),
+                     "", 0, false});
+    }
+    all.push_back(
+        {"overlay", Kind::action, tr("Friends, chat and more"), "", 0, false});
+    if (!own) {
+      all.push_back(
+          {"close", Kind::action, tr("Back to the game"), "", 0, false});
+    }
+  };
+  if (own && game_ != kTintcade) tintcade();
   title("Sound and screen");
   if (system_.volume >= 0) {
     slider("volume", "Volume",
@@ -244,13 +286,7 @@ std::vector<QuickMenu::Row> QuickMenu::rows() const {
            static_cast<double>(system_.power_limit - system_.power_min) /
                (system_.power_max - system_.power_min));
   }
-  title("Tintcade");
-  all.push_back(
-      {"overlay", Kind::action, tr("Friends, chat and more"), "", 0, false});
-  if (Gamescope::is_own_session()) {
-    all.push_back({"tintcade", Kind::action, tr("Open Tintcade"), "", 0, false});
-  }
-  all.push_back({"close", Kind::action, tr("Back to the game"), "", 0, false});
+  if (!own) tintcade();
   return all;
 }
 
@@ -323,6 +359,13 @@ void QuickMenu::slide(const std::string& id, double part) {
 }
 
 void QuickMenu::activate(const std::string& id) {
+  if (id == "close_game") {
+    if (sure_ && on_close_game) on_close_game();
+    sure_ = !sure_;
+    redraw();
+    return;
+  }
+  sure_ = false;
   if (id == "close") {
     if (on_close) on_close();
     return;
@@ -352,6 +395,7 @@ void QuickMenu::activate(const std::string& id) {
 }
 
 void QuickMenu::move(int by) {
+  sure_ = false;
   std::vector<std::string> ids;
   for (const Row& row : rows()) {
     if (row.kind != Kind::title) ids.push_back(row.id);
@@ -426,7 +470,7 @@ void QuickMenu::draw(cairo_t* cr) {
   const double width = gtk_widget_get_allocated_width(area_) / scale;
   const double height = gtk_widget_get_allocated_height(area_) / scale;
   cairo_scale(cr, scale, scale);
-  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+  if (game_ != kTintcade) cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
   cairo_set_source_rgba(cr, 0, 0, 0, .35);
   cairo_paint(cr);
   cairo_set_operator(cr, CAIRO_OPERATOR_OVER);

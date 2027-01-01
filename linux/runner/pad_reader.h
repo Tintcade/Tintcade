@@ -1,6 +1,7 @@
 #ifndef TINTCADE_PAD_READER_H_
 #define TINTCADE_PAD_READER_H_
 
+#include "deck.h"
 #include "pads.h"
 
 #include <dirent.h>
@@ -50,6 +51,10 @@ inline bool lists_key(const std::string& capabilities, int code) {
   return (bits >> (code % kBits)) & 1;
 }
 
+inline bool is_steams_copy(int vendor, int product) {
+  return vendor == 0x28de && product == 0x11ff;
+}
+
 class PadReader {
  public:
   struct Pad {
@@ -66,6 +71,8 @@ class PadReader {
     std::set<int> buttons;
     bool changed = true;
     int effect = -1;
+    bool is_deck = false;
+    deck::State deck;
 
     ~Pad() {
       if (source != 0) g_source_remove(source);
@@ -77,6 +84,7 @@ class PadReader {
   std::function<void(const char* what, const Pad& pad)> on_key;
   std::function<void(const Pad& pad)> on_state;
   bool copies_first = false;
+  bool reads_deck = false;
 
   void start() {
     if (watch_ >= 0) return;
@@ -105,6 +113,15 @@ class PadReader {
         },
         this);
     look();
+    if (reads_deck) {
+      deck_look_ = g_timeout_add_seconds(
+          2,
+          [](gpointer data) -> gboolean {
+            static_cast<PadReader*>(data)->look_for_deck();
+            return G_SOURCE_CONTINUE;
+          },
+          this);
+    }
   }
 
   void rumble(double strong, double weak, int milliseconds) {
@@ -134,7 +151,11 @@ class PadReader {
     quiet_ = on;
     hold("");
     for (const auto& pad : pads_) {
-      mask(pad->fd, on);
+      if (pad->is_deck) {
+        poll_deck(pad.get());
+      } else {
+        mask(pad->fd, on);
+      }
       pad->state.release();
       pad->buttons.clear();
     }
@@ -186,6 +207,8 @@ class PadReader {
     g_source_remove(watch_source_);
     if (look_ != 0) g_source_remove(look_);
     look_ = 0;
+    if (deck_look_ != 0) g_source_remove(deck_look_);
+    deck_look_ = 0;
     take(false);
     close(watch_);
     watch_ = -1;
@@ -233,13 +256,18 @@ class PadReader {
       // Steam adds a controller of its own for every real one.
       const int product =
           std::strtol(read_line(about + "id/product").c_str(), nullptr, 16);
-      const bool copy = vendor == 0x28de && product == 0x11ff;
+      const bool copy = is_steams_copy(vendor, product);
       found.push_back({"/dev/input/" + event, read_line(about + "name"), vendor,
                        product, copy});
     }
     closedir(folder);
     devices_.clear();
     for (const Found& pad : found) devices_.push_back(pad.device);
+    if (const std::string deck = reads_deck ? deck::device() : "";
+        !deck.empty()) {
+      found.push_back(
+          {deck, "Steam Deck", deck::kVendor, deck::kProduct, false});
+    }
     const bool wanted = std::any_of(
         found.begin(), found.end(),
         [this](const Found& pad) { return pad.copy == copies_first; });
@@ -275,7 +303,7 @@ class PadReader {
     alignas(long) unsigned char keys[KEY_CNT / 8];
     std::fill(std::begin(keys), std::end(keys), on ? 0 : 0xff);
     if (on) {
-      for (const int key : {BTN_SELECT, BTN_START}) keys[key / 8] |= 1 << key % 8;
+      for (const int key : {BTN_SELECT, BTN_START, BTN_MODE, BTN_BASE}) keys[key / 8] |= 1 << key % 8;
     }
     alignas(long) unsigned char axes[ABS_CNT / 8];
     std::fill(std::begin(axes), std::end(axes), on ? 0 : 0xff);
@@ -288,6 +316,49 @@ class PadReader {
     wanted.codes_size = sizeof(axes);
     wanted.codes_ptr = reinterpret_cast<__u64>(axes);
     ioctl(fd, EVIOCSMASK, &wanted);
+  }
+
+  void look_for_deck() {
+    const auto lost = std::find_if(
+        pads_.begin(), pads_.end(), [](const std::unique_ptr<Pad>& pad) {
+          return pad->is_deck && pad->source == 0;
+        });
+    if (lost != pads_.end()) {
+      hold("");
+      pads_.erase(lost);
+    }
+    const bool open = std::any_of(
+        pads_.begin(), pads_.end(),
+        [](const std::unique_ptr<Pad>& pad) { return pad->is_deck; });
+    if (open == deck::device().empty()) look();
+  }
+
+  void poll_deck(Pad* pad) {
+    if (pad->source != 0) g_source_remove(pad->source);
+    pad->source = g_timeout_add(
+        quiet_ ? 40 : 12,
+        [](gpointer data) -> gboolean {
+          auto* pad = static_cast<Pad*>(data);
+          if (pad->owner->read_deck(pad)) return G_SOURCE_CONTINUE;
+          pad->source = 0;
+          return G_SOURCE_REMOVE;
+        },
+        pad);
+  }
+
+  bool read_deck(Pad* pad) {
+    unsigned char data[deck::kReport];
+    ssize_t size = 0;
+    while ((size = read(pad->fd, data, sizeof(data))) > 0) {
+      if (!deck::is_report(data, size)) continue;
+      for (const input_event& event : pad->deck.feed(data)) {
+        if (!quiet_ || (event.type == EV_KEY && (event.code == BTN_SELECT ||
+                                                 event.code == BTN_START))) {
+          take_event(pad, event);
+        }
+      }
+    }
+    return size < 0 && (errno == EAGAIN || errno == EINTR);
   }
 
   void open_pad(const std::string& device, const std::string& name, int vendor,
@@ -303,6 +374,17 @@ class PadReader {
     pad->fd = fd;
     pad->vendor = vendor;
     pad->product = product;
+    if (device.compare(0, 11, "/dev/hidraw") == 0) {
+      pad->is_deck = true;
+      for (const deck::Axis& axis : deck::kAxes) {
+        pad->state.set_range(axis.code, axis.low, deck::kHigh);
+        pad->axes[axis.code] = 0;
+      }
+      poll_deck(pad.get());
+      tell("connected", pad.get());
+      pads_.push_back(std::move(pad));
+      return;
+    }
     for (const int axis : {ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ,
                            ABS_GAS, ABS_BRAKE}) {
       input_absinfo info{};
@@ -331,29 +413,32 @@ class PadReader {
     ssize_t size = 0;
     while ((size = read(pad->fd, events, sizeof(events))) > 0) {
       for (size_t i = 0; i < size / sizeof(input_event); ++i) {
-        const input_event& event = events[i];
-        if (event.type == EV_ABS) {
-          pad->axes[event.code] = event.value;
-          pad->changed = true;
-        } else if (event.type == EV_KEY && event.value != 2) {
-          if (event.value != 0) {
-            pad->buttons.insert(event.code);
-          } else {
-            pad->buttons.erase(event.code);
-          }
-          pad->changed = true;
-        }
-        const std::string before = pad->state.direction();
-        for (const std::string& what : pad->state.feed(events[i])) {
-          tell(what.c_str(), pad);
-        }
-        if (pad->state.direction() != before) {
-          holding_ = pad;
-          hold(pad->state.direction());
-        }
+        take_event(pad, events[i]);
       }
     }
     return size < 0 && errno == EAGAIN;
+  }
+
+  void take_event(Pad* pad, const input_event& event) {
+    if (event.type == EV_ABS) {
+      pad->axes[event.code] = event.value;
+      pad->changed = true;
+    } else if (event.type == EV_KEY && event.value != 2) {
+      if (event.value != 0) {
+        pad->buttons.insert(event.code);
+      } else {
+        pad->buttons.erase(event.code);
+      }
+      pad->changed = true;
+    }
+    const std::string before = pad->state.direction();
+    for (const std::string& what : pad->state.feed(event)) {
+      tell(what.c_str(), pad);
+    }
+    if (pad->state.direction() != before) {
+      holding_ = pad;
+      hold(pad->state.direction());
+    }
   }
 
   void hold(const std::string& direction) {
@@ -397,8 +482,15 @@ class PadReader {
   int watch_ = -1;
   guint watch_source_ = 0;
   guint look_ = 0;
+  guint deck_look_ = 0;
   guint repeat_ = 0;
   guint tell_ = 0;
 };
+
+inline bool is_system_button(const std::string& what,
+                             const PadReader::Pad& pad) {
+  if (what == "quick") return pad.vendor == deck::kVendor;
+  return what == "guide" && !is_steams_copy(pad.vendor, pad.product);
+}
 
 #endif  // TINTCADE_PAD_READER_H_

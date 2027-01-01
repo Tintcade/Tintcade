@@ -965,6 +965,7 @@ Future<GameProcess> _withOverlay(
     rethrow;
   }
   if (overlay != null) {
+    overlay._gameProcess = game;
     unawaited(overlay.run(game.exited.catchError((_) {})));
   }
   return game;
@@ -1003,6 +1004,7 @@ class SteamOverlaySession {
   final String _executable;
   final Process _process;
   final SteamOverlaySnapshot _snapshot;
+  GameProcess? _gameProcess;
   final String _root;
   final OverlayStore _store;
   final bool _webHelperOff;
@@ -1056,6 +1058,13 @@ class SteamOverlaySession {
 
   /// The game being played, while Steam can invite to it.
   static SteamOverlaySession? _playing;
+
+  static bool toggleQuickMenu() {
+    final playing = _playing;
+    if (playing == null || playing._closing) return false;
+    playing._send({'type': 'quick'});
+    return true;
+  }
 
   /// Whether friends can be invited to the running game.
   static bool get canInvite => _playing?._liveChat.inviting ?? false;
@@ -1243,7 +1252,9 @@ class SteamOverlaySession {
     final type = raw['type'];
     if (type == 'action') {
       final action = raw['action'];
-      if (action == 'request_profile') {
+      if (action == 'close_game') {
+        unawaited(_closeGame());
+      } else if (action == 'request_profile') {
         final id = raw['id']?.toString() ?? '';
         if (id.isNotEmpty) unawaited(_sendProfile(id));
       } else if (action == 'open_url') {
@@ -1332,6 +1343,14 @@ class SteamOverlaySession {
     } else if (type == 'log') {
       final message = raw['message']?.toString() ?? '';
       if (message.isNotEmpty) logOverlay('overlay: $message');
+    }
+  }
+
+  Future<void> _closeGame() async {
+    try {
+      await _gameProcess?.close();
+    } catch (error) {
+      _send({'type': 'toast', 'message': errorText(error)});
     }
   }
 

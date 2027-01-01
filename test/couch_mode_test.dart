@@ -14,6 +14,7 @@ import 'package:tintcade/couch_mode/friends_page.dart';
 import 'package:tintcade/couch_mode/game_options.dart';
 import 'package:tintcade/couch_mode/game_page.dart';
 import 'package:tintcade/couch_mode/keyboard.dart';
+import 'package:tintcade/couch_mode/library_page.dart';
 import 'package:tintcade/couch_mode/notices.dart';
 import 'package:tintcade/couch_mode/scale.dart';
 import 'package:tintcade/couch_mode/screensaver.dart';
@@ -831,12 +832,26 @@ void main() {
 
     await press(tester, 'r1');
     await rest(tester);
-    expect(covers(tester), isNot(contains('Cinder')));
+    expect(find.byType(LibraryPage), findsNothing);
     await press(tester, 'l1');
+    await rest(tester);
+    expect(find.byType(LibraryPage), findsOneWidget);
     await press(tester, 'l1');
+    await rest(tester);
+    expect(find.byType(HomePage), findsOneWidget);
     await press(tester, 'r1');
     await rest(tester);
     expect(covers(tester), hasLength(5));
+    await press(tester, 'up');
+    await press(tester, 'right');
+    await press(tester, 'accept');
+    await rest(tester);
+    expect(covers(tester), isNot(contains('Cinder')));
+    await press(tester, 'left');
+    await press(tester, 'accept');
+    await rest(tester);
+    expect(covers(tester), hasLength(5));
+    await press(tester, 'down');
 
     await press(tester, 'north');
     expect(find.text('Sort'), findsOneWidget);
@@ -946,9 +961,60 @@ void main() {
     await press(tester, 'accept');
     await rest(tester);
     expect(find.text('Great on Deck'), findsOneWidget);
-    await press(tester, 'l1');
+    await press(tester, 'up');
+    for (var i = 0; i < 12 && !focused(tester, 'SD card'); i++) {
+      await press(tester, 'right');
+    }
     await rest(tester);
+    expect(focused(tester, 'SD card'), isTrue);
     expect(find.text('SD card').hitTestable(), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a touch does not hide what is chosen', (tester) async {
+    FocusManager.instance.highlightStrategy = FocusHighlightStrategy.automatic;
+    final ring = find.byWidgetPredicate((widget) =>
+        widget is CustomPaint && widget.foregroundPainter is FocusRingPainter);
+    await open(tester, steam: true);
+    await tester.tapAt(const Offset(5, 400));
+    await rest(tester);
+    expect(ring, findsNothing);
+    await press(tester, 'right');
+    expect(ring, findsOneWidget);
+    await tester.tapAt(const Offset(5, 400));
+    await press(tester, 'left');
+    expect(ring, findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('the buttons of a Steam Deck open their menus', (tester) async {
+    ownSession = true;
+    addTearDown(() => ownSession = false);
+    Future<void> button(String name) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'tintcade/couch_mode',
+        const StandardMethodCodec().encodeMethodCall(MethodCall(name)),
+        (data) => const StandardMethodCodec().decodeEnvelope(data!),
+      );
+      await rest(tester);
+    }
+
+    int opened() =>
+        told.where((one) => one.startsWith('quick-settings')).length;
+
+    await open(tester, steam: true);
+    await button('quick-button');
+    expect(opened(), 1);
+    await button('steam-button');
+    expect(find.text('Quick menu'), findsOneWidget);
+    await goTo(tester, 'Quick menu');
+    await press(tester, 'accept');
+    await rest(tester);
+    expect(opened(), 2);
+    await button('steam-button');
+    expect(find.text('Quick menu'), findsOneWidget);
+    await button('steam-button');
+    expect(find.text('Quick menu'), findsNothing);
     await close(tester);
   });
 

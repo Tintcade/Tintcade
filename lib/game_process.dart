@@ -14,6 +14,14 @@ class GameProcess {
   final Future<void> exited;
   final Future<bool> Function(bool force) signal;
 
+  Future<void> close({Duration patience = const Duration(seconds: 8)}) async {
+    await signal(false);
+    final gone = await exited
+        .then((_) => true, onError: (_) => true)
+        .timeout(patience, onTimeout: () => false);
+    if (!gone) await signal(true);
+  }
+
   factory GameProcess.child(Process child) {
     unawaited(child.stdout.drain<void>());
     unawaited(child.stderr.drain<void>());

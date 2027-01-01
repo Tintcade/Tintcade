@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../game_action.dart' show activeGameCount;
+import '../game_action.dart' show activeGameCount, closeGames;
 import '../notifications.dart';
 import '../pages/dialogs/picker_dialog.dart';
 import '../steam_deck.dart';
@@ -17,6 +17,27 @@ Future<T?> _show<T>(BuildContext context, Widget dialog) => showDialog<T>(
 
 Widget _icon(String name) =>
     SymbolIcon(name, size: 24, color: C.onSurfaceVariant);
+
+Future<void> confirmCloseGames(BuildContext context) async {
+  final sure = await _show<bool>(
+    context,
+    Builder(
+      builder: (context) => PickerDialog(
+        title: 'Close the game?',
+        description: 'What you did not save is lost.',
+        children: [
+          PickerOption(
+            label: 'Close the game',
+            leading: _icon('close'),
+            autofocus: true,
+            onTap: () => Navigator.pop(context, true),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (sure == true) await closeGames();
+}
 
 Future<void> showPowerMenu(
   BuildContext context, {

@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../background.dart';
 import '../game_action.dart';
+import '../l10n/l10n.dart' show words;
+import '../steam_deck.dart' show ownSession;
 
 const _channel = MethodChannel('tintcade/couch_mode');
 
@@ -18,7 +20,13 @@ Future<void> _tell(String what, Object on) async {
 
 Future<void> setFullscreen(bool on) => _tell('fullscreen', on);
 
+final sessionFront = ValueNotifier(true);
+
 Future<void> showGame() => _tell('front', false);
+
+Future<void> showTintcade() => _tell('front', true);
+
+Future<void> toggleQuickSettings() => _tell('quick-settings', words.overlay);
 
 Future<void> keepAwake(bool on) => _tell('keepAwake', on);
 
@@ -93,6 +101,8 @@ class Pads extends ChangeNotifier {
   final _keys = <void Function(PadKey key)>[];
   void Function(PadKey key)? get _onKey => _keys.lastOrNull;
   void Function(PadReading reading)? _onReading;
+  VoidCallback? onSteamButton;
+  VoidCallback? onQuickButton;
   AppLifecycleListener? _lifecycle;
   bool _reading = false;
   bool _listening = false;
@@ -136,6 +146,7 @@ class Pads extends ChangeNotifier {
   /// [onKey] is the one that was given, so that nobody stops another one.
   void ignore(void Function(PadKey key) onKey) {
     if (!_keys.remove(onKey) || _keys.isNotEmpty) return;
+    FocusManager.instance.highlightStrategy = FocusHighlightStrategy.automatic;
     _listening = false;
     if (_onReading == null) {
       _lifecycle?.dispose();
@@ -149,7 +160,7 @@ class Pads extends ChangeNotifier {
   void _look() {
     final state = WidgetsBinding.instance.lifecycleState;
     final read = (_onKey != null || _onReading != null) &&
-        !anyGameActive &&
+        (ownSession ? sessionFront.value : !anyGameActive) &&
         !windowClosed.value &&
         (state == null || state == AppLifecycleState.resumed);
     if (read == _reading) return;
@@ -159,6 +170,12 @@ class Pads extends ChangeNotifier {
   }
 
   Future<void> _call(MethodCall call) async {
+    if (call.method == 'front') {
+      sessionFront.value = call.arguments == true;
+      return _look();
+    }
+    if (call.method == 'steam-button') return onSteamButton?.call();
+    if (call.method == 'quick-button') return onQuickButton?.call();
     if (!_reading) return;
     if (call.method == 'pad-state') {
       return _onReading?.call(_readingOf(call.arguments as Map));
@@ -172,6 +189,8 @@ class Pads extends ChangeNotifier {
     // "connected" is no key.
     if (PadKey.values.asNameMap()[about['key']] case final key?
         when _onReading == null) {
+      FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.alwaysTraditional;
       _onKey?.call(key);
     }
   }

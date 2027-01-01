@@ -175,6 +175,10 @@ class PadState {
         return "menu";
       case BTN_SELECT:
         return "view";
+      case BTN_MODE:
+        return "guide";
+      case BTN_BASE:
+        return "quick";
       default:
         return nullptr;
     }

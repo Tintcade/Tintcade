@@ -45,6 +45,27 @@ int _sessionKey(Game game) =>
 Listenable get gameSessions => _sessions;
 bool get anyGameActive => _sessions.value.isNotEmpty;
 int get activeGameCount => _sessions.value.length;
+bool get canCloseGames =>
+    _sessions.value.values.any((session) => session.process != null);
+
+Future<void> closeGames() => Future.wait([
+      for (final session in _sessions.value.values)
+        if (session.process case final process?) _closeGame(session, process),
+    ]);
+
+Future<void> _closeGame(_Session session, GameProcess process) async {
+  session.phase.value = _Phase.stopping;
+  session.startKillDelay();
+  try {
+    await process.close();
+  } catch (error) {
+    notifications.notify(
+      title: 'Could not close the game',
+      body: errorText(error),
+      icon: 'error',
+    );
+  }
+}
 
 bool isGameActive(Game game) => _sessions.value.containsKey(_sessionKey(game));
 

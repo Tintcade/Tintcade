@@ -110,7 +110,8 @@ ENTRY
       touch "$wants_steam"
       kill -KILL "$main"
     ) &
-    unset GTK_IM_MODULE QT_IM_MODULE SRT_URLOPEN_PREFER_STEAM SteamGamepadUI
+    unset GTK_IM_MODULE QT_IM_MODULE SRT_URLOPEN_PREFER_STEAM SteamGamepadUI \
+      STEAM_MULTIPLE_XWAYLANDS
     export TINTCADE_SESSION=1 GDK_BACKEND=x11 XDG_CURRENT_DESKTOP=gamescope
     exec "$dir/tintcade"
     ;;
@@ -139,9 +140,8 @@ ENTRY
     systemctl --user --no-block restart steam-launcher.service
     ;;
   desktop)
-    if command -v steamosctl >/dev/null; then
-      exec steamosctl switch-to-desktop-mode
-    fi
+    said=$(steamosctl switch-to-desktop-mode 2>&1) && exit
+    command -v steamos-session-select >/dev/null || fail "$said"
     exec steamos-session-select plasma
     ;;
   enter)

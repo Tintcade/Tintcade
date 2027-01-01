@@ -12,21 +12,8 @@
 #include <vector>
 
 #include "overlay_animation.h"
+#include "overlay_draw.h"
 #include "overlay_words.h"
-
-// Colours of the overlay, as 0xRRGGBB. The user's style sheet can change them.
-namespace tint {
-extern guint32 kText;
-extern guint32 kMuted;
-extern guint32 kPrimary;
-extern guint32 kOnPrimary;
-extern guint32 kContainer;
-extern guint32 kOnContainer;
-extern guint32 kTrack;
-extern guint32 kMarker;
-extern guint32 kRow;
-extern guint32 kEmpty;
-}  // namespace tint
 
 // What can be drawn of a picture right now.
 struct ImageView {
@@ -114,9 +101,6 @@ void animate_in(GtkWidget* widget, const Motion& motion);
 // Use this for widgets that animate_in() may be busy with.
 void set_opacity(GtkWidget* widget, double opacity);
 
-void set_color(cairo_t* cr, guint32 rgb, double alpha = 1.0);
-void rounded_rect_path(cairo_t* cr, double x, double y, double width,
-                       double height, double radius);
 // Draws an icon from overlay_icons.h into a square.
 void draw_icon(cairo_t* cr, const char* name, double x, double y, double size,
                guint32 rgb);
@@ -172,7 +156,6 @@ std::string scale_css(const std::string& css, double scale);
 // Colours by the names they have in the app, such as "primary", and how round
 // corners are: 1 as they are meant to be, 0 not at all.
 void set_theme(const std::map<std::string, guint32>& colors, double corners);
-double corner(double radius);
 // Widgets with one of these classes are never shown.
 void set_hidden_classes(const std::set<std::string>& names);
 

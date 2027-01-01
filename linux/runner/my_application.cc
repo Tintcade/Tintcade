@@ -16,6 +16,7 @@
 #include "app_bus.h"
 #include "couch_mode.h"
 #include "own_session.h"
+#include "quick_settings.h"
 #include "flutter/generated_plugin_registrant.h"
 #include "open_files.h"
 
@@ -387,7 +388,8 @@ static void my_application_activate(GApplication* application) {
   gdk_rgba_parse(&background_color, "#16131b");
   fl_view_set_background_color(view, &background_color);
   gtk_widget_show(GTK_WIDGET(view));
-  gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
+  gtk_container_add(GTK_CONTAINER(window),
+                    quick_settings_around(window, GTK_WIDGET(view)));
 
   // Show the window when Flutter renders.
   // Requires the view to be realized so we can start rendering.

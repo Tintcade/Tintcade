@@ -153,6 +153,16 @@ void main() {
       expect(File('${home.path}/$part').parent.existsSync(), isFalse);
     });
 
+    test('goes to the desktop on old and new SteamOS', () async {
+      program('bin/steamos-session-select', 'echo "old \$*"');
+      program('bin/steamosctl', 'echo unrecognized >&2; exit 2');
+      expect(await run('desktop'), 'old plasma');
+      program('bin/steamosctl', 'echo "\$*" > "\$HOME/asked"');
+      expect(await run('desktop'), '');
+      expect(File('${home.path}/asked').readAsStringSync().trim(),
+          'switch-to-desktop-mode');
+    });
+
     test('opens Steam when asked to', () async {
       expect(await run('run'), 'tintcade 1');
       await run('steam');

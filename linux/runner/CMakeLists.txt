@@ -10,6 +10,8 @@ add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc" "open_files.cc"
   "couch_mode.cc" "power.cc" "own_session.cc" "gamescope.cc"
+  "quick_settings.cc" "overlay_quick.cc" "overlay_draw.cc" "overlay_words.cc"
+  "quick_system.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -32,8 +34,10 @@ pkg_check_modules(XI REQUIRED IMPORTED_TARGET xi)
 pkg_check_modules(XEXT REQUIRED IMPORTED_TARGET xext)
 pkg_check_modules(XFIXES REQUIRED IMPORTED_TARGET xfixes)
 pkg_check_modules(JSONGLIB REQUIRED IMPORTED_TARGET json-glib-1.0)
+target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::JSONGLIB)
 pkg_check_modules(SQLITE REQUIRED IMPORTED_TARGET sqlite3)
 pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
+target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::FONTCONFIG)
 # Knows the program of a window from its first moment on. Without it, programs
 # in the overlay can show up on the desktop for a moment.
 pkg_check_modules(XRES IMPORTED_TARGET xres)
@@ -41,7 +45,7 @@ pkg_check_modules(XRES IMPORTED_TARGET xres)
 pkg_check_modules(XCB_PRESENT IMPORTED_TARGET xcb xcb-present)
 add_executable(tintcade-game-overlay "game_overlay.cc" "overlay_ui.cc"
   "overlay_panels.cc" "overlay_profile.cc" "overlay_notes.cc"
-  "overlay_widgets.cc" "overlay_words.cc" "overlay_animation.cc"
+  "overlay_widgets.cc" "overlay_draw.cc" "overlay_words.cc" "overlay_animation.cc"
   "gamescope.cc" "overlay_quick.cc" "quick_system.cc"
   "overlay_recorder.cc" "overlay_system.cc" "overlay_tools.cc" "overlay_programs.cc" "steam_events.cc"
   "steam_apps.cc" "steam_settings.cc" "steam_remote.cc" "steam_social.cc" "steam_web_helper.cc" "steam_windows.cc")

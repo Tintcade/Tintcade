@@ -24,6 +24,7 @@ import '../pages/screenshots.dart';
 import '../pages/settings.dart';
 import '../pages/stores.dart';
 import '../shelves.dart';
+import '../steam.dart' show SteamOverlaySession;
 import '../steam_deck.dart';
 import '../steam_wallet.dart';
 import '../store_install.dart';
@@ -63,7 +64,6 @@ typedef PadHandler = bool Function(PadKey key);
 
 typedef _Moment = ({
   FocusNode? focus,
-  String shelf,
   int? game,
   int tab,
   String query,
@@ -214,6 +214,11 @@ class _CouchModeState extends State<CouchMode> {
     super.initState();
     if (_game == null) _tab = _tabOf(widget.page);
     pads.listen(_onPad);
+    if (ownSession) {
+      pads
+        ..onSteamButton = _onSteamButton
+        ..onQuickButton = _onQuickButton;
+    }
     FocusManager.instance.addEarlyKeyEventHandler(_onEarlyKey);
     FocusManager.instance.addListener(_onFocus);
     if (!widget.config.tvAsked) {
@@ -326,6 +331,11 @@ class _CouchModeState extends State<CouchMode> {
   @override
   void dispose() {
     pads.ignore(_onPad);
+    if (ownSession) {
+      pads
+        ..onSteamButton = null
+        ..onQuickButton = null;
+    }
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
     if (_dark) _light();
     FocusManager.instance.removeEarlyKeyEventHandler(_onEarlyKey);
@@ -425,13 +435,6 @@ class _CouchModeState extends State<CouchMode> {
 
   void _setWanted(LibraryFilter wanted) {
     if (mounted) setState(() => _wanted = wanted);
-  }
-
-  void _stepShelf(int by) {
-    final all = libraryShelves;
-    final at = all.indexOf(_shelf) + by;
-    setState(() => _shelf = all[at % all.length]);
-    _focusSoon();
   }
 
   Future<void> _libraryMenu() => showLibraryMenu(
@@ -538,6 +541,7 @@ class _CouchModeState extends State<CouchMode> {
             onTap();
           },
         );
+    final playing = ownSession && activeGameCount > 0;
     await showDialog<void>(
       context: context,
       barrierColor: fade(C.scrim, .7),
@@ -546,18 +550,27 @@ class _CouchModeState extends State<CouchMode> {
         description: 'Couch mode',
         close: 'Close',
         children: [
+          if (playing) ...[
+            option('Back to the game', 'sports_esports',
+                () => unawaited(showGame()),
+                first: true),
+            if (canCloseGames)
+              option('Close the game', 'close',
+                  () => unawaited(confirmCloseGames(this.context))),
+          ],
           if (_steam)
             for (final MapEntry(key: tab, value: icon) in _tabIcons.entries)
-              option(tab, icon, () => _select(tab), first: tab == _tab),
+              option(tab, icon, () => _select(tab),
+                  first: !playing && tab == _tab),
           option(
             'Switch to the desktop',
             'fullscreen_exit',
             widget.host.onExit,
-            first: !_steam,
+            first: !playing && !_steam,
           ),
-          if (ownSession && activeGameCount > 0)
-            option('Back to the game', 'sports_esports',
-                () => unawaited(showGame())),
+          if (ownSession)
+            option('Quick menu', 'tune',
+                () => unawaited(toggleQuickSettings())),
           option('Accounts', 'person', () => unawaited(_accounts())),
           option('Notifications', 'notifications',
               () => unawaited(_notices())),
@@ -590,6 +603,30 @@ class _CouchModeState extends State<CouchMode> {
         ],
       ),
     );
+  }
+
+  void _onSteamButton() {
+    if (!mounted) return;
+    final fromGame = !sessionFront.value;
+    if (fromGame) {
+      if (SteamOverlaySession.toggleQuickMenu()) return;
+      unawaited(showTintcade());
+    }
+    if (_wake()) return;
+    if (ModalRoute.of(context)?.isCurrent ?? true) {
+      unawaited(_menu());
+    } else if (!fromGame) {
+      steerPopup(context, PadKey.back);
+    }
+  }
+
+  void _onQuickButton() {
+    if (!mounted) return;
+    if (!sessionFront.value) {
+      if (SteamOverlaySession.toggleQuickMenu()) return;
+      unawaited(showTintcade());
+    }
+    if (!_wake()) unawaited(toggleQuickSettings());
   }
 
   void _onPad(PadKey key) {
@@ -649,7 +686,6 @@ class _CouchModeState extends State<CouchMode> {
     final around = focus?.context;
     return (
       focus: focus,
-      shelf: _shelf,
       game: _game?.id,
       tab: _tabs.indexOf(_tab),
       query: around?.findAncestorStateOfType<TouchKeyboardState>()?.typed ??
@@ -687,9 +723,6 @@ class _CouchModeState extends State<CouchMode> {
       return after.game != null ? CouchSound.open : CouchSound.popupClose;
     }
     if (after.tab != before.tab) return CouchSound.open;
-    if (after.shelf != before.shelf && (key == PadKey.l1 || key == PadKey.r1)) {
-      return CouchSound.open;
-    }
     if (after.query != before.query) return CouchSound.type;
     final moved = after.focus != before.focus;
     if (!moved && after.toggle != before.toggle) {
@@ -744,8 +777,6 @@ class _CouchModeState extends State<CouchMode> {
           wanted: _wanted,
           onWanted: _setWanted,
         ));
-      case PadKey.l1 || PadKey.r1 when _steamLibrary:
-        _stepShelf(key == PadKey.l1 ? -1 : 1);
       case PadKey.view
           when _game == null && _tab == 'Library' && widget.loaded:
         unawaited(_libraryMenu());
@@ -901,7 +932,6 @@ class _CouchModeState extends State<CouchMode> {
           wanted: _wanted,
           friendsIn: widget.friendsIn,
           onMenu: () => unawaited(_libraryMenu()),
-          bumpers: _steam,
           onOpen: _open,
           onFocus: _focused,
           first: _first,
@@ -1001,7 +1031,6 @@ class _CouchModeState extends State<CouchMode> {
                         children: [
                           _TopBar(
                             tab: _tab,
-                            bumpers: !_steamLibrary,
                             nodes: _tabNodes,
                             onSelect: _select,
                             onKey: _press,
@@ -1072,7 +1101,6 @@ class _CouchModeState extends State<CouchMode> {
 class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.tab,
-    required this.bumpers,
     required this.nodes,
     required this.onSelect,
     required this.onKey,
@@ -1081,7 +1109,6 @@ class _TopBar extends StatelessWidget {
   });
 
   final String tab;
-  final bool bumpers;
   final Map<String, FocusNode> nodes;
   final ValueChanged<String> onSelect;
   final ValueChanged<PadKey> onKey;
@@ -1100,7 +1127,7 @@ class _TopBar extends StatelessWidget {
             Expanded(
               child: Row(
                 children: [
-                  if (bumpers) const KeyGlyph(PadKey.l1),
+                  const KeyGlyph(PadKey.l1),
                   const SizedBox(width: 4),
                   Flexible(
                     child: SingleChildScrollView(
@@ -1168,7 +1195,7 @@ class _TopBar extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 4),
-                  if (bumpers) const KeyGlyph(PadKey.r1),
+                  const KeyGlyph(PadKey.r1),
                 ],
               ),
             ),
