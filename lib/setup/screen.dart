@@ -163,10 +163,12 @@ class _SetupState extends State<Setup> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) => Listener(
         onPointerDown: (_) => _byPad = false,
-        child: Focus(
-          focusNode: _all,
-          onKeyEvent: _onKey,
-          child: LayoutBuilder(builder: _layout),
+        child: TapToType(
+          child: Focus(
+            focusNode: _all,
+            onKeyEvent: _onKey,
+            child: LayoutBuilder(builder: _layout),
+          ),
         ),
       );
 

@@ -2,6 +2,7 @@ export 'widgets/buttons.dart';
 export 'widgets/choice.dart';
 export 'widgets/cover.dart';
 export 'widgets/cover_flight.dart';
+export 'widgets/field_area.dart';
 export 'widgets/game_icon.dart';
 export 'widgets/icons.dart';
 export 'widgets/motion.dart';

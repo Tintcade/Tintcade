@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +12,7 @@ import 'package:tintcade/friends.dart';
 import 'package:tintcade/pages/friends.dart';
 import 'package:tintcade/pages/reader.dart';
 import 'package:tintcade/steam.dart';
+import 'package:tintcade/steam_deck.dart';
 import 'package:tintcade/widgets.dart';
 
 const _me = '76561190000000001';
@@ -387,6 +390,7 @@ void main() {
       final first = FocusNode();
       addTearDown(first.dispose);
       await tester.pumpWidget(MaterialApp(
+        builder: (_, child) => TapToType(child: child!),
         home: Scaffold(
           body: Builder(builder: (context) {
             page = context;
@@ -444,6 +448,35 @@ void main() {
       expect(find.byType(FriendChat), findsNothing);
       expect(model.chatWith, isEmpty);
       expect(label(), 'Mira');
+      await _done(tester, model);
+    });
+
+    testWidgets('every chat opens the keyboard', (tester) async {
+      final model = _model(_FakeChat());
+      await open(tester, model);
+      await press(tester, PadKey.up);
+      onSteamDeck = true;
+      addTearDown(() => onSteamDeck = false);
+      for (final id in [_mira, _juno, _mira]) {
+        unawaited(showChat(page, model, id));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        await press(tester, PadKey.accept);
+        expect(find.byType(TouchKeyboard), findsOneWidget);
+        await press(tester, PadKey.back);
+        expect(find.byType(TouchKeyboard), findsNothing);
+        final field = tester.getRect(find.byType(TextField));
+        for (final at in [field.center, field.topLeft - const Offset(8, 6)]) {
+          await tester.tapAt(at);
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.byType(TouchKeyboard), findsOneWidget);
+          await press(tester, PadKey.back);
+          expect(find.byType(TouchKeyboard), findsNothing);
+        }
+        await press(tester, PadKey.back);
+        expect(find.byType(FriendChat), findsNothing);
+      }
       await _done(tester, model);
     });
 

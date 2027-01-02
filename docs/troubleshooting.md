@@ -54,5 +54,6 @@ Ask on [Discord](https://discord.gg/3UpvC9FWTx), or open an issue on
 [GitHub](https://github.com/Tintcade/Tintcade/issues). Include:
 
 - your distro and desktop (GNOME, KDE, Hyprland, ...),
-- whether you use the AppImage, the tarball or the Steam Deck installer,
+- whether you use the installer, the AppImage, the tarball or the Steam Deck
+  installer,
 - what you did before it broke, and any log or screenshot you have.

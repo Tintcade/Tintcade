@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -207,11 +208,19 @@ class _CouchModeState extends State<CouchMode> {
 
   Game? get _game => widget.page == 'Library' ? widget.selected : null;
 
+  int _way = 1;
+
+  void _turnTo(String tab) {
+    _way = _tabs.indexOf(tab) < _tabs.indexOf(_tab) ? -1 : 1;
+    _tab = tab;
+  }
+
   static String _tabOf(String page) => _tabs.contains(page) ? page : 'Home';
 
   @override
   void initState() {
     super.initState();
+    pads.vibrates = widget.config.vibration;
     if (_game == null) _tab = _tabOf(widget.page);
     pads.listen(_onPad);
     if (ownSession) {
@@ -302,6 +311,7 @@ class _CouchModeState extends State<CouchMode> {
   @override
   void didUpdateWidget(covariant CouchMode oldWidget) {
     super.didUpdateWidget(oldWidget);
+    pads.vibrates = widget.config.vibration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _latest.value = widget;
     });
@@ -312,14 +322,15 @@ class _CouchModeState extends State<CouchMode> {
     if (oldWidget.config.screensaver != widget.config.screensaver) _wait();
     final gameBefore =
         oldWidget.page == 'Library' ? oldWidget.selected?.id : null;
+    if (gameBefore != null) _way = 0;
     if (oldWidget.page != widget.page && _game == null && gameBefore == null) {
       // An install shows its download, wherever it was started from.
       if (_tab != 'Search' || widget.page == 'Downloads') {
-        _tab = _tabOf(widget.page);
+        _turnTo(_tabOf(widget.page));
       }
       _focusSoon();
     } else if (gameBefore != null && widget.page == 'Downloads') {
-      _tab = 'Downloads';
+      _turnTo('Downloads');
       _focusSoon();
     } else if (gameBefore != _game?.id) {
       _focusSoon(again: _game == null);
@@ -359,7 +370,7 @@ class _CouchModeState extends State<CouchMode> {
   void _focusSoon({bool again = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_tabNodes[_tab]?.context case final tab? when mounted) {
-        unawaited(Scrollable.ensureVisible(tab, alignment: .5));
+        bringIntoView(tab);
       }
       if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
       if (_game != null) {
@@ -383,7 +394,7 @@ class _CouchModeState extends State<CouchMode> {
   void _select(String tab) {
     if (tab == _tab && _game == null) return _focusSoon();
     setState(() {
-      _tab = tab;
+      _turnTo(tab);
       _on = null;
       if (tab != 'Library') {
         _shelf = '';
@@ -710,7 +721,9 @@ class _CouchModeState extends State<CouchMode> {
       final sound = _soundOf(key, before, _moment());
       if (sound == null) return;
       _sound(sound);
-      if (vibrates) _vibrate(sound);
+      if (vibrates && key != PadKey.leftPad && key != PadKey.rightPad) {
+        _vibrate(sound);
+      }
     }));
   }
 
@@ -1001,104 +1014,111 @@ class _CouchModeState extends State<CouchMode> {
   @override
   Widget build(BuildContext context) {
     final game = _game;
-    final home = _tab == 'Home'
+    final home = _tab == 'Home' && widget.loaded
         ? _behind ??
             recentGames(widget.games, 1).firstOrNull ??
             widget.games.firstOrNull
         : null;
-    return Focus(
-      canRequestFocus: false,
-      skipTraversal: true,
-      onKeyEvent: _onKey,
-      child: CssBox(
-        'couch-mode',
-        decoration: BoxDecoration(color: C.surface),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Offstage(
-              offstage: game != null,
-              child: TickerMode(
-                enabled: game == null,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (home != null && widget.loaded)
-                      BigBackdrop(game: home, clear: widget.config.bigArt),
-                    FocusScope(
-                      node: _tabScope,
-                      child: Column(
-                        children: [
-                          _TopBar(
-                            tab: _tab,
-                            nodes: _tabNodes,
-                            onSelect: _select,
-                            onKey: _press,
-                            downloads: widget.downloads,
-                            onNotices: () => unawaited(_notices()),
-                          ),
-                          Expanded(
-                            child: FocusTraversalGroup(
-                              policy: ReadingOrderTraversalPolicy(),
+    return TapToType(
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: _onKey,
+        child: CssBox(
+          'couch-mode',
+          decoration: BoxDecoration(color: C.surface),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              BigBackdrop(
+                game: game ?? home,
+                clear: game == null && widget.config.bigArt,
+              ),
+              Offstage(
+                offstage: game != null,
+                child: TickerMode(
+                  enabled: game == null,
+                  child: FocusScope(
+                    node: _tabScope,
+                    child: Column(
+                      children: [
+                        _TopBar(
+                          tab: _tab,
+                          nodes: _tabNodes,
+                          onSelect: _select,
+                          onKey: _press,
+                          downloads: widget.downloads,
+                          onNotices: () => unawaited(_notices()),
+                        ),
+                        Expanded(
+                          child: FocusTraversalGroup(
+                            policy: ReadingOrderTraversalPolicy(),
+                            child: Arrive(
+                              on: (_tab, game == null),
+                              from: Offset(28.0 * _way, 0),
                               child: _page(),
                             ),
                           ),
-                          const SizedBox(height: 48),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(height: 48),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-            if (game != null)
-              FocusScope(
-                node: _gameScope,
-                child: GamePage(
-                  key: ValueKey(game.id),
-                  game: game,
-                  onInstall: () => widget.onInstall(game),
-                  onUpdate: () => widget.onUpdate([game]),
-                  onFavorite: () => widget.onFavorite(game),
-                  onOptions: () => unawaited(_options(game)),
+              if (game != null)
+                FocusScope(
+                  node: _gameScope,
+                  child: GamePage(
+                    key: ValueKey(game.id),
+                    game: game,
+                    onInstall: () => widget.onInstall(game),
+                    onUpdate: () => widget.onUpdate([game]),
+                    onFavorite: () => widget.onFavorite(game),
+                    onOptions: () => unawaited(_options(game)),
+                  ),
                 ),
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: HintBar(_hints, onKey: _press),
               ),
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: HintBar(_hints, onKey: _press),
-            ),
-            // Above everything, so that nothing below looks pointed at.
-            Positioned.fill(
-              child: PointerShield(
-                covers: (position) => !_pointer && position == _mouse,
-                child: const MouseRegion(
-                  cursor: SystemMouseCursors.none,
-                  hitTestBehavior: HitTestBehavior.opaque,
-                ),
-              ),
-            ),
-            if (_saving || _dark)
+              // Above everything, so that nothing below looks pointed at.
               Positioned.fill(
-                child: Listener(
-                  behavior: HitTestBehavior.opaque,
-                  onPointerDown: (_) => _wake(),
-                  onPointerSignal: (_) => _wake(),
-                  onPointerHover: (event) {
-                    if (event.delta != Offset.zero) _wake();
-                  },
-                  child: _dark
-                      ? const ColoredBox(color: Colors.black)
-                      : BigScreensaver(games: widget.games),
+                child: PointerShield(
+                  covers: (position) => !_pointer && position == _mouse,
+                  child: const MouseRegion(
+                    cursor: SystemMouseCursors.none,
+                    hitTestBehavior: HitTestBehavior.opaque,
+                  ),
                 ),
               ),
-          ],
+              if (_saving || _dark)
+                Positioned.fill(
+                  child: Listener(
+                    behavior: HitTestBehavior.opaque,
+                    onPointerDown: (_) => _wake(),
+                    onPointerSignal: (_) => _wake(),
+                    onPointerHover: (event) {
+                      if (event.delta != Offset.zero) _wake();
+                    },
+                    child: _dark
+                        ? const ColoredBox(color: Colors.black)
+                        : Arrive(
+                            on: null,
+                            time: const Duration(milliseconds: 700),
+                            child: BigScreensaver(games: widget.games),
+                          ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _TopBar extends StatelessWidget {
+class _TopBar extends StatefulWidget {
   const _TopBar({
     required this.tab,
     required this.nodes,
@@ -1114,6 +1134,53 @@ class _TopBar extends StatelessWidget {
   final ValueChanged<PadKey> onKey;
   final DownloadQueue downloads;
   final VoidCallback onNotices;
+
+  @override
+  State<_TopBar> createState() => _TopBarState();
+}
+
+class _TopBarState extends State<_TopBar>
+    with SingleTickerProviderStateMixin {
+  final _row = GlobalKey();
+  late final _slide = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 320),
+    value: 1,
+  );
+  Rect? _start;
+
+  Rect? _rectOf(String tab) {
+    final row = _row.currentContext?.findRenderObject();
+    final box = widget.nodes[tab]?.context?.findRenderObject();
+    if (row is! RenderBox || box is! RenderBox || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero, ancestor: row) & box.size;
+  }
+
+  Rect? _pill(String tab) {
+    final end = _rectOf(tab);
+    return end == null
+        ? null
+        : Rect.lerp(
+            _start ?? end, end, M.emphasized.transform(_slide.value));
+  }
+
+  @override
+  void didUpdateWidget(covariant _TopBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tab == widget.tab) return;
+    _start = _pill(oldWidget.tab);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _slide.value = 1;
+    } else {
+      _slide.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _slide.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => CssBox(
@@ -1133,64 +1200,74 @@ class _TopBar extends StatelessWidget {
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.all(6),
-                      child: Row(
-                        children: [
-                          for (final name in _tabs)
-                            Pressable(
-                              onTap: () => onSelect(name),
-                              focusNode: nodes[name],
-                              focusRadius: S.full,
-                              semanticLabel: name,
-                              builder: (context, state) => CssBox(
-                                'big-tab',
-                                id: name.toLowerCase(),
-                                checked: name == tab,
-                                height: 44,
-                                padding: const EdgeInsets.symmetric(horizontal: 20),
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: name == tab
-                                      ? C.secondaryContainer
-                                      : state.hovered
-                                          ? fade(C.onSurface, .08)
-                                          : null,
-                                  borderRadius: BorderRadius.circular(S.full),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    CssText.raw(
-                                      name,
-                                      style: gs(18,
-                                          weight: 600,
-                                          lineHeight: 1.2,
-                                          color: name == tab
-                                              ? C.onSecondaryContainer
-                                              : C.onSurfaceVariant),
-                                    ),
-                                    if (name == 'Downloads')
-                                      ListenableBuilder(
-                                        listenable: downloads,
-                                        builder: (context, _) =>
-                                            switch (downloads.active?.progress.fraction) {
-                                          final done?
-                                              when downloads.active!.state ==
-                                                  DownloadState.running =>
-                                            Padding(
-                                              padding: const EdgeInsets.only(left: 8),
-                                              child: CssText(
-                                                '${(done * 100).floor()}%',
-                                                style: gs(15, weight: 600, color: C.primary),
-                                              ),
-                                            ),
-                                          _ => const SizedBox.shrink(),
-                                        },
+                      child: CustomPaint(
+                        key: _row,
+                        painter: css.active
+                            ? null
+                            : _PillPainter(
+                                _slide,
+                                () => _pill(widget.tab),
+                                C.secondaryContainer,
+                              ),
+                        child: Row(
+                          children: [
+                            for (final name in _tabs)
+                              Pressable(
+                                onTap: () => widget.onSelect(name),
+                                focusNode: widget.nodes[name],
+                                focusRadius: S.full,
+                                semanticLabel: name,
+                                builder: (context, state) => CssBox(
+                                  'big-tab',
+                                  id: name.toLowerCase(),
+                                  checked: name == widget.tab,
+                                  height: 44,
+                                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: name == widget.tab && css.active
+                                        ? C.secondaryContainer
+                                        : state.hovered
+                                            ? fade(C.onSurface, .08)
+                                            : null,
+                                    borderRadius: BorderRadius.circular(S.full),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      CssText.raw(
+                                        name,
+                                        style: gs(18,
+                                            weight: 600,
+                                            lineHeight: 1.2,
+                                            color: name == widget.tab
+                                                ? C.onSecondaryContainer
+                                                : C.onSurfaceVariant),
                                       ),
-                                  ],
+                                      if (name == 'Downloads')
+                                        ListenableBuilder(
+                                          listenable: widget.downloads,
+                                          builder: (context, _) =>
+                                              switch (widget.downloads.active?.progress.fraction) {
+                                            final done?
+                                                when widget.downloads.active!.state ==
+                                                    DownloadState.running =>
+                                              Padding(
+                                                padding: const EdgeInsets.only(left: 8),
+                                                child: CssText(
+                                                  '${(done * 100).floor()}%',
+                                                  style: gs(15, weight: 600, color: C.primary),
+                                                ),
+                                              ),
+                                            _ => const SizedBox.shrink(),
+                                          },
+                                        ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -1199,7 +1276,7 @@ class _TopBar extends StatelessWidget {
                 ],
               ),
             ),
-            NoticeBell(onTap: onNotices),
+            NoticeBell(onTap: widget.onNotices),
             const SizedBox(width: 20),
             const PadBatterySign(),
             const DeviceSigns(),
@@ -1207,4 +1284,28 @@ class _TopBar extends StatelessWidget {
           ],
         ),
       );
+}
+
+class _PillPainter extends CustomPainter {
+  _PillPainter(Listenable slide, this.rect, this.color)
+      : super(repaint: slide);
+
+  final Rect? Function() rect;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (rect() case final pill?) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          pill,
+          Radius.circular(math.min(S.full, pill.height / 2)),
+        ),
+        Paint()..color = color,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PillPainter oldDelegate) => true;
 }

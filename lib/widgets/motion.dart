@@ -136,6 +136,73 @@ class RiseIn extends StatelessWidget {
   }
 }
 
+class Arrive extends StatefulWidget {
+  const Arrive({
+    super.key,
+    required this.on,
+    this.atFirst = true,
+    this.from = Offset.zero,
+    this.time = const Duration(milliseconds: 240),
+    required this.child,
+  });
+
+  final Object? on;
+  final bool atFirst;
+  final Offset from;
+  final Duration time;
+  final Widget child;
+
+  @override
+  State<Arrive> createState() => _ArriveState();
+}
+
+class _ArriveState extends State<Arrive> with SingleTickerProviderStateMixin {
+  late final _in = AnimationController(vsync: this, duration: widget.time);
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context) ||
+        !_started && !widget.atFirst) {
+      _in.value = 1;
+    } else if (!_started) {
+      _in.forward();
+    }
+    _started = true;
+  }
+
+  @override
+  void didUpdateWidget(covariant Arrive oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.on != widget.on && !MediaQuery.disableAnimationsOf(context)) {
+      _in.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _in.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _in,
+        builder: (context, child) {
+          final at = easeOutCubic.transform(_in.value);
+          return Opacity(
+            opacity: at,
+            child: Transform.translate(
+              offset: widget.from * (1 - at),
+              child: child,
+            ),
+          );
+        },
+        child: RepaintBoundary(child: widget.child),
+      );
+}
+
 /// Changes its size with a small spring, for buttons and icons.
 class Springy extends StatelessWidget {
   const Springy({super.key, required this.scale, required this.child});

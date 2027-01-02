@@ -73,7 +73,11 @@ enum PadKey {
   r2,
   menu,
   view,
+  leftPad,
+  rightPad,
 }
+
+typedef ThumbReading = ({bool touched, bool pressed, double x, double y});
 
 /// Everything a controller says at one moment. [axes] and [buttons] have the
 /// numbers of Linux; sticks and triggers go from -1 to 1.
@@ -101,6 +105,9 @@ class Pads extends ChangeNotifier {
   final _keys = <void Function(PadKey key)>[];
   void Function(PadKey key)? get _onKey => _keys.lastOrNull;
   void Function(PadReading reading)? _onReading;
+  void Function(List<ThumbReading> thumbs)? _onThumbs;
+  bool _touching = false;
+  bool vibrates = true;
   VoidCallback? onSteamButton;
   VoidCallback? onQuickButton;
   AppLifecycleListener? _lifecycle;
@@ -143,6 +150,20 @@ class Pads extends ChangeNotifier {
     if (_reading) unawaited(_tell('watch-pads', onReading != null));
   }
 
+  void feel(void Function(List<ThumbReading> thumbs)? onThumbs) {
+    _onThumbs = onThumbs;
+    if (onThumbs == null && _touching) {
+      _touching = false;
+      FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.alwaysTraditional;
+    }
+    unawaited(_tell('trackpads', onThumbs != null));
+  }
+
+  void tick(int side, {bool strong = false}) {
+    if (vibrates) unawaited(_tell('tick', [side, strong]));
+  }
+
   /// [onKey] is the one that was given, so that nobody stops another one.
   void ignore(void Function(PadKey key) onKey) {
     if (!_keys.remove(onKey) || _keys.isNotEmpty) return;
@@ -180,6 +201,9 @@ class Pads extends ChangeNotifier {
     if (call.method == 'pad-state') {
       return _onReading?.call(_readingOf(call.arguments as Map));
     }
+    if (call.method == 'trackpads') {
+      return _feel(call.arguments as List<Object?>);
+    }
     if (call.method != 'pad') return;
     final about = call.arguments as Map<Object?, Object?>;
     _use(
@@ -189,10 +213,34 @@ class Pads extends ChangeNotifier {
     // "connected" is no key.
     if (PadKey.values.asNameMap()[about['key']] case final key?
         when _onReading == null) {
-      FocusManager.instance.highlightStrategy =
-          FocusHighlightStrategy.alwaysTraditional;
+      if (!_touching ||
+          !const [PadKey.leftPad, PadKey.rightPad, PadKey.l2, PadKey.r2]
+              .contains(key)) {
+        FocusManager.instance.highlightStrategy =
+            FocusHighlightStrategy.alwaysTraditional;
+      }
       _onKey?.call(key);
     }
+  }
+
+  void _feel(List<Object?> about) {
+    final onThumbs = _onThumbs;
+    if (onThumbs == null) return;
+    final thumbs = [
+      for (final one in about.cast<List<Object?>>())
+        (
+          touched: one[0]! as bool,
+          pressed: one[1]! as bool,
+          x: (one[2]! as num).toDouble(),
+          y: (one[3]! as num).toDouble(),
+        ),
+    ];
+    _touching = thumbs.any((thumb) => thumb.touched);
+    if (_touching) {
+      FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.alwaysTouch;
+    }
+    onThumbs(thumbs);
   }
 
   static PadReading _readingOf(Map<Object?, Object?> about) => (

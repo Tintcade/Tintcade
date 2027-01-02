@@ -7,11 +7,13 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <glib-unix.h>
+#include <linux/hidraw.h>
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstdlib>
 #include <fstream>
@@ -73,6 +75,7 @@ class PadReader {
     int effect = -1;
     bool is_deck = false;
     deck::State deck;
+    deck::Thumbs thumbs;
 
     ~Pad() {
       if (source != 0) g_source_remove(source);
@@ -83,6 +86,7 @@ class PadReader {
   // Opens the controllers that came, and lets go of those that left.
   std::function<void(const char* what, const Pad& pad)> on_key;
   std::function<void(const Pad& pad)> on_state;
+  std::function<void(const std::array<deck::Thumb, 2>& thumbs)> on_thumbs;
   bool copies_first = false;
   bool reads_deck = false;
 
@@ -144,6 +148,25 @@ class PadReader {
       play.code = static_cast<__u16>(effect.id);
       play.value = 1;
       if (write(pad->fd, &play, sizeof(play)) < 0) return;
+    }
+  }
+
+  void feel(bool on) {
+    feels_ = on;
+    for (const auto& pad : pads_) {
+      if (on && (pad->is_deck || is_deck_event(*pad)) && on_thumbs) {
+        on_thumbs(pad->thumbs.all());
+      }
+    }
+  }
+
+  void tick(int side, bool strong) {
+    for (const auto& pad : pads_) {
+      if (!pad->is_deck) continue;
+      auto report = deck::haptic(side, strong);
+      if (ioctl(pad->fd, HIDIOCSFEATURE(sizeof(report)), report.data()) < 0) {
+        return;
+      }
     }
   }
 
@@ -351,6 +374,8 @@ class PadReader {
     ssize_t size = 0;
     while ((size = read(pad->fd, data, sizeof(data))) > 0) {
       if (!deck::is_report(data, size)) continue;
+      pad->thumbs.feed(data);
+      tell_clicks(pad);
       for (const input_event& event : pad->deck.feed(data)) {
         if (!quiet_ || (event.type == EV_KEY && (event.code == BTN_SELECT ||
                                                  event.code == BTN_START))) {
@@ -358,7 +383,37 @@ class PadReader {
         }
       }
     }
-    return size < 0 && (errno == EAGAIN || errno == EINTR);
+    const bool there = size < 0 && (errno == EAGAIN || errno == EINTR);
+    tell_thumbs(pad);
+    return there;
+  }
+
+  void tell_thumbs(Pad* pad) {
+    if (feels_ && !quiet_ && pad->thumbs.news()) on_thumbs(pad->thumbs.all());
+  }
+
+  void tell_clicks(Pad* pad) {
+    for (const int side : {0, 1}) {
+      if (!feels_ || quiet_ || !pad->thumbs.clicked(side)) continue;
+      tell_thumbs(pad);
+      tell(side == 0 ? "leftPad" : "rightPad", pad);
+    }
+  }
+
+  static bool is_deck_event(const Pad& pad) {
+    return !pad.is_deck && pad.vendor == deck::kVendor &&
+           pad.product == deck::kProduct;
+  }
+
+  void take_thumbs(Pad* pad) {
+    for (const int side : {0, 1}) {
+      const int x = pad->axes[ABS_HAT0X + side * 2];
+      const int y = pad->axes[ABS_HAT0Y + side * 2];
+      pad->thumbs.set(side, x != 0 || y != 0,
+                      pad->buttons.count(side == 0 ? BTN_THUMB : BTN_THUMB2) != 0,
+                      x, y);
+    }
+    tell_clicks(pad);
   }
 
   void open_pad(const std::string& device, const std::string& name, int vendor,
@@ -416,7 +471,9 @@ class PadReader {
         take_event(pad, events[i]);
       }
     }
-    return size < 0 && errno == EAGAIN;
+    const bool there = size < 0 && errno == EAGAIN;
+    if (is_deck_event(*pad)) tell_thumbs(pad);
+    return there;
   }
 
   void take_event(Pad* pad, const input_event& event) {
@@ -430,6 +487,13 @@ class PadReader {
         pad->buttons.erase(event.code);
       }
       pad->changed = true;
+    }
+    if (is_deck_event(*pad)) {
+      if (event.type == EV_SYN) take_thumbs(pad);
+      if (event.type == EV_ABS && event.code >= ABS_HAT0X &&
+          event.code <= ABS_HAT1Y) {
+        return;
+      }
     }
     const std::string before = pad->state.direction();
     for (const std::string& what : pad->state.feed(event)) {
@@ -476,6 +540,7 @@ class PadReader {
   const Pad* holding_ = nullptr;
   int last_ = -1;
   bool quiet_ = false;
+  bool feels_ = false;
   guint taking_ = 0;
   std::vector<int> taken_;
   std::vector<std::string> devices_;

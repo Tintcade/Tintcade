@@ -254,7 +254,7 @@ On the Steam Deck and other handhelds:
 - [x] Install to the SD card, and notice when it is put in or taken out
 - [x] Sleep and wake without losing the game or a download
 - [x] Keep downloading with the screen off
-- [x] Save battery: fewer animations, and nothing in the background while a game runs
+- [x] Save battery: nothing in the background while a game runs
 - [x] Switch layout when docked to a TV
 - [x] Sleep, restart and shut down from the menu
  

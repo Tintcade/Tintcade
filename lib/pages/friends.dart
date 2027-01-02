@@ -1252,28 +1252,31 @@ class _FriendChatState extends State<FriendChat> {
         Row(
           children: [
             Expanded(
-              child: CssBox('message-field',
-                height: 48,
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: C.surfaceContainerLowest,
-                  borderRadius: BorderRadius.circular(S.full),
-                ),
-                child: TextField(
-                  controller: _text,
-                  focusNode: _focus,
-                  maxLength: 2000,
-                  style: gs(15, color: C.onSurface),
-                  cursorColor: C.primary,
-                  // Otherwise it loses the focus with every message.
-                  onEditingComplete: () {},
-                  onSubmitted: (_) => unawaited(_send()),
-                  decoration: InputDecoration.collapsed(
-                    hintText: tr('Message '
-                        '${widget.room?.$2.name ?? (widget.person == null ? tr('your friend') : steamPersonName(widget.person!))}'),
-                    hintStyle: gs(15, color: C.onSurfaceVariant),
-                  ).copyWith(counterText: ''),
+              child: FieldArea(
+                focusNode: _focus,
+                child: CssBox('message-field',
+                  height: 48,
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: C.surfaceContainerLowest,
+                    borderRadius: BorderRadius.circular(S.full),
+                  ),
+                  child: TextField(
+                    controller: _text,
+                    focusNode: _focus,
+                    maxLength: 2000,
+                    style: gs(15, color: C.onSurface),
+                    cursorColor: C.primary,
+                    // Otherwise it loses the focus with every message.
+                    onEditingComplete: () {},
+                    onSubmitted: (_) => unawaited(_send()),
+                    decoration: InputDecoration.collapsed(
+                      hintText: tr('Message '
+                          '${widget.room?.$2.name ?? (widget.person == null ? tr('your friend') : steamPersonName(widget.person!))}'),
+                      hintStyle: gs(15, color: C.onSurfaceVariant),
+                    ).copyWith(counterText: ''),
+                  ),
                 ),
               ),
             ),

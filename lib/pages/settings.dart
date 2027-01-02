@@ -944,8 +944,7 @@ class SettingsViewState extends State<SettingsView>
         settingsStyle: true,
         label: 'Save battery in couch mode',
         title: 'Save battery in couch mode',
-        detail: 'On battery there are fewer animations, and downloads wait '
-            'while a game runs.',
+        detail: 'On battery downloads wait while a game runs.',
         checked: config.saveBattery,
         onChanged: (value) => change(config.copyWith(saveBattery: value)),
       ));

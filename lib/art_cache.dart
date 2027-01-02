@@ -44,6 +44,7 @@ DecodeSize decodeSize({
   required double? boxHeight,
   required double dpr,
   required bool cover,
+  bool grow = false,
 }) {
   const none = DecodeSize(null, null);
   if (sourceWidth == null || sourceHeight == null) return none;
@@ -70,7 +71,10 @@ DecodeSize decodeSize({
     scale = heightRatio!;
     limitWidth = false;
   }
-  if (scale <= 0 || scale >= 1) return none;
+  final grows = grow &&
+      scale < 2 &&
+      sourceWidth * scale * sourceHeight * scale <= 2 * 1920 * 1080;
+  if (scale <= 0 || scale >= 1 && !grows) return none;
   final targetWidth = math.max(1, (sourceWidth * scale).round());
   final targetHeight = math.max(1, (sourceHeight * scale).round());
   return limitWidth
@@ -474,12 +478,19 @@ class ArtCache {
 /// are the pixels of its place.
 @immutable
 class ArtPicture extends ImageProvider<ArtPicture> {
-  const ArtPicture(this.url, {this.width, this.height, this.cover = true});
+  const ArtPicture(
+    this.url, {
+    this.width,
+    this.height,
+    this.cover = true,
+    this.grow = false,
+  });
 
   final String url;
   final double? width;
   final double? height;
   final bool cover;
+  final bool grow;
 
   DecodeSize _target(int width, int height) => decodeSize(
         sourceWidth: width,
@@ -488,6 +499,7 @@ class ArtPicture extends ImageProvider<ArtPicture> {
         boxHeight: this.height,
         dpr: 1,
         cover: cover,
+        grow: grow,
       );
 
   /// Whether it has exactly as many pixels as its place.
@@ -530,10 +542,11 @@ class ArtPicture extends ImageProvider<ArtPicture> {
       other.url == url &&
       other.width == width &&
       other.height == height &&
-      other.cover == cover;
+      other.cover == cover &&
+      other.grow == grow;
 
   @override
-  int get hashCode => Object.hash(url, width, height, cover);
+  int get hashCode => Object.hash(url, width, height, cover, grow);
 }
 
 /// Whether the pictures below are unpacked. Those of a page that was left some
@@ -745,6 +758,7 @@ class _ArtPictureState extends State<_ArtPicture> {
           width: size.width.isFinite ? size.width * dpr : null,
           height: size.height.isFinite ? size.height * dpr : null,
           cover: widget.fit == BoxFit.cover,
+          grow: !widget.scaled,
         );
         final sharp = !widget.scaled && _nextSize == null && picture.fits;
         return Image(

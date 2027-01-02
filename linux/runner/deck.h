@@ -6,6 +6,8 @@
 #include <sys/types.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <fstream>
 #include <iterator>
@@ -50,6 +52,73 @@ inline bool steam_button(const unsigned char* data) { return data[9] & 0x20; }
 
 inline bool more_button(const unsigned char* data) { return data[14] & 0x04; }
 
+inline int number(const unsigned char* data, int byte) {
+  return static_cast<__s16>(data[byte] | data[byte + 1] << 8);
+}
+
+struct Thumb {
+  bool touched = false, pressed = false;
+  double x = 0, y = 0;
+};
+
+class Thumbs {
+ public:
+  void feed(const unsigned char* data) {
+    for (const int side : {0, 1}) {
+      set(side, data[10] >> (3 + side) & 1, data[10] >> (1 + side) & 1,
+          number(data, 16 + side * 4), number(data, 18 + side * 4));
+    }
+  }
+
+  void set(int side, bool touched, bool pressed, int x, int y) {
+    Thumb& thumb = at_[side];
+    const double part = thumb.touched ? kFollow : 1;
+    clicked_[side] = pressed && !thumb.pressed;
+    thumb.touched = touched;
+    thumb.pressed = pressed;
+    if (!touched) return;
+    const auto follow = [&](double& value, int raw) {
+      value += (std::clamp(raw / double{kHigh}, -1.0, 1.0) - value) * part;
+    };
+    follow(thumb.x, x);
+    follow(thumb.y, y);
+  }
+
+  bool news() {
+    bool any = false;
+    for (int side = 0; side < 2; ++side) {
+      const Thumb &now = at_[side], &told = told_[side];
+      any = any || now.touched != told.touched || now.pressed != told.pressed ||
+            std::hypot(now.x - told.x, now.y - told.y) > kStill;
+    }
+    if (any) told_ = at_;
+    return any;
+  }
+
+  bool clicked(int side) const { return clicked_[side]; }
+  const std::array<Thumb, 2>& all() const { return at_; }
+
+ private:
+  static constexpr double kFollow = .35, kStill = .002;
+  std::array<Thumb, 2> at_, told_;
+  bool clicked_[2] = {};
+};
+
+inline std::array<unsigned char, 65> haptic(int side, bool strong) {
+  const int lasts = strong ? 900 : 400;
+  return {0,
+          0x8f,
+          8,
+          static_cast<unsigned char>(side ^ 1),
+          static_cast<unsigned char>(lasts & 0xff),
+          static_cast<unsigned char>(lasts >> 8),
+          0,
+          0,
+          1,
+          0,
+          static_cast<unsigned char>(strong ? 0 : -6)};
+}
+
 class State {
  public:
   std::vector<input_event> feed(const unsigned char* data) {
@@ -70,10 +139,10 @@ class State {
     }
     for (size_t i = 0; i < std::size(kAxes); ++i) {
       const Axis& axis = kAxes[i];
-      const int raw = static_cast<__s16>(data[axis.byte] |
-                                         data[axis.byte + 1] << 8);
       const int value =
-          chord ? 0 : std::clamp(raw * axis.sign, axis.low, kHigh);
+          chord ? 0
+                : std::clamp(number(data, axis.byte) * axis.sign, axis.low,
+                             kHigh);
       if (!known_ || value != at_[i]) add(EV_ABS, axis.code, value);
       at_[i] = value;
     }

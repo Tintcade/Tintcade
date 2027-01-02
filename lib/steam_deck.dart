@@ -47,6 +47,33 @@ bool onSteamDeck = Platform.isLinux &&
         const ['Jupiter', 'Galileo']
             .contains(_line('/sys/class/dmi/id/board_name')));
 
+const _handhelds = {
+  '83E1', '83N0', '83N1', '83L3', '83N6', '83Q2', '83Q3', //
+};
+
+bool isHandheld({
+  required String vendor,
+  required String product,
+  required String board,
+}) =>
+    _handhelds.contains(product) ||
+    board.startsWith('MS-1T') ||
+    RegExp(
+      r'^(ROG (Xbox )?Ally|ONEXPLAYER|ONEXFLY|G1617|G1618|G1619|Loki|Zeenix|'
+      r'Win600)',
+      caseSensitive: false,
+    ).hasMatch(product) ||
+    RegExp(r'^(AYANEO|AYADEVICE|AYA NEO|AOKZOE)', caseSensitive: false)
+        .hasMatch(vendor) ||
+    vendor == 'ZOTAC' && RegExp(r'^G[01]A1W').hasMatch(board);
+
+final _otherHandheld = Platform.isLinux &&
+    isHandheld(
+      vendor: _line('/sys/class/dmi/id/sys_vendor'),
+      product: _line('/sys/class/dmi/id/product_name'),
+      board: _line('/sys/class/dmi/id/board_name'),
+    );
+
 bool get steamIsTheSystem => steamSession || onSteamOs;
 
 typedef Device = ({
@@ -115,6 +142,8 @@ final device = ValueNotifier<Device>(_unknown);
 final saveBattery = ValueNotifier(false);
 
 bool get inHands => onSteamDeck && !device.value.docked;
+
+bool get handheld => (onSteamDeck || _otherHandheld) && !device.value.docked;
 
 Device Function() deviceReader = readDevice;
 

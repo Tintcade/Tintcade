@@ -45,7 +45,7 @@ tar --sort=name --owner=0 --group=0 --numeric-owner \
 appimage() {
   cp -- "$here/$id.desktop" "$1/$id.desktop"
   cp -- "$root/assets/logo.svg" "$1/$id.svg"
-  ln -s "$id.svg" "$1/.DirIcon"
+  ln -sf "$id.svg" "$1/.DirIcon"
   chmod 755 "$1/AppRun"
   ARCH=$arch APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream \
     --runtime-file "$APPIMAGE_RUNTIME" "$1" "$out/$2.AppImage"
@@ -61,11 +61,14 @@ exec "$(dirname -- "$(readlink -f -- "$0")")/usr/lib/tintcade/tintcade" "$@"
 RUN
   appimage "$app" "$name"
 
+  installer=$work/Installer.AppDir
+  mkdir -p "$installer/usr/lib"
+  mv -- "$work/tar/tintcade" "$installer/usr/lib/tintcade"
+  cp -- "$here/desktop-install.sh" "$installer/AppRun"
+  appimage "$installer" "$name-installer"
+
   if [ "$arch" = x86_64 ]; then
-    deck=$work/Deck.AppDir
-    mkdir -p "$deck/usr/lib"
-    mv -- "$work/tar/tintcade" "$deck/usr/lib/tintcade"
-    cp -- "$here/deck-install.sh" "$deck/AppRun"
-    appimage "$deck" "tintcade-$version-steam-deck-installer"
+    cp -- "$here/deck-install.sh" "$installer/AppRun"
+    appimage "$installer" "tintcade-$version-steam-deck-installer"
   fi
 fi

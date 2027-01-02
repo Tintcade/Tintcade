@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../css.dart';
+import '../easings.dart';
 import '../game_library.dart';
 import '../library_filter.dart';
 import '../library_sort.dart';
@@ -222,6 +223,10 @@ class _LibraryPageState extends State<LibraryPage> {
                   semanticLabel: shelfTitle(name),
                   builder: (context, state) => CssBox(
                     'big-shelf',
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? null
+                        : const Duration(milliseconds: 180),
+                    curve: easeOutCubic,
                     checked: chosen,
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     alignment: Alignment.center,
@@ -260,44 +265,49 @@ class _LibraryPageState extends State<LibraryPage> {
           ),
         ),
         Expanded(
-          child: _shown.isEmpty
-              ? Center(
-                  child: CssText(
-                    'No games here.',
-                    style: gs(20, color: C.onSurfaceVariant),
+          child: Arrive(
+            on: (widget.shelf, widget.sort, widget.wanted),
+            atFirst: false,
+            time: const Duration(milliseconds: 200),
+            child: _shown.isEmpty
+                ? Center(
+                    child: CssText(
+                      'No games here.',
+                      style: gs(20, color: C.onSurfaceVariant),
+                    ),
+                  )
+                : LayoutBuilder(
+                    builder: (context, constraints) {
+                      final width = constraints.maxWidth - _side * 2;
+                      _columns = math.max(1, ((width + _gap) / 186).round());
+                      final tile = (width - _gap * (_columns - 1)) / _columns;
+                      _rowHeight = tile * 1.5 + _gap;
+                      return GridView.builder(
+                        controller: _scroll,
+                        padding: const EdgeInsets.fromLTRB(_side, 14, _side, 28),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: _columns,
+                          mainAxisSpacing: _gap,
+                          crossAxisSpacing: _gap,
+                          childAspectRatio: 2 / 3,
+                        ),
+                        // The next row has to be there to be gone to.
+                        scrollCacheExtent: ScrollCacheExtent.pixels(_rowHeight),
+                        itemCount: _shown.length,
+                        itemBuilder: (context, index) => BigTile(
+                          key: ValueKey(_shown[index].id),
+                          game: _shown[index],
+                          focusNode: _nodeAt(index),
+                          onOpen: () => widget.onOpen(_shown[index]),
+                          onFocus: () {
+                            _at = index;
+                            widget.onFocus(_shown[index]);
+                          },
+                        ),
+                      );
+                    },
                   ),
-                )
-              : LayoutBuilder(
-                  builder: (context, constraints) {
-                    final width = constraints.maxWidth - _side * 2;
-                    _columns = math.max(1, ((width + _gap) / 186).round());
-                    final tile = (width - _gap * (_columns - 1)) / _columns;
-                    _rowHeight = tile * 1.5 + _gap;
-                    return GridView.builder(
-                      controller: _scroll,
-                      padding: const EdgeInsets.fromLTRB(_side, 14, _side, 28),
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: _columns,
-                        mainAxisSpacing: _gap,
-                        crossAxisSpacing: _gap,
-                        childAspectRatio: 2 / 3,
-                      ),
-                      // The next row has to be there to be gone to.
-                      scrollCacheExtent: ScrollCacheExtent.pixels(_rowHeight),
-                      itemCount: _shown.length,
-                      itemBuilder: (context, index) => BigTile(
-                        key: ValueKey(_shown[index].id),
-                        game: _shown[index],
-                        focusNode: _nodeAt(index),
-                        onOpen: () => widget.onOpen(_shown[index]),
-                        onFocus: () {
-                          _at = index;
-                          widget.onFocus(_shown[index]);
-                        },
-                      ),
-                    );
-                  },
-                ),
+          ),
         ),
       ],
     );

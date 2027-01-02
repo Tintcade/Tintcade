@@ -129,28 +129,33 @@ class HomePage extends StatelessWidget {
           height: bigArt ? max(150, box.maxHeight - _rowHeight - 48) : 150,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 56),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.end,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                CssText.raw(
-                  hero.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: gs(44,
-                      weight: 700,
-                      lineHeight: 1.15,
-                      letterSpacingEm: -.02,
-                      color: C.onSurface),
-                ),
-                const SizedBox(height: 6),
-                CssText(
-                  playedLine(hero),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: gs(17, lineHeight: 1.4, color: C.onSurfaceVariant),
-                ),
-              ],
+            child: Arrive(
+              on: hero.id,
+              atFirst: false,
+              from: const Offset(0, 6),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.end,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CssText.raw(
+                    hero.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: gs(44,
+                        weight: 700,
+                        lineHeight: 1.15,
+                        letterSpacingEm: -.02,
+                        color: C.onSurface),
+                  ),
+                  const SizedBox(height: 6),
+                  CssText(
+                    playedLine(hero),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: gs(17, lineHeight: 1.4, color: C.onSurfaceVariant),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

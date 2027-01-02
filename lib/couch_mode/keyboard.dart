@@ -1,16 +1,21 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../css.dart';
+import '../easings.dart';
+import '../steam_deck.dart' show handheld;
 import '../tokens.dart';
 import '../widgets.dart';
 import '../widgets/drop_panel.dart';
 import 'hints.dart';
 import 'pad.dart';
 import 'pad_keys.dart';
+import 'trackpads.dart';
 
 class BigKey extends StatelessWidget {
   const BigKey(
@@ -40,28 +45,31 @@ class BigKey extends StatelessWidget {
         weight: 600,
         lineHeight: 1.2,
         color: lit ? C.onPrimaryContainer : C.onSurface);
-    return Pressable(
-      onTap: onTap,
-      focusNode: node,
-      autofocus: autofocus,
-      focusRadius: S.s,
-      semanticLabel: says ?? label,
-      builder: (context, state) => CssBox(
-        'big-key',
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: lit
-              ? C.primaryContainer
-              : state.pressed || state.focused
-                  ? C.secondaryContainer
-                  : C.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(S.s),
+    return MetaData(
+      metaData: this,
+      child: Pressable(
+        onTap: onTap,
+        focusNode: node,
+        autofocus: autofocus,
+        focusRadius: S.s,
+        semanticLabel: says ?? label,
+        builder: (context, state) => CssBox(
+          'big-key',
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: lit
+                ? C.primaryContainer
+                : state.pressed || state.focused
+                    ? C.secondaryContainer
+                    : C.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(S.s),
+          ),
+          child: icon != null
+              ? SymbolIcon(icon!, size: 22, color: C.onSurface)
+              : raw
+                  ? CssText.raw(label, style: style)
+                  : CssText(label, style: style),
         ),
-        child: icon != null
-            ? SymbolIcon(icon!, size: 22, color: C.onSurface)
-            : raw
-                ? CssText.raw(label, style: style)
-                : CssText(label, style: style),
       ),
     );
   }
@@ -90,6 +98,77 @@ bool typeInto(BuildContext? focused) {
   if (field == null || field.widget.readOnly) return false;
   unawaited(_typeIntoField(field));
   return true;
+}
+
+bool get typesOnScreen => pads.kind != PadKind.keyboard || handheld;
+
+class TapToType extends StatefulWidget {
+  const TapToType({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<TapToType> createState() => _TapToTypeState();
+}
+
+class _TapToTypeState extends State<TapToType> {
+  PointerDownEvent? _down;
+
+  @override
+  void initState() {
+    super.initState();
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+  }
+
+  @override
+  void dispose() {
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+    super.dispose();
+  }
+
+  void _onPointer(PointerEvent event) {
+    if (event is PointerDownEvent) {
+      _down = event.buttons == kPrimaryButton && !_shown ? event : null;
+      return;
+    }
+    final down = _down;
+    if (event is! PointerUpEvent || down == null) return;
+    _down = null;
+    if (event.pointer != down.pointer ||
+        !typesOnScreen ||
+        (event.position - down.position).distance > kTouchSlop ||
+        event.timeStamp - down.timeStamp > kLongPressTimeout) {
+      return;
+    }
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (mounted) _typeAt(event.position);
+      })
+      ..ensureVisualUpdate();
+  }
+
+  void _typeAt(Offset at) {
+    final focused = FocusManager.instance.primaryFocus?.context;
+    if (focused?.findAncestorStateOfType<EditableTextState>()
+        case final field?) {
+      Element? area;
+      field.context.visitAncestorElements((element) {
+        if (element.widget is FieldArea ||
+            element.widget is TextField && area == null) {
+          area = element;
+        }
+        return element.widget is! FieldArea;
+      });
+      final box = (area ?? field.context).findRenderObject();
+      if (box is! RenderBox || !box.attached) return;
+      if ((Offset.zero & box.size).contains(box.globalToLocal(at))) {
+        typeInto(focused);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 bool steerPopup(BuildContext page, PadKey key) {
@@ -151,12 +230,28 @@ Future<bool> showTouchKeyboard(
 }) async {
   if (_shown) return false;
   _shown = true;
+  final themes = InheritedTheme.capture(
+    from: context,
+    to: Navigator.of(context, rootNavigator: true).context,
+  );
   try {
-    return await showDialog<bool>(
+    return await showGeneralDialog<bool>(
           context: context,
-          useSafeArea: false,
+          barrierDismissible: true,
+          barrierLabel:
+              MaterialLocalizations.of(context).modalBarrierDismissLabel,
           barrierColor: dim ? fade(C.scrim, .5) : Colors.transparent,
-          builder: (_) => TouchKeyboard(text),
+          transitionDuration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 260),
+          pageBuilder: (_, _, _) => themes.wrap(TouchKeyboard(text)),
+          transitionBuilder: (_, animation, _, child) => SlideTransition(
+            position: animation.drive(
+              Tween(begin: const Offset(0, .65), end: Offset.zero)
+                  .chain(CurveTween(curve: easeOutCubic)),
+            ),
+            child: child,
+          ),
         ) ??
         false;
   } finally {
@@ -173,7 +268,8 @@ class TouchKeyboard extends StatefulWidget {
   State<TouchKeyboard> createState() => TouchKeyboardState();
 }
 
-class TouchKeyboardState extends State<TouchKeyboard> {
+class TouchKeyboardState extends State<TouchKeyboard>
+    with TickerProviderStateMixin {
   static const _letters = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
   static const _symbols = ['1234567890', '@#\$%&*-+=', '/\\|_~^"\'`', '()[]{}<>'];
   static const _ends = [('.', ':'), (',', ';'), ('!', '?')];
@@ -181,6 +277,93 @@ class TouchKeyboardState extends State<TouchKeyboard> {
   bool _shift = false;
   bool _symbol = false;
   late int _caret = _text.length;
+
+  final _plate = GlobalKey();
+  List<ThumbSpot> _spots = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    pads.feel(_onThumbs);
+  }
+
+  @override
+  void dispose() {
+    pads.feel(null);
+    for (final spot in _spots) {
+      spot.dispose();
+    }
+    super.dispose();
+  }
+
+  void _onThumbs(List<ThumbReading> thumbs) {
+    if (!mounted) return;
+    if (_spots.isEmpty) {
+      setState(() => _spots = [for (final _ in thumbs) ThumbSpot(this)]);
+    }
+    final still = MediaQuery.disableAnimationsOf(context);
+    for (final (side, thumb) in thumbs.indexed) {
+      _spots[side].follow(thumb, still: still);
+      _aim(side);
+    }
+  }
+
+  RenderMetaData? _keyAt(RenderBox plate, Offset at) {
+    final hit = BoxHitTestResult();
+    plate.hitTest(hit, position: at);
+    for (final entry in hit.path) {
+      if (entry.target case final RenderMetaData key
+          when key.metaData is BigKey) {
+        return key;
+      }
+    }
+    return null;
+  }
+
+  void _aim(int side) {
+    final plate = _plate.currentContext?.findRenderObject();
+    if (plate is! RenderBox || !plate.hasSize) return;
+    final spot = _spots[side];
+    final at = thumbOn(plate.size, side, spot.thumb);
+    spot.at.value = at;
+    final before = spot.key;
+    final key = _keyAt(plate, at);
+    if (key != null) {
+      spot.key = key;
+    } else if (before == null || !before.attached) {
+      spot.key = [
+        for (final near in const [
+          Offset(0, 9),
+          Offset(0, -9),
+          Offset(9, 0),
+          Offset(-9, 0),
+        ])
+          ?_keyAt(plate, at + near),
+      ].firstOrNull;
+    }
+    if (spot.key != before && before != null && spot.thumb.touched) {
+      pads.tick(side);
+    }
+  }
+
+  void _tapUnder(int side) {
+    final spot = _spots.elementAtOrNull(side);
+    if (spot == null || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if (spot.key?.metaData case final BigKey key) {
+      pads.tick(side, strong: true);
+      if (!MediaQuery.disableAnimationsOf(context)) spot.beat.forward(from: 0);
+      key.onTap();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        for (var side = 0; side < _spots.length; side++) {
+          _aim(side);
+        }
+      });
+    }
+  }
+
+  bool _touched(int side) =>
+      _spots.elementAtOrNull(side)?.thumb.touched ?? false;
 
   String get _text => widget.text.read().text;
   bool get _lines => widget.text.lines;
@@ -248,6 +431,14 @@ class TouchKeyboardState extends State<TouchKeyboard> {
         _left();
       case PadKey.r1:
         _right();
+      case PadKey.leftPad:
+        _tapUnder(0);
+      case PadKey.rightPad:
+        _tapUnder(1);
+      case PadKey.l2 when _touched(0):
+        _tapUnder(0);
+      case PadKey.r2 when _touched(1):
+        _tapUnder(1);
       case PadKey.l2:
         _shiftKey();
       case PadKey.r2:
@@ -337,6 +528,20 @@ class TouchKeyboardState extends State<TouchKeyboard> {
           ),
       ];
 
+  Widget _shielded(Widget child) => Stack(
+        fit: StackFit.expand,
+        children: [
+          child,
+          AnimatedBuilder(
+            animation:
+                Listenable.merge([for (final spot in _spots) spot.near]),
+            builder: (_, _) => _spots.any((spot) => spot.near.value > 0)
+                ? const MouseRegion(cursor: SystemMouseCursors.none)
+                : const SizedBox.shrink(),
+          ),
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
     final rows = _symbol ? _symbols : _letters;
@@ -344,7 +549,7 @@ class TouchKeyboardState extends State<TouchKeyboard> {
       canRequestFocus: false,
       skipTraversal: true,
       onKeyEvent: _onKey,
-      child: Align(
+      child: _shielded(Align(
         alignment: Alignment.bottomCenter,
         child: FittedBox(
           fit: BoxFit.scaleDown,
@@ -365,41 +570,62 @@ class TouchKeyboardState extends State<TouchKeyboard> {
                 children: [
                   _shownText(),
                   const SizedBox(height: 6),
-                  _row(_keys(rows[0])),
-                  _row(_keys(rows[1])),
-                  _row([
-                    ..._keys(rows[2]),
-                    if (_lines) _wide(2, BigKey('Enter', () => _insert('\n'))),
-                  ]),
-                  _row([
-                    _wide(3, BigKey('Shift', _shiftKey, lit: _shift)),
-                    ..._keys(rows[3]),
-                    _wide(3,
-                        BigKey('', _delete, icon: 'arrow_back', says: 'Delete')),
-                  ]),
-                  _row([
-                    _wide(
-                      3,
-                      BigKey(_symbol ? 'abc' : '#+=', _symbolKey,
-                          raw: true, says: 'Symbols'),
-                    ),
-                    for (final (plain, shifted) in _ends)
-                      _wide(
-                        2,
-                        BigKey(
-                          _shift ? shifted : plain,
-                          () => _insert(_shift ? shifted : plain),
-                          raw: true,
-                        ),
+                  CustomPaint(
+                    foregroundPainter: _spots.isEmpty
+                        ? null
+                        : ThumbPainter(_spots, _plate),
+                    child: RepaintBoundary(
+                      child: Column(
+                        key: _plate,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _row(_keys(rows[0])),
+                          _row(_keys(rows[1])),
+                          _row([
+                            ..._keys(rows[2]),
+                            if (_lines)
+                              _wide(2, BigKey('Enter', () => _insert('\n'))),
+                          ]),
+                          _row([
+                            _wide(3, BigKey('Shift', _shiftKey, lit: _shift)),
+                            ..._keys(rows[3]),
+                            _wide(
+                                3,
+                                BigKey('', _delete,
+                                    icon: 'arrow_back', says: 'Delete')),
+                          ]),
+                          _row([
+                            _wide(
+                              3,
+                              BigKey(_symbol ? 'abc' : '#+=', _symbolKey,
+                                  raw: true, says: 'Symbols'),
+                            ),
+                            for (final (plain, shifted) in _ends)
+                              _wide(
+                                2,
+                                BigKey(
+                                  _shift ? shifted : plain,
+                                  () => _insert(_shift ? shifted : plain),
+                                  raw: true,
+                                ),
+                              ),
+                            _wide(6, BigKey('Space', () => _insert(' '))),
+                            _wide(
+                                2,
+                                BigKey('', _left,
+                                    icon: 'chevron_left', says: 'Move left')),
+                            _wide(
+                                2,
+                                BigKey('', _right,
+                                    icon: 'chevron_right', says: 'Move right')),
+                            _wide(
+                                3, BigKey('Paste', () => unawaited(_paste()))),
+                            _wide(3, BigKey('Done', () => _close(true))),
+                          ]),
+                        ],
                       ),
-                    _wide(6, BigKey('Space', () => _insert(' '))),
-                    _wide(
-                        2, BigKey('', _left, icon: 'chevron_left', says: 'Move left')),
-                    _wide(
-                        2, BigKey('', _right, icon: 'chevron_right', says: 'Move right')),
-                    _wide(3, BigKey('Paste', () => unawaited(_paste()))),
-                    _wide(3, BigKey('Done', () => _close(true))),
-                  ]),
+                    ),
+                  ),
                   HintBar(const [
                     (PadKey.l2, 'Shift'),
                     (PadKey.west, 'Delete'),
@@ -412,7 +638,7 @@ class TouchKeyboardState extends State<TouchKeyboard> {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 }

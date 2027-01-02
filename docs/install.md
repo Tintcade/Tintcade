@@ -5,10 +5,12 @@ system, plus a glibc as new as the one it was built with (2.39 or newer).
 
 ## Packages
 
-The release page gives you three choices:
+The release page gives you four choices:
 
 - **Tarball** with `install.sh`. It puts Tintcade in `~/.local/lib/tintcade`,
   adds a menu entry and lets it update itself later. No root needed.
+- **Installer** (`-installer.AppImage`). Open it once and it does the same as the
+  tarball, without a terminal. Close Tintcade before you update this way.
 - **AppImage** for most desktops. It runs straight from the file, but it can only
   tell you about updates, not install them.
 - **Steam Deck installer**. Run it in Desktop Mode. It installs Tintcade and can
@@ -46,6 +48,7 @@ workflow fit together.
 
 ## Which build should I pick?
 
-Pick the tarball if you want updates inside the app. Pick the AppImage if you
+Pick the installer if you want updates inside the app, or the tarball if you
+would rather use a terminal. Pick the AppImage if you
 want one file you can move around. Pick the Steam Deck installer if you want
 Tintcade to start in place of Steam in Game Mode.

@@ -8,6 +8,10 @@
 - `tintcade-<version>-linux-<arch>.AppImage`, when `APPIMAGETOOL` and
   `APPIMAGE_RUNTIME` name those two files. It does not update itself; Tintcade
   only tells about new versions.
+- `tintcade-<version>-linux-<arch>-installer.AppImage`, with the same two tools.
+  Opened on a desktop it runs `install.sh`, says how that went and starts
+  Tintcade. That copy updates itself. Opening a newer installer updates it too
+  and keeps its settings.
 - `tintcade-<version>-steam-deck-installer.AppImage`, with the same two tools, on
   x86_64. Opened in the Deck's Desktop Mode it runs `install.sh` and offers to
   open Tintcade instead of Steam in Game Mode, or to add it to Steam. SteamOS

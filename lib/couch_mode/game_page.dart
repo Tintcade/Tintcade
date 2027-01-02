@@ -99,114 +99,108 @@ class _GamePageState extends State<GamePage> {
       if (game.size case final size? when game.installed && size.isNotEmpty)
         size,
     ].join('  ·  ');
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        BigBackdrop(game: game),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(72, 72, 72, 76),
-          child: Align(
-            alignment: Alignment.bottomLeft,
-            child: SizedBox(
-              width: 760,
-              child: RiseIn(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(72, 72, 72, 76),
+      child: Align(
+        alignment: Alignment.bottomLeft,
+        child: SizedBox(
+          width: 760,
+          child: RiseIn(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _title(game),
+                const SizedBox(height: 18),
+                if (facts.isNotEmpty)
+                  CssText(facts,
+                      style: gs(18,
+                          weight: 500,
+                          lineHeight: 1.4,
+                          color: C.onSurface)),
+                if (game.genres.isNotEmpty)
+                  CssText(game.genres.take(5).join(', '),
+                      style: gs(16,
+                          lineHeight: 1.5, color: C.onSurfaceVariant)),
+                if (game.description.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  CssText.raw(
+                    game.description,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: gs(17, lineHeight: 1.5, color: C.onSurface),
+                  ),
+                ],
+                const SizedBox(height: 26),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 16,
                   children: [
-                    _title(game),
-                    const SizedBox(height: 18),
-                    if (facts.isNotEmpty)
-                      CssText(facts,
-                          style: gs(18,
-                              weight: 500,
-                              lineHeight: 1.4,
-                              color: C.onSurface)),
-                    if (game.genres.isNotEmpty)
-                      CssText(game.genres.take(5).join(', '),
-                          style: gs(16,
-                              lineHeight: 1.5, color: C.onSurfaceVariant)),
-                    if (game.description.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      CssText.raw(
-                        game.description,
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
-                        style: gs(17, lineHeight: 1.5, color: C.onSurface),
+                    // The desktop's own buttons, only larger.
+                    SizedBox(
+                      height: 58,
+                      child: FittedBox(
+                        child: GameAction(
+                          game: game,
+                          onInstall: widget.onInstall,
+                          onUpdate: widget.onUpdate,
+                        ),
                       ),
-                    ],
-                    const SizedBox(height: 26),
-                    Wrap(
-                      spacing: 16,
-                      runSpacing: 16,
-                      children: [
-                        // The desktop's own buttons, only larger.
-                        SizedBox(
-                          height: 58,
-                          child: FittedBox(
-                            child: GameAction(
-                              game: game,
-                              onInstall: widget.onInstall,
-                              onUpdate: widget.onUpdate,
-                            ),
-                          ),
-                        ),
-                        SizedBox(
-                          height: 58,
-                          child: FittedBox(
-                            child: CssButton(
-                              label: shelves.isFavorite(game)
-                                  ? 'Remove from favorites'
-                                  : 'Add to favorites',
-                              icon: 'favorite',
-                              kind: CssButtonKind.tonal,
-                              onTap: widget.onFavorite,
-                            ),
-                          ),
-                        ),
-                        SizedBox(
-                          height: 58,
-                          child: FittedBox(
-                            child: CssButton(
-                              label: 'Options',
-                              icon: 'settings',
-                              kind: CssButtonKind.tonal,
-                              onTap: widget.onOptions,
-                            ),
-                          ),
-                        ),
-                      ],
                     ),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        if (achievementStores(game).isNotEmpty)
-                          _extra('Achievements', 'emoji_events',
-                              () => unawaited(showAchievements(context, _game))),
-                        _extra(
-                          'Screenshots',
-                          'photo_library',
-                          () => unawaited(showScreenshots(
-                            context,
-                            () => loadScreenshots(const [], only: game),
-                          )),
+                    SizedBox(
+                      height: 58,
+                      child: FittedBox(
+                        child: CssButton(
+                          label: shelves.isFavorite(game)
+                              ? 'Remove from favorites'
+                              : 'Add to favorites',
+                          icon: 'favorite',
+                          kind: CssButtonKind.tonal,
+                          onTap: widget.onFavorite,
                         ),
-                        _extra('Recordings', 'movie',
-                            () => unawaited(showRecordings(context, game: game))),
-                        if (game.steamId != null)
-                          _extra('News', 'newspaper',
-                              () => unawaited(showNews(context, [game], each: 5))),
-                      ],
+                      ),
+                    ),
+                    SizedBox(
+                      height: 58,
+                      child: FittedBox(
+                        child: CssButton(
+                          label: 'Options',
+                          icon: 'settings',
+                          kind: CssButtonKind.tonal,
+                          onTap: widget.onOptions,
+                        ),
+                      ),
                     ),
                   ],
                 ),
-              ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (achievementStores(game).isNotEmpty)
+                      _extra('Achievements', 'emoji_events',
+                          () => unawaited(showAchievements(context, _game))),
+                    _extra(
+                      'Screenshots',
+                      'photo_library',
+                      () => unawaited(showScreenshots(
+                        context,
+                        () => loadScreenshots(const [], only: game),
+                      )),
+                    ),
+                    _extra('Recordings', 'movie',
+                        () => unawaited(showRecordings(context, game: game))),
+                    if (game.steamId != null)
+                      _extra('News', 'newspaper',
+                          () => unawaited(showNews(context, [game], each: 5))),
+                  ],
+                ),
+              ],
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 }

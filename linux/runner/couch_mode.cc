@@ -7,6 +7,7 @@
 #include "power.h"
 
 #include <algorithm>
+#include <array>
 #include <string>
 
 namespace {
@@ -48,6 +49,21 @@ void tell_state(FlMethodChannel* channel, const PadReader::Pad& pad) {
   }
   fl_value_set_string_take(message, "buttons", buttons);
   fl_method_channel_invoke_method(channel, "pad-state", message, nullptr,
+                                  nullptr, nullptr);
+}
+
+void tell_thumbs(FlMethodChannel* channel,
+                 const std::array<deck::Thumb, 2>& thumbs) {
+  g_autoptr(FlValue) message = fl_value_new_list();
+  for (const deck::Thumb& thumb : thumbs) {
+    FlValue* one = fl_value_new_list();
+    fl_value_append_take(one, fl_value_new_bool(thumb.touched));
+    fl_value_append_take(one, fl_value_new_bool(thumb.pressed));
+    fl_value_append_take(one, fl_value_new_float(thumb.x));
+    fl_value_append_take(one, fl_value_new_float(thumb.y));
+    fl_value_append_take(message, one);
+  }
+  fl_method_channel_invoke_method(channel, "trackpads", message, nullptr,
                                   nullptr, nullptr);
 }
 
@@ -217,6 +233,20 @@ void on_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
     if (on && own_session_plays()) pads_->take(true);
   } else if (g_strcmp0(name, "watch-pads") == 0) {
     pads_->watch(on);
+  } else if (g_strcmp0(name, "trackpads") == 0) {
+    pads_->feel(on);
+  } else if (g_strcmp0(name, "tick") == 0) {
+    if (arguments != nullptr &&
+        fl_value_get_type(arguments) == FL_VALUE_TYPE_LIST &&
+        fl_value_get_length(arguments) == 2) {
+      FlValue* side = fl_value_get_list_value(arguments, 0);
+      FlValue* strong = fl_value_get_list_value(arguments, 1);
+      if (fl_value_get_type(side) == FL_VALUE_TYPE_INT &&
+          fl_value_get_type(strong) == FL_VALUE_TYPE_BOOL) {
+        pads_->tick(fl_value_get_int(side) == 0 ? 0 : 1,
+                    fl_value_get_bool(strong));
+      }
+    }
   } else {
     fl_method_call_respond_not_implemented(call, nullptr);
     return;
@@ -263,6 +293,9 @@ void couch_mode_register(GtkWindow* window, FlBinaryMessenger* messenger) {
   };
   pads_->on_state = [channel](const PadReader::Pad& pad) {
     tell_state(channel, pad);
+  };
+  pads_->on_thumbs = [channel](const std::array<deck::Thumb, 2>& thumbs) {
+    tell_thumbs(channel, thumbs);
   };
   fl_method_channel_set_method_call_handler(channel, on_call, nullptr, nullptr);
 }

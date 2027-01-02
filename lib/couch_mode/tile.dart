@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../art_cache.dart';
@@ -135,7 +136,7 @@ class _DeckBadge extends StatelessWidget {
 }
 
 /// The large picture behind everything, dark where text is.
-class BigBackdrop extends StatelessWidget {
+class BigBackdrop extends StatefulWidget {
   const BigBackdrop({super.key, required this.game, this.clear = false});
 
   final Game? game;
@@ -144,9 +145,52 @@ class BigBackdrop extends StatelessWidget {
   final bool clear;
 
   @override
+  State<BigBackdrop> createState() => _BigBackdropState();
+}
+
+class _BigBackdropState extends State<BigBackdrop> {
+  late String _wanted = _pictureOf(widget.game);
+  late String _shown = _wanted;
+  Timer? _late;
+
+  static String _pictureOf(Game? game) =>
+      game?.art.background ?? game?.art.wide ?? '';
+
+  @override
+  void didUpdateWidget(covariant BigBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = _pictureOf(widget.game);
+    if (next == _wanted) return;
+    _wanted = next;
+    _late?.cancel();
+    if (next.isEmpty || next == _shown) {
+      _shown = next;
+      return;
+    }
+    void show() {
+      if (!mounted || _wanted != next) return;
+      _late?.cancel();
+      setState(() => _shown = next);
+    }
+
+    _late = Timer(const Duration(milliseconds: 900), show);
+    final size =
+        MediaQuery.sizeOf(context) * MediaQuery.devicePixelRatioOf(context);
+    unawaited(precacheImage(
+      ArtPicture(next, width: size.width, height: size.height, grow: true),
+      context,
+      onError: (_, _) {},
+    ).then((_) => show()));
+  }
+
+  @override
+  void dispose() {
+    _late?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final game = this.game;
-    final url = game?.art.background ?? game?.art.wide;
     return RepaintBoundary(
       child: Stack(
         fit: StackFit.expand,
@@ -155,43 +199,61 @@ class BigBackdrop extends StatelessWidget {
             duration: MediaQuery.disableAnimationsOf(context)
                 ? Duration.zero
                 : const Duration(milliseconds: 320),
-            child: url == null || url.isEmpty
-                ? const SizedBox.expand()
-                : SizedBox.expand(
-                    key: ValueKey(url),
-                    child: ArtImage(
-                      url: url,
+            switchOutCurve: const Threshold(0),
+            child: SizedBox.expand(
+              key: ValueKey(_shown),
+              child: _shown.isEmpty
+                  ? ColoredBox(color: C.surface)
+                  : ArtImage(
+                      url: _shown,
                       alignment: Alignment.topCenter,
                       scaled: false,
                     ),
-                  ),
-          ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: const [0, .3, 1],
-                colors: [
-                  fade(C.surface, .55),
-                  fade(C.surface, clear ? 0 : .35),
-                  fade(C.surface, clear ? .7 : .8),
-                ],
-              ),
             ),
           ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                stops: const [0, .65],
-                colors: [fade(C.surface, .85), fade(C.surface, 0)],
-              ),
+          RepaintBoundary(
+            child: CustomPaint(
+              isComplex: true,
+              painter: _ShadePainter([
+                LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const [0, .3, 1],
+                  colors: [
+                    fade(C.surface, .55),
+                    fade(C.surface, widget.clear ? 0 : .35),
+                    fade(C.surface, widget.clear ? .7 : .8),
+                  ],
+                ),
+                LinearGradient(
+                  stops: const [0, .65],
+                  colors: [fade(C.surface, .85), fade(C.surface, 0)],
+                ),
+              ]),
             ),
           ),
         ],
       ),
     );
   }
+}
+
+class _ShadePainter extends CustomPainter {
+  const _ShadePainter(this.shades);
+
+  final List<Gradient> shades;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final all = Offset.zero & size;
+    for (final shade in shades) {
+      canvas.drawRect(all, Paint()..shader = shade.createShader(all));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ShadePainter oldDelegate) =>
+      !listEquals(oldDelegate.shades, shades);
 }
 
 /// How long and when a game was played.

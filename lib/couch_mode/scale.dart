@@ -18,7 +18,7 @@ class ScreenScale extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([couchMode, access, device, saveBattery]),
+        listenable: Listenable.merge([couchMode, access, device]),
         builder: (context, child) {
           final media = MediaQuery.of(context);
           final fits =
@@ -40,8 +40,7 @@ class ScreenScale extends StatelessWidget {
                 data: media.copyWith(
                   size: size,
                   devicePixelRatio: media.devicePixelRatio * scale,
-                  disableAnimations:
-                      still || saveBattery.value || media.disableAnimations,
+                  disableAnimations: still || media.disableAnimations,
                 ),
                 child: child!,
               ),
